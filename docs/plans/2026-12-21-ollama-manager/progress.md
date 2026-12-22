@@ -23,8 +23,8 @@ Branch: feat/ollama-manager-plugin
 | 2.4 | Status bar and notifications | 2 | Closed | claude | |
 | 3.1 | SSH command that nothing can loosen | 3 | Closed | claude | |
 | 3.2 | SSH servers in the panel | 3 | Closed | claude | |
-| 3.3 | Start and stop Ollama on this computer | 3 | In progress | claude | |
-| 4.1 | README, images and tests on three systems | 4 | Open | | |
+| 3.3 | Start and stop Ollama on this computer | 3 | Closed | claude | |
+| 4.1 | README, images and tests on three systems | 4 | In progress | claude | |
 | 4.2 | Seen working in Orca on three systems | 4 | Open | | |
 
 ## Log
@@ -51,3 +51,5 @@ Branch: feat/ollama-manager-plugin
 - 2026-12-22 04:46 3.2 The part of the worker is done. Executed by: claude. Evidence: npm test, 438 pass; its tests also on Windows (46 pass, 7 need sshd; one test was corrected there and is run again with the next part); reviewed by Codex and Antigravity, reviews/code-review.md. Other than planned: Node's agent ends unused connections itself, so there is no use(); the connection is a Duplex of its own; Save starts a connection; the kind of a saved server cannot be changed. Commits: 5e075b7.
 - 2026-12-22 05:46 3.2 Closed. Executed by: claude. Evidence: npm test, 461 pass; the SSH tests also on Linux (60 pass) and Windows (0 fail, those with the real server need sshd there); reviewed by Codex and Antigravity, reviews/code-review.md; the fixes of that review are read again with 3.3. Commits: 5e075b7, e817e25.
 - 2026-12-22 05:46 3.3 In progress.
+- 2026-12-22 06:23 3.3 Closed. Executed by: claude. Evidence: npm test, 500 pass; its tests also on Linux (66 pass with those of the SSH command) and Windows (27 pass, 5 for other systems); reviewed by Codex and Antigravity, reviews/code-review.md; the fixes of that review are read again with 4.1. Other than planned: the download address and the service's command use the field `command`, `canStop()` and `note()` are part of `about()`, and Stop names the start that it ends. Commits: dc6eb47.
+- 2026-12-22 06:23 4.1 In progress.

@@ -487,3 +487,42 @@ Antigravity:
 | 9: a test depends on a slow connection, and as Codex 13 | fixed | |
 | 10: as Codex 5 | fixed | |
 | 11: the focus ring of a section is cut off | fixed | |
+
+## Task 3.3, and the fixes of the page of task 3.2
+
+Date: 2026-12-22. Reviewers: Codex `gpt-6.3-astra` high and Antigravity `gemini-4-neon-high`, read only, on the same frozen copy. Each review was processed on its own. Every fix has a test that fails without it.
+
+Codex:
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| 1: Stop can end a server that was started again meanwhile in another window | fixed | Stop names the start that the person saw |
+| 2: a process number can be in use again when a process is ended | fixed in part | What a stopped Ollama leaves is ended in the moment it exits, no longer after the disk was read. For the rest, Node holds a process on Windows until it has reported its end, and a number comes back only after all others were used |
+| 3: the suggested command stops every Ollama | fixed | It stops what listens on the address of this computer's Ollama. Tried on macOS, Linux and Windows |
+| 4: a proxy command of a jump host with both kinds of quotes leaves the way open | fixed | Its quotes are kept, on Windows too, tried with the real client on the three systems. One that cannot be passed on starts nothing |
+| 5: the output of Ollama, with the password of a proxy, stays in a file | fixed | The file is deleted once Ollama answers, and when the worker ends |
+| 6: the value of `OLLAMA_HOST` is shown | fixed | The note names the setting only |
+| 7: Stop says that it worked when the process still runs | fixed | |
+| 8: the checks of a start go on when the panel is closed, and beside the other requests | fixed | They end with the last panel and use the same connection |
+| 9: on Windows a setting of the computer can win over the person's | fixed | |
+| 10: a load without an answer can show Not connected after the panel is opened again | rejected | A load is chosen from a list of models, and a server whose list has answered is Running and stays so. Without any answer nobody knows whether there is a connection, and a host that never answers must not show Running |
+| 11: "It still runs" stays after the server ended | fixed | |
+| 12: a test result can appear after another window changed the server | rejected | As in the review before: the result is about what stands in the form, and Save is refused |
+| 13: in a dialog a screen reader does not hear whether something was copied | fixed | Also what is said just before a dialog closes |
+
+Antigravity:
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| 1: the login shell gives the settings of Orca back | fixed | |
+| 2: the test with PowerShell passes when PowerShell fails | fixed | |
+| 3: a test fails on Windows, because the command is another one there | fixed | |
+| 4: a worker that ends while Ollama is being started still starts it | fixed | |
+| 5: as Codex 9 | fixed | |
+| 6: as Codex 2, for the second signal after the disk was read | fixed | |
+| 7: Copied is read out twice, and Running and the note are not read out | fixed | |
+| 8: Copied stays when the command is drawn anew within 2 seconds | fixed | |
+| 9: a program that was ended by a signal counts as successful | fixed | |
+| 10: a second window ends a reading and its connection | fixed | |
+
+While these were fixed, the tests showed one more: on a Mac, the tests that play Windows wrote the output file into the working folder. The folder is now always made with the paths of the real system.
