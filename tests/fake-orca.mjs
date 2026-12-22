@@ -2,14 +2,21 @@
 // It has no `events`: a worker that listens to a change of project would fail every test.
 import assert from 'node:assert/strict'
 
-const copy = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value))
+// Orca takes nothing but JSON: a field that is there without a value makes it refuse the whole.
+const copy = value => {
+  assert.notEqual(value, undefined, 'not JSON')
+  const plain = JSON.parse(JSON.stringify(value))
+  assert.deepStrictEqual(value, plain, 'not JSON')
+  return plain
+}
 const count = value => value && typeof value === 'object' ? 1 + Object.values(value).reduce((sum, part) => sum + count(part), 0) : 0
 
-function store(map, strings) {
+function store(map, { strings, closed } = {}) {
   return {
-    get: async key => copy(map.get(key)) ?? null,
+    get: async key => map.has(key) ? copy(map.get(key)) : null,
     set: async (key, value) => {
       if (strings) assert.equal(typeof value, 'string')
+      assert.ok(!closed, 'nothing can be protected here')
       map.set(key, copy(value))
     },
     delete: async key => { map.delete(key) },
@@ -46,7 +53,7 @@ export function fakeOrca({ protection = 'os-keyring', data = { storage: new Map(
     statusBar,
     log: Object.assign(message => { lines.push(String(message)) }, { lines }),
     storage: store(data.storage),
-    secrets: store(data.secrets, true),
+    secrets: store(data.secrets, { strings: true, closed: protection === 'unavailable' }),
     settings: store(data.settings),
     commands: {
       register(id, run) {
@@ -57,7 +64,7 @@ export function fakeOrca({ protection = 'os-keyring', data = { storage: new Map(
     command: async id => commands.get(id)(undefined, { signal: new AbortController().signal }),
     host: {
       has: method => method in host,
-      async call(method, params) { return host[method](copy(params)) }
+      async call(method, params = null) { return host[method](copy(params)) }
     },
     panels: {
       handle(name, handler) {
@@ -66,8 +73,8 @@ export function fakeOrca({ protection = 'os-keyring', data = { storage: new Map(
         return { dispose: () => handlers.delete(name) }
       }
     },
-    request(name, input, { signal, timeoutMs = 30_000 } = {}) {
-      assert.ok(Buffer.byteLength(JSON.stringify(input ?? null)) <= 64 * 1024, `${name}: input too large`)
+    request(name, input = null, { signal, timeoutMs = 30_000 } = {}) {
+      assert.ok(Buffer.byteLength(JSON.stringify(input)) <= 64 * 1024, `${name}: input too large`)
       assert.ok(timeoutMs <= 120_000)
       return new Promise((resolve, reject) => {
         const stop = new AbortController()

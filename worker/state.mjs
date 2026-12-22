@@ -15,7 +15,7 @@ export const TIMINGS = {
 const PART = { bytes: 498 * 1024, items: 1990 }
 const VERSIONS = 8
 const MOST_MODELS = 2000
-const MOST_TEXT = 2000
+export const MOST_TEXT = 2000
 
 const STATES = { signin: 'sign-in', 'not-ollama': 'not-ollama', 'too-old': 'too-old' }
 const NEXT = { signin: 'token', 'not-ollama': 'address', 'too-old': 'update', redirect: 'address', certificate: 'certificate' }

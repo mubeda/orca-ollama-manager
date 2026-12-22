@@ -170,7 +170,8 @@ export async function tabThrough(page) {
   return seen
 }
 
-export const wide = page => page.evaluate(() => [...document.querySelectorAll('html, main, dialog')].filter(node => node.scrollWidth > node.clientWidth).map(node => node.tagName))
+// What can be scrolled to the side. The page as a whole can never be scrolled, or it gets a second scrollbar.
+export const wide = page => page.evaluate(() => [...document.querySelectorAll('html, main, dialog')].filter(node => node.scrollWidth > node.clientWidth || (node.tagName === 'HTML' && node.scrollHeight > node.clientHeight)).map(node => node.tagName))
 
 // Screenshots to look at, in both themes.
 export async function picture(page, name) {

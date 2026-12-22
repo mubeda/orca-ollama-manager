@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 import { createLocal, runProgram } from '../worker/local.mjs'
+import { powershell } from '../worker/powershell.mjs'
 import { model, startOllama } from './fake-ollama.mjs'
 import { UP, computer, stopped } from './fake-ollama-command.mjs'
 import { FAST, add, another, setup, until } from './plugin.mjs'
@@ -414,11 +415,22 @@ test('the login shell of this system tells its settings', { skip: WINDOWS && 'th
   await server(({ next }) => next === 'start')
   assert.ok((await act('start')).ok)
   const { env } = started[0].options
+  // On Ubuntu 24.04 of GitHub this was not there once, for a reason that is not known. No values, because they are private.
+  if (!env.https_proxy) for (const about of [{}, process.env]) {
+    const text = await runProgram('/bin/sh', ['-ilc', '/usr/bin/env'], { env: { ...about, HOME: home, SHELL: '/bin/sh' }, ms: 5000 })
+    t.diagnostic(`${realpathSync('/bin/sh')}: ${text.length} characters, https_proxy ${text.includes('\nhttps_proxy=http://mine:2\n')}, ENV ${'ENV' in about}`)
+  }
   assert.deepEqual([env.OLLAMA_MODELS, env.https_proxy, env.HTTPS_PROXY, env.OLLAMA_DEBUG], ['/a folder/with=signs', 'http://mine:2', undefined, undefined])
 })
 
+test('Windows PowerShell is found, and keeps its own modules, whatever Orca was started from', () => {
+  const { program, env } = powershell({ SYSTEMROOT: 'C:\\Windows', PSModulePath: 'C:\\seven', PATH: 'here' })
+  assert.match(program, /^[A-Z]:\\Windows\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe$/i)
+  assert.deepEqual(env, { SYSTEMROOT: 'C:\\Windows', PATH: 'here' })
+})
+
 test('PowerShell tells the settings of the account', { skip: !WINDOWS && 'only on Windows' }, async t => {
-  const { server, act, started } = await begin(t, { platform: 'win32', found: ['C:\\Me\\Programs\\Ollama\\ollama.exe'], env: { LOCALAPPDATA: 'C:\\Me', OLLAMA_OF_ORCA: 'old' }, run: undefined, timings: { ...UP, shellMs: 30_000 } })
+  const { server, act, started } = await begin(t, { platform: 'win32', found: ['C:\\Me\\Programs\\Ollama\\ollama.exe'], env: { LOCALAPPDATA: 'C:\\Me', OLLAMA_OF_ORCA: 'old', SystemRoot: undefined, SYSTEMROOT: process.env.SystemRoot }, run: undefined, timings: { ...UP, shellMs: 30_000 } })
   await server(({ next }) => next === 'start')
   assert.ok((await act('start')).ok)
   assert.equal((await server(({ state }) => state === 'running')).note, null)

@@ -1,5 +1,6 @@
 // The built panel in an installed browser, with the plugin's real worker behind it and no network.
 //   node tests/page.mjs --show [--light]    opens it in a window, with a few servers to look at
+import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -57,17 +58,26 @@ export async function openPage({ width = 320, height = 720, theme = 'dark', orca
   await page.exposeFunction('askOrca', async (name, input, timeoutMs) => {
     box.requests.push({ name, input })
     try {
+      assert.ok(timeoutMs <= 120_000, `${name}: ${timeoutMs} ms`)
       const asked = box.orca.request(name, input, { signal: life.signal, timeoutMs: timeoutMs / speed })
       const value = await asked
       if (await box.hold?.(name, input, value) === 'lost') return { code: 'unavailable' }
       return { value }
-    } catch (error) { return { code: error.code ?? error.message } }
+    } catch (error) {
+      if (error.code === 'ERR_ASSERTION') box.errors.push(error.message)
+      return { code: error.code ?? error.message }
+    }
   })
   await page.evaluateOnNewDocument(themes => {
     window.orca = {
       plugin: {
         async request(name, input, { timeoutMs = 30_000 } = {}) {
-          const { value, code } = await window.askOrca(name, input, timeoutMs)
+          // The way to `askOrca` would leave out or change what Orca refuses.
+          const json = value => value === null || ['string', 'boolean'].includes(typeof value) || Number.isFinite(value) ||
+            (Array.isArray(value) ? [...value].every(json) : value?.constructor === Object && Object.values(value).every(json))
+          const fits = input === undefined || json(input)
+          if (!fits) console.error(`${name}: not JSON`)
+          const { value, code } = fits ? await window.askOrca(name, input, timeoutMs) : { code: 'invalid_params' }
           if (code) throw Object.assign(new Error(code), { code })
           return value
         }

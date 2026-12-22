@@ -10,6 +10,8 @@ import { createTlsAgent } from './trust.mjs'
 
 const MOST = { bytes: 1024 * 1024, objects: 10_000 } // Orca drops a larger answer
 
+// Orca refuses a value that has a field without a value, which JSON leaves out.
+const plain = value => JSON.parse(JSON.stringify(value))
 const objects = value => value && typeof value === 'object' ? 1 + Object.values(value).reduce((sum, part) => sum + objects(part), 0) : 0
 
 const shorten = text => text.slice(0, 2000).replace(/[\ud800-\udbff]$/, '') // not in the middle of a character
@@ -44,7 +46,7 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
     let answer
     try {
       if (ended) throw cancelled()
-      answer = { ok: true, ...await run(input ?? {}, context) }
+      answer = plain({ ok: true, ...await run(input ?? {}, context) })
       if (objects(answer) > MOST.objects || Buffer.byteLength(JSON.stringify(answer)) > MOST.bytes) {
         answer = { ok: false, error: { field: null, kind: 'too-large', message: 'The answer is too large to be shown.' } }
       }
@@ -55,8 +57,9 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
     return answer
   })
 
+  const storage = { get: key => orca.storage.get(key), set: (key, value) => orca.storage.set(key, plain(value)) }
   const servers = await openServers({
-    storage: orca.storage, secrets: orca.secrets, localUrl, busy: id => operations.busy(id),
+    storage, secrets: orca.secrets, localUrl, busy: id => operations.busy(id),
     onWrite(moved) {
       state.sync(moved)
       operations.sync(moved)
@@ -87,7 +90,7 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
     }
   })
   const state = createState({ servers, connect, local, now, timings, problem: () => [servers.problem(), operations.problem()].filter(Boolean).join(' ') || null, onError: report })
-  const operations = await openOperations({ storage: orca.storage, servers, state, now, onError: report })
+  const operations = await openOperations({ storage, servers, state, now, onError: report })
 
   // Nothing is sent to a destination that was changed meanwhile, and an answer from it is none.
   async function during({ serverId, dest }, run) {

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { OllamaError, cancelled, canonicalName, inWords } from './ollama.mjs'
 import { InputError, keptKey } from './servers.mjs'
-import { unless } from './state.mjs'
+import { MOST_TEXT, unless } from './state.mjs'
 
 const LIST = 'operations'
 const UNREADABLE = 'The saved downloads could not be read.'
@@ -263,10 +263,11 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
   async function remove({ serverId, model, digest, ...asked }) {
     const { dest, name: server } = servers.list().find(({ id }) => id === serverId) ?? servers.get(serverId, asked.dest)
     const moved = dest !== asked.dest || server !== asked.server
+    const told = one => one?.digest && one.digest.length < MOST_TEXT // the page can have only the start of another one
     const changed = ({ digest, size, remote }) => ({ changed: { dest, server, moved, digest, size, remote } })
     if (moved) { // the new place hears nothing before the person has confirmed it
       const known = find(state.models(serverId), model)
-      if (!known?.digest) throw new InputError('dest', 'The name or the address of this server was changed, so nothing was deleted.')
+      if (!told(known)) throw new InputError('dest', 'The name or the address of this server was changed, so nothing was deleted.')
       return changed(known)
     }
     const free = claim({ serverId, dest, model, kind: 'delete' })
@@ -282,7 +283,7 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
         state.publish(turn, 'models', models)
         const found = find(models, model)
         if (!found) throw new InputError('model', 'This model is no longer installed.')
-        if (!found.digest) throw new InputError('model', 'Nothing was deleted, because the server does not say which model this name stands for.')
+        if (!told(found)) throw new InputError('model', 'Nothing was deleted, because the server does not say which model this name stands for.')
         if (found.digest !== digest) return changed(found)
         try { await client.remove(found.name, { signal, line }) } catch (error) {
           state.changedModels(serverId) // it can have been deleted all the same, or be deleted later

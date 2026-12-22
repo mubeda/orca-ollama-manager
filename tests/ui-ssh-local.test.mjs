@@ -240,9 +240,12 @@ test('Copied stays for its time while the page changes, and never brings an old 
   await over2s()
   await waitFor('.command button', /Copy$/)
 
-  await page.evaluate(() => { document.execCommand = () => false })
-  await click('Copy')
-  assert.match(await text('#said'), /selected\. Copy it with the keyboard/)
+  // Read in the same step, because the next announcement can replace it at once.
+  assert.match(await page.evaluate(() => {
+    document.execCommand = () => false
+    document.querySelector('.command button').click()
+    return document.querySelector('#said').textContent
+  }), /selected\. Copy it with the keyboard/)
 })
 
 test('Connect in the menu of another server selects it, so that its reason and command are seen', async t => {

@@ -133,7 +133,7 @@ button.model-main { cursor: pointer; touch-action: manipulation; }
 .model-name { font-weight: 600; overflow-wrap: anywhere; }
 .badge { display: inline-block; padding: 0 6px; border: 1px solid var(--line); border-radius: 9px; background: var(--high); color: var(--quiet); font-size: 11px; font-weight: 500; line-height: 16px; overflow-wrap: anywhere; }
 .model-name .badge { margin-left: 6px; vertical-align: 1px; }
-.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.unseen { position: absolute; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (hover: hover) { .model:hover { background: var(--raised); } }
 
 /* Operations */

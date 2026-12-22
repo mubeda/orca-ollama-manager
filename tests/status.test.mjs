@@ -510,12 +510,12 @@ test('without a project the command fails, and the tooltip says what to do until
 })
 
 test('the program of the Orca that runs is used first', () => {
-  const find = (platform, app, files, env = {}) => orcaProgram({ platform, env, app, exists: file => files.includes(file.replaceAll('\\', '/')) })
+  const find = (platform, app, files, env = {}) => orcaProgram({ platform, env, app, exists: file => files.includes(file.replaceAll('\\', '/')) }).replaceAll('\\', '/')
   const mac = '/Applications/Orca.app/Contents'
   assert.equal(find('darwin', `${mac}/Frameworks/Orca Helper.app/Contents/MacOS/Orca Helper`, [`${mac}/Resources/bin/orca`], { ORCA_CLI_COMMAND: '/other/orca' }), `${mac}/Resources/bin/orca`)
   assert.equal(find('linux', '/opt/Orca/orca', ['/opt/Orca/resources/bin/orca-ide']), '/opt/Orca/resources/bin/orca-ide')
   assert.equal(find('linux', '/opt/Orca/orca', ['/opt/resources/bin/orca-ide', '/named/orca-ide'], { ORCA_CLI_COMMAND: '/named/orca-ide' }), '/named/orca-ide')
-  assert.equal(find('win32', '/x/Orca/Orca.exe', ['/x/Orca/resources/bin/orca.exe']).replaceAll('\\', '/'), '/x/Orca/resources/bin/orca.exe')
+  assert.equal(find('win32', '/x/Orca/Orca.exe', ['/x/Orca/resources/bin/orca.exe']), '/x/Orca/resources/bin/orca.exe')
   assert.equal(find('linux', '/usr/bin/node', ['/named/orca-ide'], { ORCA_CLI_COMMAND: '/named/orca-ide' }), '/named/orca-ide')
   assert.equal(find('linux', '/usr/bin/node', []), 'orca-ide')
   assert.equal(find('darwin', '/usr/bin/node', [], { ORCA_CLI_COMMAND: '/gone/orca' }), 'orca')

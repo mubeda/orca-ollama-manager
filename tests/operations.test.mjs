@@ -73,7 +73,7 @@ test('a model that is being pulled is not pulled a second time, whatever it is c
 
 test('a name is needed', async t => {
   const { page, ollama } = await setup(t)
-  for (const name of ['   ', '', undefined, 5]) {
+  for (const name of ['   ', '', null, 5]) {
     const { ok, error } = await page.ask('model.pull', { ...HERE, model: name })
     assert.deepEqual([ok, error.field], [false, 'model'])
   }
@@ -1196,7 +1196,7 @@ test('a model is loaded for the time that was chosen, and is in memory at once',
     else assert.ok(Math.abs(Date.parse(expires) - Date.now() - minutes * 60_000) < 5000)
   }
   assert.equal(orca.data.storage.has('operations'), false)
-  for (const keepAlive of ['2h', undefined, 0]) assert.equal((await change(page, 'one', 'load', { keepAlive })).error?.field, 'keepAlive')
+  for (const more of [{ keepAlive: '2h' }, {}, { keepAlive: 0 }]) assert.equal((await change(page, 'one', 'load', more)).error?.field, 'keepAlive')
   assert.equal(loads(ollama).length, 5)
 })
 

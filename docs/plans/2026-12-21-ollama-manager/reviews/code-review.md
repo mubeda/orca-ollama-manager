@@ -654,3 +654,47 @@ Rejected:
 After round 7 two tests changed: one cleans up its requests also when it fails, as both reviewers proposed, and the one of the 7 seconds takes 200 ms for each second instead of 100. Both reviewers read these lines. Codex, delegated by the user, approved the push and one pull request, agreed with the last two rejections, and named follow-ups for tests only: the repeated announcement with a controlled order, and the 7 seconds with a server that answers after a second.
 
 While the suite ran three times at once, tests failed because of fixed times and because a row moved under the pointer. They wait for events now. One of them showed a real fault: for a moment after an Ollama of this plugin had ended, the reason still said that it runs. That is fixed, too.
+
+## What the first run in Orca and on GitHub's machines showed (task 4.2)
+
+Date: 2026-12-22. The same two reviewers, read only, on frozen copies, each review processed on its own.
+
+Found by running, not by reading:
+
+| Fault | Seen | Fixed |
+|---|---|---|
+| The panel stayed at "Loading…". Orca takes only strict JSON from a worker, into its storage and from a page, and refuses a value with a field that is `undefined`. The list of servers had such fields. The stand-ins for Orca left them out silently, so 521 tests passed | In Orca 1.4.317 on Windows | The worker cleans answers and stored values at one place, and both stand-ins refuse what Orca refuses |
+| A second scrollbar: the text for screen readers made the page 1 pixel higher than its frame | In Orca on Windows | Its place is fixed, and the test for the width looks at the height, too |
+| The settings of the account were not read on Windows where the environment says `SYSTEMROOT`, as in Git Bash, which the workflow uses | GitHub, then repeated on a virtual machine | `worker/powershell.mjs` reads it where the case does not count |
+| The same where Orca was started from PowerShell 7, whose `PSModulePath` the older PowerShell cannot use | While the fault above was looked for, on a virtual machine | `worker/powershell.mjs` leaves it out, for all three calls |
+| A test expected paths of macOS on Windows | GitHub | The test |
+| On Ubuntu a login shell does not tell `https_proxy` in one test | GitHub, once | Open. The test says more when it fails |
+
+| Round | Codex | Antigravity |
+|---|---|---|
+| 1 | not ready, 6 findings | not ready, 4 findings |
+| 2 | not ready, 5 findings | ready, none |
+| 3 | not ready, 1 finding | ready, none |
+| 4 | not ready, 1 finding | ready, none |
+
+Fixed:
+
+| Finding | Round and reviewer |
+|---|---|
+| Delete sends `undefined` where the server gives no digest, so Orca refuses it and the person does not learn why (R19-S5). The same with a digest that is too long to send back | 1, both; the second part Codex |
+| Two more calls of Windows PowerShell take `PSModulePath` | 1, both |
+| The hint for Ubuntu prints values of the environment | 1, both; 2, Codex |
+| The stand-ins let pass what is no JSON, a time limit that Orca does not allow, and a secret where none can be protected | 1, both; 2, Codex |
+| The limit for the digest, put into the client, also hid it from Update and from the check for the token | 2, Codex |
+| The same limit was lower than what the page can hold, so a deletion was refused that could have been confirmed. With the higher one, the start of a longer digest could be the whole of another | 3 and 4, Codex |
+| The settings for PowerShell are made on every system | 2, Codex. On Linux they still are, once and without effect |
+| docs/verification.md says that runs are pending which have taken place | 1, Codex. It follows with the results |
+
+Rejected:
+
+| Finding | Reason |
+|---|---|
+| 1, Codex: the stand-in does not give the default of the setting | The worker takes everything but `false` as on, and the tests set both values |
+| 1, Antigravity: an answer after the end of a request is not checked | Orca does not look at it either |
+| 1, Antigravity: `tests/servers.test.mjs` has a storage that leaves out `undefined` | It tests the servers without the one place that cleans what is stored. The whole worker is tested with the strict one |
+| 2, Codex: a failing comparison prints a proxy | The home folder in it is made for the test, and the output stays with the person who runs it |

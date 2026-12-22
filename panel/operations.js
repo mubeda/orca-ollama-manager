@@ -132,7 +132,7 @@ function openDelete({ name, size, digest, remote }) {
     busy = true
     confirm.setAttribute('aria-disabled', 'true')
     note.textContent = '' // the same words again would not be read out
-    const { ok, changed, error } = await act('model.delete', { serverId, dest, server, model: name, digest })
+    const { ok, changed, error } = await act('model.delete', { serverId, dest, server, model: name, digest: digest ?? null })
     busy = false
     if (ok && !changed) {
       dialog.close()

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import tls from 'node:tls'
 import { IDLE_MS, OllamaError, cancelled } from './ollama.mjs'
+import { powershell } from './powershell.mjs'
 
 export const BUNDLES = [
   '/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/ca-bundle.pem', '/etc/ssl/cert.pem'
@@ -30,11 +31,12 @@ const pem = der => `-----BEGIN CERTIFICATE-----\n${der.toString('base64').replac
 // Asks the system whether it trusts a chain (DER, the server's own certificate first).
 export function systemVerify({ platform = process.platform, program, timeoutMs = 6000 } = {}) {
   const mac = platform === 'darwin'
-  program ??= [mac ? '/usr/bin/security' : `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`]
+  const own = mac ? { program: '/usr/bin/security' } : powershell()
+  program ??= [own.program]
 
   const ask = (args, signal, input) => new Promise(resolve => {
     const [command, ...before] = program
-    const child = execFile(command, [...before, ...args], { timeout: timeoutMs, killSignal: 'SIGKILL', windowsHide: true, signal }, (error, output, errors) => {
+    const child = execFile(command, [...before, ...args], { env: own.env, timeout: timeoutMs, killSignal: 'SIGKILL', windowsHide: true, signal }, (error, output, errors) => {
       if (error?.killed) return resolve('This computer’s own certificate check did not answer in time, so the connection was refused.')
       if (error && typeof error.code !== 'number') return resolve(NO_CHECK)
       const answer = output.trim()

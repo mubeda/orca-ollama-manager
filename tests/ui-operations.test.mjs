@@ -378,7 +378,7 @@ test('Delete asks again when the model changed, and then deletes that one', asyn
   const { page, ollama, dialog } = box
   await box.waitFor('[data-key="models"]', /1 GB/)
   await choose(box, LONG_NAME, 'Delete')
-  ollama.models[0] = model(LONG_NAME, { digest: 'sha256:new', size: 7_000_000_000 })
+  ollama.models[0] = model(LONG_NAME, { digest: 'x'.repeat(1999), size: 7_000_000_000 })
   await box.click('Delete', 'dialog *')
   await box.waitFor('dialog', /no longer the model you were asked about, so nothing was deleted/)
   assert.match(await dialog(), /7 GB/)
@@ -393,6 +393,17 @@ test('Delete asks again when the model changed, and then deletes that one', asyn
   await box.click('Delete', 'dialog *')
   await box.until(async () => await dialog() === '')
   assert.deepEqual(deletions(ollama), [LONG_NAME])
+})
+
+test('Delete says why it does nothing where the server does not say which model a name stands for', async t => {
+  // The page gets only the start of a digest that long.
+  for (const digest of [undefined, 'x'.repeat(2000)]) {
+    const box = await open(t, { timings: SLOW, local: { models: [model('one', { digest })] } })
+    await choose(box, 'one', 'Delete')
+    await box.click('Delete', 'dialog *')
+    await box.waitFor('dialog', /Nothing was deleted, because the server does not say which model this name stands for/)
+    assert.deepEqual(deletions(box.ollama), [])
+  }
 })
 
 test('Delete asks again when the server points elsewhere', async t => {

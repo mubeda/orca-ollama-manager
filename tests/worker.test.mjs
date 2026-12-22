@@ -81,6 +81,7 @@ test('a page whose requests all ran out is opened again with its next one', asyn
   const present = timeoutMs => [1, 2].map(() => orca.request('present', { page: 'one' }, { timeoutMs }).catch(() => {}))
   await Promise.all(present(2000)) // long enough for the first checks
   assert.equal(worker.state.pages(), 0)
+  await wait(50) // one that was sent just before still arrives
   const before = ollama.requests.length
   assert.equal(paths(other, '/api/version'), 1)
   await wait(150)
@@ -127,13 +128,13 @@ test('a reload and a second window do not stop the refresh, the last one closing
 })
 
 test('a refresh that is due during another request comes right after it', async t => {
-  const { ollama, page } = await setup(t, { timings: { ...FAST, checkMs: 60_000 }, local: { models: [model('gemma3')], behavior: { '/api/show': { delay: 300 } } } })
+  const { ollama, page } = await setup(t, { timings: { ...FAST, checkMs: 60_000, memoryMs: 1000 }, local: { models: [model('gemma3')], behavior: { '/api/show': { delay: 1500 } } } })
   await page.server(running, LOCAL_ID)
   await until(() => paths(ollama, '/api/ps') >= 2)
   const before = paths(ollama, '/api/ps')
   const shown = await page.ask('model.show', { serverId: LOCAL_ID, dest: LOCAL_ID, model: 'gemma3' })
   assert.equal(shown.details.format, 'gguf')
-  await wait(30)
+  await wait(250) // the next one is due 500 ms after the answer
   assert.equal(paths(ollama, '/api/ps'), before + 1)
 })
 

@@ -4,6 +4,7 @@ import { mkdtemp, open, rm } from 'node:fs/promises'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { powershell } from './powershell.mjs'
 import { InputError } from './servers.mjs'
 import { endTree } from './ssh.mjs'
 
@@ -96,8 +97,9 @@ export function createLocal({
   async function settings(env) {
     const limits = { env, ms: timings.shellMs, signal: closing.signal }
     if (windows) {
+      const own = powershell(env)
       const script = "[Console]::OutputEncoding=[Text.Encoding]::UTF8;ConvertTo-Json -Compress @('Machine','User'|%{[Environment]::GetEnvironmentVariables($_)})"
-      const text = await run(`${env.SystemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`, ['-NoProfile', '-NonInteractive', '-Command', script], limits)
+      const text = await run(own.program, ['-NoProfile', '-NonInteractive', '-Command', script], { ...limits, env: own.env })
       // Names differ in nothing but their case there, and the person's own value counts.
       return JSON.parse(text).flatMap(all => Object.entries(all)).map(([name, value]) => [name.toUpperCase(), value])
     }

@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process'
 import http from 'node:http'
 import { Duplex } from 'node:stream'
 import { IDLE_MS, OllamaError, cancelled } from './ollama.mjs'
+import { powershell } from './powershell.mjs'
 import { explain, sshArguments, sshEnvironment, sshProgram } from './ssh-command.mjs'
 import { unless } from './state.mjs'
 
@@ -22,9 +23,10 @@ export function endTree(child, start, signal) {
 // Windows finds nothing by a process that is gone, only by the number and the time that it had.
 function endLeft({ pid }, start) {
   const time = ms => `[DateTimeOffset]::FromUnixTimeMilliseconds(${ms}).LocalDateTime`
-  execFile(`${process.env.SystemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`, ['-NoProfile', '-NonInteractive', '-Command',
+  const { program, env } = powershell()
+  execFile(program, ['-NoProfile', '-NonInteractive', '-Command',
     `Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' | Where-Object { $_.CreationDate -ge ${time(start)} -and $_.CreationDate -le ${time(Date.now() + 1)} } | ForEach-Object { taskkill.exe /pid $_.ProcessId /t /f }`
-  ], { windowsHide: true }, () => {})
+  ], { env, windowsHide: true }, () => {})
 }
 
 // The input and output of an SSH process as the one connection of a Node agent. `onEnd` hears first how it ended:

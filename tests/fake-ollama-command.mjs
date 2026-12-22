@@ -68,7 +68,7 @@ if (process.argv[1] === OWN) {
   setTimeout(process.exit, most)
   const ignore = ['stubborn', 'leaves'].includes(FAKE_OLLAMA) ? 'process.on("SIGTERM", () => {});' : ''
   if (FAKE_OLLAMA === 'stubborn') process.on('SIGTERM', () => {})
-  const { pid } = spawn(process.execPath, ['-e', `${ignore}setTimeout(() => {}, ${most})`], { stdio: 'ignore' })
+  const { pid } = spawn(process.execPath, ['-e', `${ignore}setTimeout(() => {}, ${most})`], { stdio: 'ignore', windowsHide: true }) // as Ollama starts it
   console.log(`runner ${pid}`)
   if (FAKE_OLLAMA !== 'mute') await startOllama({ port: Number(OLLAMA_HOST.split(':')[1]), behavior: process.env.FAKE_PULL ? { pull: [{ status: 'pulling' }, 60_000] } : {} })
 }
