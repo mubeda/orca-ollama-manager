@@ -651,6 +651,6 @@ Rejected:
 | 5, Codex: after an Ollama of this plugin ended, the old reason stands until the next check is back | The check begins as soon as the end is known, and on a port where nothing listens it is answered at once |
 | 7, Codex: "Started" between two equal failures hides a missing difference between them | Then the text did change, and it is read out. Without the difference the test fails, which was tried |
 
-After round 7 two tests changed: one cancels its requests also when it fails, and the one of the 7 seconds takes 200 ms for each second instead of 100.
+After round 7 two tests changed: one cleans up its requests also when it fails, as both reviewers proposed, and the one of the 7 seconds takes 200 ms for each second instead of 100. Both reviewers read these lines. Codex, delegated by the user, approved the push and one pull request, agreed with the last two rejections, and named follow-ups for tests only: the repeated announcement with a controlled order, and the 7 seconds with a server that answers after a second.
 
 While the suite ran three times at once, tests failed because of fixed times and because a row moved under the pointer. They wait for events now. One of them showed a real fault: for a moment after an Ollama of this plugin had ended, the reason still said that it runs. That is fixed, too.

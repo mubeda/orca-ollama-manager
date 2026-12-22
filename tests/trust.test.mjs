@@ -249,10 +249,16 @@ test('every request of the client waits for the check, and can be cancelled mean
   asked = 0
   const stop = new AbortController()
   const pending = clients.map(([name, call, made]) => assert.rejects(call(made)(stop.signal), error => error.kind === 'cancelled', name))
-  try { await until(() => asked === clients.length) } finally { stop.abort() }
-  await Promise.all(pending)
-  for (const [,, made] of clients) made.close()
-  held.resolve()
+  for (const each of pending) each.catch(() => {}) // the wait can fail before they are looked at
+  try {
+    await until(() => asked === clients.length)
+    stop.abort()
+    await Promise.all(pending)
+  } finally {
+    stop.abort()
+    for (const [,, made] of clients) made.close()
+    held.resolve()
+  }
   await wait(250)
   assert.equal(server.bytes, 0)
   assert.equal(server.open, 0)
