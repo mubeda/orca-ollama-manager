@@ -48,3 +48,4 @@ Branch: feat/ollama-manager-plugin
 - 2026-12-22 03:00 3.1 In progress.
 - 2026-12-22 03:30 3.1 Closed. Executed by: claude. Evidence: npm test, 378 pass; its tests also on Linux (31 pass) and Windows (25 pass, 6 need sshd or file modes); reviewed by Codex and Antigravity, reviews/code-review.md. Commits: 321d4e5.
 - 2026-12-22 03:30 3.2 In progress.
+- 2026-12-22 04:46 3.2 The part of the worker is done. Executed by: claude. Evidence: npm test, 438 pass; its tests also on Windows (46 pass, 7 need sshd; one test was corrected there and is run again with the next part); reviewed by Codex and Antigravity, reviews/code-review.md. Other than planned: Node's agent ends unused connections itself, so there is no use(); the connection is a Duplex of its own; Save starts a connection; the kind of a saved server cannot be changed. Commits: 5e075b7.

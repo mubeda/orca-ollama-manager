@@ -412,3 +412,40 @@ Antigravity:
 | 8: `CanonicalizeHostname yes` is lost behind a jump host | fixed | Set to `always` there. Confirmed with the real client |
 | 9: IPv6 addresses with a zone are refused, and `[` in a user reaches a command | second part fixed | The first part is wrong: Node accepts zones, tried in both versions |
 | 10: as Codex 9 and 13, and the command for the jump host is never run by a client | fixed | The test runs it through the shell with `-G` |
+
+## Task 3.2, the part of the worker (round 1), and the fixes of 3.1
+
+Date: 2026-12-22. Reviewers: Codex `gpt-6.3-astra` high and Antigravity `gemini-4-neon-high`, read only, on the same frozen copy. Each review was processed on its own. Every fix has a test that fails without it.
+
+Codex:
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| 1: on Windows what an SSH process started stays when that process ends by itself | fixed | Confirmed with the real client: next to a silent host the jump host's process lived on for more than 30 s. It is looked up by its parent's number and time |
+| 2: an update can tell a result after the server refused its last question | fixed | The other connection is asked only when the own one is closed |
+| 3: an answer that was still in the pipe makes a server Running again | fixed | |
+| 4: a connection that was being prepared starts after the last one was lost | fixed | |
+| 5: a condition can bring in a jump host after the last look, next to a person's own proxy command | fixed in part | The proxy command is named on the command line now. It is not where naming it would change its meaning: with `CanonicalizeHostname yes`, and for a jump host when the command has quotes. There a condition would have to change in the moment between the last look and the start |
+| 6: Connect fails for a server that is not selected and closes after each answer | fixed | |
+| 7: Test connection hides the reason, and asks twice | fixed | |
+| 8: an Ollama that an action finds stopped is asked again by itself | fixed | |
+| 9: a silent load does not keep its server Running when the panel opens | fixed | |
+| 10: the panel in another window does not bring a lost connection back | fixed | |
+| 11: a download that was resumed and ended can be told as interrupted | fixed | The text is made after the setting was read |
+| 12: a status bar update that comes too late stays over a newer one | fixed | |
+| 13: after a deletion a list that is not whole keeps a wrong note or total | fixed | |
+| 14: a test takes three options from the code | fixed | |
+
+Antigravity:
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| 1: what a person does with a server without a connection hides the reason and the command, and Test connection leaves it connected | fixed | |
+| 2: as Codex 9 | fixed | |
+| 3: a normal end is taken for a loss in two moments between two answers | fixed | What counts now is whether an answer has begun and not ended |
+| 4: the jump host is named when the host behind it ends the connection before the login | fixed | Not seen with OpenSSH 10.6, which writes one line less than the versions before |
+| 5: a process can stay when its request is cancelled as it starts, and as Codex 4 | fixed | |
+| 6: Sign-in needed, Not Ollama and the like turn into Not connected on a server that is not selected | fixed while the panel is open | When it opens, R4-S6 asks for Not connected on a server without a connection |
+| 7: a server that was being connected when the panel closed stays Not checked | fixed | |
+| 8: a finished pull starts a connection for a list that nobody sees | fixed | |
+| 9: a status bar update without an answer is logged after the worker ended | fixed | |
