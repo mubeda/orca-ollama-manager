@@ -607,3 +607,50 @@ Date: 2026-12-22. The same two reviewers got the 20 pictures and this scenario a
 | 3 | met, no findings | met, no findings |
 
 Two differences stay on purpose. The label on the primary button of the dark theme is dark, because white on that blue has a contrast of 2.45 to 1 and small text needs 4.5 to 1. The fields of a form keep a strong border, because an empty one has nothing else that shows it.
+
+## The whole branch, before the push
+
+Date: 2026-12-22. The same two reviewers, read only, on the same frozen copies. Round 1 was about the whole branch, the later ones about what had changed since. Each review was processed on its own. The fixes in `worker/` and `panel/` have tests that fail without them.
+
+| Round | Codex | Antigravity |
+|---|---|---|
+| 1 | not ready, 13 findings | ready, 1 finding |
+| 2 | not ready, 6 findings | not ready, 2 findings |
+| 3 | not ready, 5 findings | ready, none |
+| 4 | not ready, 1 finding | ready, none |
+| 5 | not ready, 3 findings | not ready, 3 findings |
+| 6 | not ready, 3 findings, all about tests | not ready, 1 finding, about a test |
+| 7 | not ready, 2 findings, both about tests | ready, none |
+
+Fixed:
+
+| Finding | Round and reviewer |
+|---|---|
+| A deletion goes on when its server got another name, or when the last panel closed before it was sent, also when another panel opened meanwhile | 1, 2 and 3, Codex |
+| Load names no server, and Pull and Load go on when the name in their form belongs to another server now | 1, 2 and 3, Codex; 2, Antigravity |
+| A pull that waits for a deletion begins although the deletion can still go on: after the panel closed, after no answer in time, and after a lost SSH connection | 3 and 4, Codex; 5, both |
+| Stop does not name a download that was just started | 2, Codex. Rejected in round 1 |
+| A saved token is read when the system's key store cannot be used | 2, Codex. Rejected in round 1. A connection that already holds its token keeps it, because Orca does not tell of a change |
+| The first question of a start is asked without an open panel where nothing is installed | 1, Codex |
+| The name of a server can make a request too large for Orca | 2 and 3, Codex |
+| The stand-in for `ollama` prints the values of the person's settings, and the check copy falls back to their SSH settings for other hosts | 1, Codex |
+| A loading list has no words, and a test of the workflow accepts a step for another system | 1, Antigravity; 1, Codex |
+| Tests that prove less than they say | 5 and 6, both; 7, Codex, one of two |
+
+Decided by Codex, delegated by the user: until its first answer an SSH server shows "Connecting…", never Running and never Not connected (R4-S9, spec revision 4). The two reviewers had read the old words in opposite ways.
+
+Rejected:
+
+| Finding | Reason |
+|---|---|
+| 1, Codex: the suggested stop command matches every `ollama` on the port | As in the review of task 4.2 |
+| 1, Codex: a form opened earlier removes a token that was replaced elsewhere | The person pressed Remove token. A form in which the token was not touched keeps the newer one |
+| 1, Codex: SSH's own words with a path stand in the list of operations and in a notification | They stay on the person's computer and are needed for the repair. A token or password is never in them |
+| 1, Codex: a late Cancel ends a download that was resumed | It is a matter of milliseconds, and the download can be resumed |
+| 3, Codex: more than 1,600 operations at once make the request of Stop too large | That many do not run at once on one computer, and the refused request stops nothing |
+| 5, Codex: after an Ollama of this plugin ended, the old reason stands until the next check is back | The check begins as soon as the end is known, and on a port where nothing listens it is answered at once |
+| 7, Codex: "Started" between two equal failures hides a missing difference between them | Then the text did change, and it is read out. Without the difference the test fails, which was tried |
+
+After round 7 two tests changed: one cancels its requests also when it fails, and the one of the 7 seconds takes 200 ms for each second instead of 100.
+
+While the suite ran three times at once, tests failed because of fixed times and because a row moved under the pointer. They wait for events now. One of them showed a real fault: for a moment after an Ollama of this plugin had ended, the reason still said that it runs. That is fixed, too.

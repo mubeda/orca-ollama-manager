@@ -1089,14 +1089,14 @@ test('a list that cannot be read keeps what it had, with the reason', async t =>
 })
 
 test('a model that another program loads is shown within 7 seconds', async t => {
-  // A second of the panel takes 100 ms here.
-  const { page, ollama } = await setup(t, { timings: { ...FAST, memoryMs: TIMINGS.memoryMs / 10, checkMs: TIMINGS.checkMs / 10 }, local: { models: [model('one')] } })
+  // A second of the panel takes 200 ms here.
+  const { page, ollama } = await setup(t, { timings: { ...FAST, memoryMs: TIMINGS.memoryMs / 5, checkMs: TIMINGS.checkMs / 5 }, local: { models: [model('one')] } })
   await page.server(running, LOCAL_ID)
   await until(() => paths(ollama, '/api/ps') >= 2)
   ollama.loaded.push({ ...model('one'), size_vram: 5, context_length: 4096 })
   const start = Date.now()
   await until(async () => (await page.state()).lists.memory.count === 1)
-  assert.ok(Date.now() - start < 700, `${Date.now() - start} ms`)
+  assert.ok(Date.now() - start < 1400, `${Date.now() - start} ms`)
   assert.equal((await page.server(s => s.loaded === 1, LOCAL_ID)).installed, 1)
 })
 

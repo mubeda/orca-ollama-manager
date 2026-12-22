@@ -25,7 +25,7 @@ Branch: feat/ollama-manager-plugin
 | 3.2 | SSH servers in the panel | 3 | Closed | claude | |
 | 3.3 | Start and stop Ollama on this computer | 3 | Closed | claude | |
 | 4.1 | README, images and tests on three systems | 4 | Closed | claude | |
-| 4.2 | Seen working in Orca on three systems | 4 | In progress | claude | |
+| 4.2 | Seen working in Orca on three systems | 4 | In progress | claude | Waits for the user's yes, see the log |
 
 ## Log
 
@@ -56,3 +56,5 @@ Branch: feat/ollama-manager-plugin
 - 2026-12-22 06:52 4.1 Closed. Executed by: claude. Evidence: npm test, 510 pass; its changed tests also on Linux and Windows, except the last fixes of Antigravity's review, which run there with the workflow; reviewed by Codex and Antigravity, reviews/code-review.md; the fixes of that review are read again with 4.2. The workflow and the script that changes trust run for the first time after the push. Commits: 3934bdc.
 - 2026-12-22 06:52 4.2 In progress.
 - 2026-12-22 07:19 4.2 Steps 1, 2 and the script of step 4 are done, and docs/verification.md is written with what is pending. Evidence: npm test, 512 pass; 20 pictures, judged met by both reviewers; the check copy passes orca plugin validate and was tried whole with Orca's Node. Open: the checks in Orca itself, which need the user's own yes (P12), and the first run of the workflow. Commits: 4759c1b.
+- 2026-12-22 08:20 Spec revision 4 (R4-S9) approved by Codex, delegated by the user.
+- 2026-12-22 10:45 The whole branch was reviewed in seven rounds by Codex and Antigravity, reviews/code-review.md, and the findings are closed. Evidence: npm test, 521 pass, also with three runs at once; the tests without a browser on Linux, all pass. 4.2 stays In progress: what is open needs the user's own yes (loading the plugin into their Orca, starting their Ollama, installing Orca on the two other systems). The workflow runs for the first time after the push. Commits: 164cc1c.

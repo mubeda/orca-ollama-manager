@@ -7,8 +7,8 @@ One line per check, with the system, the versions, the date and how it was seen.
 | System | Result | How |
 |---|---|---|
 | macOS 27.3, Node 26.15, Chrome 159, OpenSSH 10.6 | 2026-12-22: all pass, 1 left out because it is for another system | `npm test` |
-| Linux | Pending: `npm test` runs with the first push | The tests of start and stop and of the SSH command passed on 2026-12-22 on a virtual machine with Node 26.13 and OpenSSH 10.6 |
-| Windows | Pending: `npm test` runs with the first push | The tests of start and stop and of the SSH command passed on 2026-12-22 on a virtual machine with Windows 11, Node 26.12 and OpenSSH 9.5 |
+| Linux | Pending: `npm test` runs with the first push | All tests without a browser passed on 2026-12-22 on a virtual machine with Node 26.13 and OpenSSH 10.6 |
+| Windows | Pending: `npm test` runs with the first push | On 2026-12-22 the tests without a browser ran on a virtual machine with Windows 11, Node 26.12 and OpenSSH 9.5. Those that need `openssl` could not run there. Of the SSH tests, different ones ran out of time in each run while the machine was very busy, and passed when they ran alone, so the run on GitHub decides |
 
 ## Trust in certificates, changed for real
 
