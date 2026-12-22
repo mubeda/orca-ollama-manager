@@ -11,12 +11,12 @@ Branch: feat/ollama-manager-plugin
 
 | Task | Title | Phase | State | Owner | Note |
 |---|---|---|---|---|---|
-| 1.1 | Ollama client | 1 | In progress | claude | |
-| 1.2 | Certificates are trusted as the computer trusts them | 1 | Open | | |
-| 1.3 | Server list, addresses and tokens | 1 | Open | | |
-| 1.4 | Worker that watches servers while a panel is open | 1 | Open | | |
-| 1.5 | Panel with servers and forms | 1 | Open | | |
-| 1.6 | Panel with models, details and models in memory | 1 | Open | | |
+| 1.1 | Ollama client | 1 | Closed | claude | |
+| 1.2 | Certificates are trusted as the computer trusts them | 1 | Closed | claude | |
+| 1.3 | Server list, addresses and tokens | 1 | Closed | claude | |
+| 1.4 | Worker that watches servers while a panel is open | 1 | Closed | claude | |
+| 1.5 | Panel with servers and forms | 1 | Closed | claude | |
+| 1.6 | Panel with models, details and models in memory | 1 | In progress | claude | |
 | 2.1 | Pull models | 2 | Open | | |
 | 2.2 | Update and delete models | 2 | Open | | |
 | 2.3 | Load and unload models | 2 | Open | | |
@@ -33,3 +33,8 @@ Branch: feat/ollama-manager-plugin
 - 2026-12-21 21:31 Two review rounds by Codex and Antigravity, all findings handled.
 - 2026-12-21 21:31 Plan approved by Codex, delegated by the user.
 - 2026-12-21 21:32 Executor: mstack-build. Code writer: claude, one branch, tasks one after another.
+- 2026-12-21 23:46 1.1 Closed. Executed by: claude. Evidence: node --test tests/ollama.test.mjs; reviewed by Codex and Antigravity, reviews/code-review.md. Commits: 0fe48d9.
+- 2026-12-21 23:46 1.2 Closed. Executed by: claude. Evidence: node --test tests/trust.test.mjs, the Windows part also in a Windows 11 machine; reviewed by Codex and Antigravity, reviews/code-review.md. Commits: f29567f.
+- 2026-12-21 23:46 1.3 Closed. Executed by: claude. Evidence: node --test tests/servers.test.mjs; reviewed by Codex and Antigravity, reviews/code-review.md. Commits: bd103c7.
+- 2026-12-21 23:46 1.4 Closed. Executed by: claude. Evidence: node --test tests/worker.test.mjs, 68 pass; reviewed by Codex and Antigravity, reviews/code-review.md. Commits: bdd981b.
+- 2026-12-21 23:46 1.5 Closed. Executed by: claude. Evidence: npm test, 182 pass; reviewed by Codex and Antigravity, reviews/code-review.md. Commits: 7a50201.

@@ -1,0 +1,190 @@
+# Code reviews
+
+Reviewers: Codex `gpt-6.3-astra` high and Antigravity `gemini-4-neon-high`. Writer: claude. Every review here is `cross-vendor`. Each finding was checked against the code before it was accepted; a fix has a test that fails without it.
+
+## Task 1.1, round 1
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| Codex 1, Antigravity 3: a pull passes unknown fields and names on, also the token | fixed | Only `status`, `digest`, `total` and `completed` of the right type go on |
+| Codex 2: no listener turns the check of the end off | fixed | Reading lines no longer depends on the listener |
+| Codex 3, Antigravity 5: a request that cannot start blocks the queue | fixed | The turn is given back |
+| Codex 4: a connection that comes after a cancel | fixed | The agent has to give up and call back when `cancel` aborts; the https agent looks once more in the step of the handover (task 1.2) |
+| Codex 5, Antigravity 2: a read is sent again after other failures than a closed connection | fixed | Only after `ECONNRESET` or `EPIPE` on a kept connection. Antigravity's extra option for SSH: rejected, task 3.2 ends a lost SSH connection with its own reason, which is never sent again |
+| Codex 6: a listener can change how a pull ends | fixed | The end is read first, the listener gets a copy |
+| Codex 6: a listener that throws | rejected | The only listener is the plugin's own code; hiding its errors would hide a defect |
+| Codex 7: a sign-in page counts as a deletion, an error as a load | fixed | Every answer is read; only a deletion may be empty |
+| Codex 8: a list that is none reads as empty | fixed | `not-ollama` |
+| Codex 9, Antigravity 4: a refusal keeps its connection | fixed | The connection ends at once |
+| Codex 10: an empty `error` | fixed | The field counts, not its content |
+| Codex 11, Antigravity 1: the token in capitals in a redirect | fixed | Replaced before the address is read |
+| Codex 12: loading an embedding model can take twice the limit | fixed | One limit for both requests |
+| Codex 13, Antigravity 6: `expires_at` that is no text | fixed | Left out |
+| Codex 14, Antigravity 7: versions such as `1.2hello` | fixed | Three numbers, then the end, `-` or `+` |
+| Codex 14: `0.5.0-rc1` | rejected | Builds after a release carry a suffix too (`0.5.0-3-gabc`), and the trial version has the same API |
+| Antigravity 7: `0.5` | rejected | Ollama always sends three numbers |
+| Codex 15, 16: the stand-in ignores how long a model stays, and counts closed connections | fixed | |
+
+## Task 1.2, round 1
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| Codex 1: an empty first file of authorities is skipped | fixed | Only a file that does not exist is skipped |
+| Codex 2, Antigravity 1: `OK` from a program that failed | fixed | Needs a clean end too |
+| Antigravity 1: Windows skips a certificate it cannot read and checks the next one | fixed | The script stops at the first error. Seen on Windows 11: an unreadable first line, a line that is not base64 and no line end with exit 1 and no `OK`, a trusted root gives `OK` |
+| Codex 3, Antigravity 3: a cancelled request leaves the system's program running | fixed | It ends with the request, and its folder goes |
+| Codex 4, Antigravity 2: a connection that ends or is cancelled at the handover | fixed | The cancelled one: without the last look, 2 of 12 connections stayed open. The ended one needs nothing: a real socket reports its end after the handover, and Node's agent then frees the place |
+| Codex 5, Antigravity 4: a lost connection reads as a refused certificate | fixed | Node's own verdict counts on Linux only |
+| Antigravity 5: Windows reasons with a space | fixed | |
+| Own check against real sites: the raw output of the macOS program was in the message | fixed | Only its reason, such as `NOT_TRUSTED` |
+
+## Task 1.3, round 1
+
+Codex's run ended without an answer: OpenAI's content filter stopped it. It was asked again in round 2.
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| Antigravity 1: a token that is gone from the key store sends the request without one | fixed | `signin` with the reason |
+| Antigravity 2: an unreadable list is replaced at the start, so a restart forgets the notice | fixed | Nothing is written until the person saves a server |
+| Antigravity 3: SSH hosts such as `[gpu-box:bad]` or `a:1:2` | fixed | Square brackets and more than one colon only for IPv6 addresses |
+| Antigravity 4: stored entries that are only partly right | fixed | Every field has to read back as the same |
+| Antigravity 4: names and destinations that are there twice in a stored list | rejected | They do no harm, and refusing them would hide the whole list |
+
+## Tasks 1.1 and 1.2, round 2
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| Codex 1, Antigravity 1: `false`, `null` or `[]` counts as a deletion, a load or an unload | fixed | Only an object counts, for `/api/generate` one with `done: true`, for `/api/embed` one with `embeddings`, as Ollama's own source sends them |
+| Codex 2: a token in capitals in a redirect becomes the token when the address is read | fixed | Replaced again after reading |
+| Codex 3: a listener that cancels at `success` | fixed | The pull is over before the listener hears of it |
+| Codex 4: the second try has the full time again | fixed | It has what is left of the first |
+| Codex 5: a list in which no entry can be read is shown as empty | fixed | `not-ollama` |
+| Codex 6: a token that is the word `success` | fixed | The end is told apart before the text is replaced |
+| Codex 7: a test can wait for ever | fixed | It waits 2 s at most |
+| Codex 8: `-q` is missing for the macOS program | rejected | With `-q` the program gives no reason, and the message has to name one. A deviation from step 8 of task 1.2, seen with real certificates |
+| Codex 9: an unused switch in the stand-in | fixed | Removed |
+| Own finding while building task 1.4: a request cancelled before its connection began crashed the worker | fixed | The agent threw an error of another kind, whose `code` is a number |
+
+## Task 1.3, round 2
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| Codex 1: two stored servers with one token | fixed | Such a list is not read |
+| Codex 2: a token that is neither text nor `null` removes the saved one | fixed | Refused |
+| Codex 3, Antigravity 2: a token that is replaced while it is read | fixed | Read again |
+| Codex 4: a selection that was not saved is reported as saved | fixed | Refused, the old selection stays |
+| Codex 5, Antigravity 3: a failed first save forgets the notice about an unreadable list | fixed | The notice is stored with the list until a server was saved |
+| Codex 6: a stored token without its address | fixed | `signin` with the reason |
+| Codex 7: `sshAddress` is exported | rejected | Task 1.4 shows the address with it |
+| Antigravity 1: `get` hands out the stored entry with the name of its secret | fixed | It gives what `list` gives |
+
+## Task 1.4, round 1
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| Codex 1: a request that waits goes to a server that was removed or changed | fixed | The connection is dropped in the moment the list is written, before the token is deleted |
+| Codex 2: Test connection and Refresh answer for an earlier destination | fixed | The destination is checked again after the work |
+| Codex 3, Antigravity 2: Test connection goes on when the worker ends | fixed | It is closed with the worker |
+| Codex 4, Antigravity 1: a connection that is just opening is opened again when the worker ends | fixed | Nothing is opened after the end, and the end waits 1 s at most |
+| Codex 5: a list version of another server | fixed | Refused with `dest` |
+| Codex 6: a server that is left before its first check ended stays "not checked" | fixed | The check goes on |
+| Codex 7: the models in memory are read last when everything is due | fixed | They are read first |
+| Codex 8: the second try waits behind other requests | fixed | It keeps its turn |
+| Codex 9: a failure from before a change is shown | fixed | Read again, as a success is |
+| Codex 10: long names and addresses are cut | fixed | They come back as they were saved |
+| Codex 11: one large item is never given | fixed | A part has at least one item |
+| Codex 12: Test connection has a connection of its own | fixed | For a server that was not changed. Another address or token cannot use the kept connection |
+| Codex 13: a server does not count as changing while the key store is asked | fixed | Marked before the first wait |
+| Codex 14: models that are left out are not counted | fixed | They are |
+| Codex 15: a repeated first save makes a second copy of an unreadable list | fixed | One name for each start of the worker |
+| Codex 16, Antigravity 5: removing another server restarts the selected one | fixed | Only when the selection changed |
+| Codex 17, Antigravity 6: the stand-in for Orca leaves timers | fixed | Cleared with every end |
+| Codex 18: no test plays a change of the project | rejected | The worker does not listen to Orca's events, and the stand-in has none, so a worker that did would fail every test |
+| Antigravity 3: a saved SSH host is contacted at once, a new name starts a check | fixed | Neither happens |
+| Antigravity 4: a request that is already over opens a page | fixed | It does not |
+| Antigravity 7: `deactivate` fails after a failed `activate` | fixed | It ends quietly, both are tested |
+
+## Task 1.4, round 2
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| Codex 1, Antigravity 1: Test connection sends a request after its server changed | fixed | The destination is compared once more right before sending |
+| Codex 2, Antigravity 3: a silent server is found out after 16 s, and a failed memory read is repeated with everything else | fixed | An opening check begins with the version. Later a memory read that finds the server away sets its state, any other failure only marks that list |
+| Codex 3, 6: the opening check is lost or doubled when the selection changes | fixed | A server has one visit at a time, which belongs to the open panel and is shared by all who want it |
+| Codex 4: a request that waits for a connection stays pending after the end | fixed | It ends when its server is dropped |
+| Codex 5: `deactivate` waits for an `activate` that never ends | rejected | Orca itself waits at most 2 s, and before `activate` has ended there is no timer, request or connection to end. One that ends late is closed at once |
+| Codex 7, 12, Antigravity 2, 4: selecting, saving and removing at the same time watch the wrong server, twice or not at all | fixed | One function follows every write of the list, in the moment it counts, instead of three handlers |
+| Codex 8: a failed memory read starts everything every 5 s | fixed | See above |
+| Codex 9: a part of a list above 512 KiB | fixed | Texts that other parts of the worker hand in are cut to 2,000 characters |
+| Codex 10: removing a token that is not there counts as a change | fixed | It does not |
+| Codex 11: a restart makes a second copy of an unreadable list | fixed | The key comes from the content |
+
+## Task 1.5, round 1
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| Codex 1: a late state answer brings back an earlier worker | fixed | Requests for the state are numbered; the answer of another worker counts only when it was asked for later |
+| Codex 2: lists of the earlier worker stay visible | fixed | A list belongs to its worker |
+| Codex 3: edits during Save are lost, the message names the wrong server | fixed | The fields cannot be changed while the form is saved |
+| Codex 4: a failure is not seen when the form was closed during Save | fixed | It is shown as a message on the page |
+| Codex 5, Antigravity 1: the panel asks for a list in a loop | fixed | It asks again only when the state named another version meanwhile |
+| Codex 6, Antigravity 3: the token's buttons do not end a running test | fixed | They do, and do nothing during Save |
+| Codex 7: a line break inside a pasted token gets lost | fixed | Such a paste is refused with the reason |
+| Codex 8: a request above 64 KiB is reported as lost | fixed | It is not sent, and the form says why |
+| Codex 9: old numbers of models look current | fixed | A row names the time of the oldest thing it shows |
+| Codex 10: an open menu keeps old data of its server | fixed | Edit and Remove take the present data, the button's name follows, and the menu closes when its server is gone |
+| Codex 11: the focus lands on another action | fixed | Every action has its own key |
+| Codex 12: an open menu ends up outside of a narrowed panel | fixed | It closes when the panel changes its size |
+| Codex 13: a long version runs into the buttons | fixed | It wraps |
+| Codex 14, 15: two tests prove less than they say | fixed | One part of the address is changed in place; one deadline of 3 s from the return |
+| Codex 16: "0 in memory" is left out | fixed | It is shown |
+| Codex 17: unused code for a success message | fixed | Removed |
+| Antigravity 2: after Replace there is no way back | fixed | "Keep the saved token" and "Remove the saved token" stand below the field |
+| Antigravity 4: the error of a saved token is not linked to its buttons | fixed | `aria-describedby` |
+
+## Task 1.4, round 3
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| Codex 1: Test connection sends after its server was removed | fixed | A server's entry has one signal that ends what was started for it |
+| Codex 2, Antigravity 1: Refresh goes on with a server's new destination | fixed | The destination is compared again after the wait |
+| Codex 3: a server whose lists ask for a sign-in alternates with Running | fixed | A failed list that says the server is away sets its state, and a server that was away is Running only when its lists answered |
+| Codex 4: a replaced token leads the old visit to the new connection | fixed | It ends before it sends anything |
+| Codex 5: a new panel takes over a connection attempt of the closed one | rejected | The attempt belongs to the server and has its own time limit. What it says after the reopening is news about the same destination, and a second attempt beside it would not be faster |
+| Codex 6: Refresh and the regular reading overlap | fixed | The regular reading joins a running check |
+| Codex 7: an overdue reading waits 5 s more | fixed | It comes right after the check that delayed it |
+| Codex 8: Test connection waits for a key store that never answers | fixed | It ends with the worker |
+| Codex 9: `answer` is public without need | fixed | Removed |
+
+## Tasks 1.4 (round 4) and 1.5 (round 2)
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| Codex 1: a change that is still running when the worker ends writes over the next worker's list | fixed | An ended worker writes no list any more |
+| Codex 2: a key store that never answers stops every further check of a server | fixed | It has the time limit of a check, and the next check asks it again. This replaces the rejection of round 3, Codex 5 |
+| Codex 3: models of the new address stand under the old one | fixed | The page takes a server only with the destination that the state names |
+| Codex 4: Refresh and the regular reading of the memory overlap, or it comes late | fixed | The pause counts from the last reading, whoever started it |
+| Codex 5: Test connection succeeds with a token that was replaced meanwhile | fixed | It ends with the server's entry, also while it waits for the connection |
+| Codex 6: a new server is Running until its lists ask for a sign-in | fixed | It turns Running when its lists answered |
+| Codex 7: an open menu keeps the earlier destination and name | fixed | It closes when the destination changes, and takes over a new name |
+| Codex 8: a field's error after Test connection is not announced | fixed | The field gets the focus, as after Save |
+| Codex 9: `refresh(id)` of the plan does not work any more | fixed | Without a destination it takes the present one |
+| Codex 10: an error about a derived name stays after the address was changed | fixed | It goes with the address when the name is empty |
+| Codex 11: the port in a test sometimes stays the same | fixed | The digit is a number now, and the whole address is compared |
+| Antigravity 1: a wait on a signal that has already ended never ends, and Test connection still sends after the worker's end | fixed | Both end at once. The part about the page's own signal is rejected: nothing is sent after it, and nobody reads the answer |
+| Antigravity 2: field errors of Test connection and a refused paste are not announced | fixed | The field gets the focus, and the token's hint is a live region |
+| Antigravity 3: joining a running check delays an overdue reading of the memory | fixed | See Codex 4 |
+| Antigravity 4: the test for Refresh during a check runs after the check | fixed | The first list of models is held back now; without the wait the test fails |
+
+## Tasks 1.4 (round 5) and 1.5 (round 3)
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| Codex 1: an ended worker still writes when it was just keeping an unreadable list | fixed | The end is checked right before the list is written |
+| Codex 5: a key store that does not say whether it is there blocks every change | fixed | It has the time limit of a check, then the token is refused with the reason |
+| Codex 6: a check by hand is followed at once by the regular one | fixed | The time of the last check belongs to the server, whoever started it |
+| Codex 7: an open menu keeps the old address while the new list is on its way | fixed | The state decides, which knows first |
+| Codex 16: the test for Refresh during a check depends on timing | fixed | The first list is held back until the test lets it go |
+| Antigravity 5: the time an answer takes is added to the 5 s of the memory | fixed | The pause counts from the request |
+| Antigravity 6: a key store that never answers holds up the worker's end for 1 s | rejected | That is within the 2 s Orca gives, and Node's timer does not keep a process alive |
+| Antigravity 10: a second menu that opens over the first one is not followed | fixed | The first one closes before the second one counts |
