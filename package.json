@@ -1,0 +1,15 @@
+{
+  "name": "ollama-manager",
+  "version": "0.1.0",
+  "description": "Ollama Manager for Orca",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "node tools/build.mjs --check && node --test \"tests/*.test.mjs\""
+  },
+  "devDependencies": {
+    "puppeteer-core": "26.3.0"
+  }
+}
