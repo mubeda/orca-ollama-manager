@@ -48,20 +48,31 @@ export async function open(t, { local, servers = [], ...options } = {}) {
   if (servers.length) await box.reload()
   const text = selector => page.$eval(selector, node => node.innerText).catch(() => '')
   const until = async (check, what) => {
-    for (let i = 0; i < 300; i++) {
+    for (const end = Date.now() + 15_000; Date.now() < end;) {
       const value = await check()
       if (value) return value
       await wait(10)
     }
     assert.fail(`${what ?? check}\n${await text('body')}`)
   }
-  const click = async (name, scope = 'body') => {
-    const found = await until(async () => (await page.evaluateHandle((name, scope) =>
-      [...document.querySelectorAll(`:is(${scope}) button`)].find(node => (node.getAttribute('aria-label') ?? node.innerText).trim() === name && node.checkVisibility()), name, scope)).asElement(), `no button ${name}`)
+  // What a check brings can move a row between the look at its place and the click, so a click that went elsewhere is done again.
+  const press = async (find, what, tries = 5) => {
+    const found = await until(find, `no ${what}`)
     // Scrolling closes a menu, so what has to be scrolled to is there before the click.
-    await found.evaluate(node => { node.scrollIntoView({ block: 'nearest' }); return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))) })
-    await found.click()
+    await found.evaluate(node => {
+      node.scrollIntoView({ block: 'nearest' })
+      window.hit = false
+      window.addEventListener('click', ({ target }) => { window.hit = node.contains(target) }, { capture: true, once: true })
+      return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+    })
+    await found.click().catch(() => {}) // it was drawn anew
+    if (await page.evaluate(() => window.hit)) return
+    assert.ok(tries > 1, `the click never reached ${what}`)
+    await press(find, what, tries - 1)
   }
+  page.click = selector => press(() => page.$(selector), selector)
+  const click = (name, scope = 'body') => press(async () => (await page.evaluateHandle((name, scope) =>
+    [...document.querySelectorAll(`:is(${scope}) button`)].find(node => (node.getAttribute('aria-label') ?? node.innerText).trim() === name && node.checkVisibility()), name, scope)).asElement(), `button ${name}`)
   const type = async (name, value) => {
     await page.focus(`[name="${name}"]`)
     await page.$eval(`[name="${name}"]`, node => node.select())

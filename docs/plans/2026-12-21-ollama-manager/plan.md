@@ -1,7 +1,7 @@
 # Ollama Manager for Orca
 
 Status: Approved 2026-12-21 (by Codex `gpt-6.3-astra`, approvals delegated by the user)
-Spec: spec.md (Status line: Approved 2026-12-21, revision 3, sha256 1518d4556ab7)
+Spec: spec.md (Status line: Approved 2026-12-22, revision 4, sha256 31cda03419dc)
 Repository: this repository
 Base: main
 Scenario coverage: v1
@@ -192,6 +192,7 @@ Skill gaps: no installed skill covers how systems trust certificates (task 1.2) 
 - 2026-12-21 Q: Outline, decisions P1 to P7 and spec revision 2 / Recommended: as drafted / Decision: P2 and P6 replaced, P8 added, the rest accepted (Codex, nine rounds).
 - 2026-12-21 Evidence: trial of HTTP over `ssh -W` on macOS and from Windows 11, direct and through a jump host, with an unknown jump host key / Decision: P8 and P9.
 - 2026-12-21 Q: What did the first reviewer of revision 2 miss? / Recommended: take over Antigravity's eight findings as revision 3 / Decision: approved (Codex).
+- 2026-12-22 Q: What does R4-S9 ask before the first answer? / Recommended: Connecting / Decision: approved as spec revision 4; no task changes (Codex).
 - 2026-12-21 Evidence: `ssh -W` ends normally when the far side closes after its answer, and with exit 255 and "open failed" when nothing listens on the port / Decision: five kinds of end in task 3.2.
 - 2026-12-21 Q: Plan review by Codex and Antigravity, 32 findings / Decision: see `reviews/plan-review-1.md`.
 - 2026-12-21 Evidence: `ssh -G` prints a `proxyjump` line on macOS (10.6), Linux and Windows (9.5); a `Duplex` made from a process works as a kept connection in Orca's Node only with five socket methods added; `ssh -W` ended at once after its parent was killed in three states and after 13 s in a fourth / Decision: P8, P9 and task 3.2.

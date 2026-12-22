@@ -54,4 +54,5 @@ test('the workflow runs on three systems, may only read, and takes no action tha
   assert.deepEqual([...text.matchAll(/^ +- run: (.+)$/gm)].map(([, command]) => command), ['npm ci', 'npm test', 'node tests/trust-system.mjs'])
   // No other step is left out, and none may fail.
   assert.deepEqual([...text.matchAll(/^[ -]+(?:if|continue-on-error): .+$/gm)].map(([line]) => line.trim()), ["if: runner.os == 'Linux'"])
+  assert.match(text, /^ +- name: .+\n +if: runner\.os == 'Linux'\n +run: ssh -V .+$/m)
 })

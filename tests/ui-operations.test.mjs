@@ -16,6 +16,7 @@ const operations = page => page.$$eval('.operation', all => all.map(node => node
 const said = page => page.$eval('#said', node => node.textContent)
 
 async function pull(box, name) {
+  await box.until(async () => await box.dialog() === '') // the one before is still closing
   await box.click('Pull a model')
   await box.type('model', name)
   await box.page.keyboard.press('Enter')
@@ -34,7 +35,8 @@ const record = (number, more) => ({
 })
 
 test('a pull is asked for by name, and shows what the server reports', async t => {
-  const steps = [{ status: 'pulling manifest' }, 300, part('aa', 2_000_000_000, 900_000_000), LONG]
+  const seen = Promise.withResolvers()
+  const steps = [{ status: 'pulling manifest' }, seen.promise, part('aa', 2_000_000_000, 900_000_000), LONG]
   const box = await open(t, { local: { behavior: { pull: steps } } })
   const { page, ollama, until, waitFor, dialog } = box
   await box.click('Pull a model')
@@ -49,6 +51,7 @@ test('a pull is asked for by name, and shows what the server reports', async t =
   await waitFor('.operation', /gemma3:4b\s+Cancel\s+Pulling\s+This computer\s+pulling manifest/)
   assert.deepEqual(await page.$eval('.operation progress', node => [node.hasAttribute('value'), node.getAttribute('aria-label')]), [false, 'the pull of gemma3:4b on This computer'])
   assert.ok(!/%/.test(await box.text('.operation')))
+  seen.resolve()
   await until(async () => /Started: the pull of gemma3:4b/.test(await said(page)))
   await waitFor('.operation', /Pulling\s+This computer\s+45%\s+900 MB of 2 GB\s+pulling aa/)
   assert.equal(await page.$eval('.operation progress', node => node.value), 45)
@@ -73,7 +76,8 @@ test('the same model again shows the pull that runs', async t => {
 
 test('a pull goes on while the panel is closed or shows another server', async t => {
   const other = await another(t, { models: [model('theirs')] })
-  const box = await open(t, { ...FAST, local: { behavior: { pull: [part('aa', 100, 20), 600, part('aa', 100, 70), LONG] } }, servers: [{ name: 'GPU box', address: other.url }] })
+  const closed = Promise.withResolvers()
+  const box = await open(t, { ...FAST, local: { behavior: { pull: [part('aa', 100, 20), closed.promise, part('aa', 100, 70), LONG] } }, servers: [{ name: 'GPU box', address: other.url }] })
   const { page, until, waitFor } = box
   await pull(box, 'gemma3')
   await waitFor('.operation', /20%/)
@@ -82,7 +86,7 @@ test('a pull goes on while the panel is closed or shows another server', async t
   await waitFor('.operation', /gemma3\s+Cancel\s+Pulling\s+This computer\s+20%/)
   await page.goto('about:blank').catch(() => {})
   await until(() => box.worker.state.pages() === 0)
-  await wait(700)
+  closed.resolve()
   await page.goto('http://panel.test/')
   await waitFor('.operation', /gemma3\s+Cancel\s+Pulling\s+This computer\s+70%/)
   assert.deepEqual([pulls(box.ollama), pulls(other)], [['gemma3'], []])
@@ -278,12 +282,16 @@ test('Resume shows the pull of the same model that runs already', async t => {
 test('a pull that fails at once is announced, also when its row is folded away, and also twice', async t => {
   const box = await open(t, { local: { behavior: { pull: [{ error: 'no such model' }] } } })
   await interrupted(box)
-  const texts = []
-  for (let i = 0; i < 2; i++) {
+  await hear(box.page)
+  const failed = async () => (await heard(box.page)).filter(text => text === 'Failed: the pull of one on This computer.').length
+  for (const times of [1, 2]) {
+    await box.until(async () => await box.dialog() === '')
+    const before = await failed()
     await pull(box, 'one')
-    await box.until(async () => { const text = await said(box.page); return text.startsWith('Failed') && !texts.includes(text) && texts.push(text) })
+    await box.until(async () => pulls(box.ollama).length === times && await failed() > before)
+    await box.until(async () => await box.dialog() === '') // what was said in it is said again
   }
-  assert.deepEqual(texts.map(text => text.trim()), Array(2).fill('Failed: the pull of one on This computer.'))
+  assert.equal(await box.page.evaluate(() => window.same), false)
   await box.click('Show 3 more')
   await wait(100)
   assert.match(await said(box.page), /^Failed/)
@@ -396,7 +404,7 @@ test('Delete asks again when the server points elsewhere', async t => {
   await box.worker.servers.save({ ...box.at[0], input: { kind: 'address', name: 'Moved box', address: second.url } })
   await box.waitFor('.server.chosen', /Moved box/)
   await box.click('Delete', 'dialog *')
-  await box.waitFor('dialog', /The address of this server was changed, so nothing was deleted/)
+  await box.waitFor('dialog', /The name or the address of this server was changed, so nothing was deleted/)
   assert.match(await box.dialog(), /3 GB[^]*Moved box/)
   assert.deepEqual([...deletions(first), ...deletions(second)], [])
   await box.click('Delete', 'dialog *')
@@ -516,6 +524,7 @@ test('a model is loaded for one of five times, and unloaded again', async t => {
   assert.deepEqual(await offered(box, 'one'), ['Details', 'Load', 'Update', 'Delete'])
   assert.deepEqual(await offered(box, 'big:cloud'), ['Details', 'Update', 'Delete'])
   await choose(box, 'one', 'Load')
+  assert.match(await box.dialog(), /^Load one on This computer/)
   assert.deepEqual(await page.$$eval('dialog [type="radio"]', all => all.map(node => [node.closest('label').innerText.trim(), node.checked])), [
     ['For the server’s own time', true], ['For 5 minutes', false], ['For 30 minutes', false], ['For 1 hour', false], ['Until it is unloaded', false]
   ])
@@ -566,6 +575,33 @@ test('while a model loads its row shows that, with Cancel in place of Load and U
   await choose(box, 'two', 'Load')
   await picture(page, 'load-280')
   await readable(page, 'load form')
+})
+
+test('the forms of Pull and Load close when their server gets another name, because it can be the name of another one now', async t => {
+  const other = await another(t, { models: [model('one')] })
+  const box = await open(t, { timings: SLOW, servers: [{ name: 'Box', address: other.url }] })
+  await box.page.evaluate(() => document.querySelector('.server:nth-child(2) .server-main').click())
+  await box.waitFor('[data-key="models"]', /one/)
+  let name = 'Box'
+  for (const show of [() => box.click('Pull a model'), () => choose(box, 'one', 'Load')]) {
+    await show()
+    await box.waitFor('dialog', new RegExp(`on ${name}|${name}`))
+    name += ' 2'
+    await box.worker.servers.save({ ...box.at[0], input: { kind: 'address', name, address: other.url } })
+    await box.until(async () => await box.dialog() === '')
+    assert.deepEqual(box.requests.filter(({ name }) => /^model\.(pull|load)$/.test(name)), [])
+  }
+
+  // Before the page has heard of it, the worker refuses.
+  await choose(box, 'one', 'Load')
+  let go
+  const list = new Promise(resolve => { go = resolve })
+  box.box.hold = (name, input) => name === 'list' && input.kind === 'servers' ? list : undefined
+  await box.worker.servers.save({ ...box.at[0], input: { kind: 'address', name: 'Other', address: other.url } })
+  await box.click('Load', 'dialog *')
+  await box.waitFor('dialog', /This server was changed or removed in the meantime/)
+  assert.deepEqual(other.requests.filter(({ path }) => path === '/api/generate'), [])
+  go()
 })
 
 test('a load that does not fit shows the words of the server', async t => {
@@ -709,10 +745,15 @@ test('the time that was sent stays chosen until the answer is there', async t =>
 
 const hear = page => page.evaluate(() => {
   window.heard = []
+  window.same = false // the same text again in the same place is not read out
+  const last = new Map()
   const hint = document.querySelector('dialog [aria-live="polite"].hint')
   new MutationObserver(changes => {
     const node = hint ?? changes.map(({ target }) => target).find(node => node.matches?.('p.unseen:not([data-key])'))
-    if (node) window.heard.push(node.textContent.trim())
+    if (!node) return
+    window.heard.push(node.textContent.trim())
+    if (last.get(node) === node.textContent) window.same = true
+    last.set(node, node.textContent)
   }).observe(hint ?? document.body, { subtree: true, childList: true, characterData: true })
 })
 const heard = page => page.evaluate(() => window.heard.filter(text => text && text !== 'This computer: Running.')) // the panel was only just opened

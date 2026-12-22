@@ -303,16 +303,18 @@ test('a server that is being changed takes no pull', async t => {
   const server = await add(page, { name: 'Box', address: other.url })
   orca.data.storage.set('operations', { v: 1, operations: [] })
   const interrupted = await becomes(page, await start(page, 'zero', { ...at(await add(page, { address: '127.0.0.1:1' })) }), 'interrupted')
-  let answer
+  let holds
+  const held = []
   const { call } = orca.host
-  orca.host.call = (method, params) => method === 'secrets.protection' ? new Promise(resolve => { answer = () => resolve(call(method)) }) : call(method, params)
+  orca.host.call = (method, params) => method === 'secrets.protection' && holds ? new Promise(resolve => { held.push(() => resolve(call(method))) }) : call(method, params)
   for (const [id, dest, address] of [[server.id, server.dest, other.url], [interrupted.serverId, interrupted.dest, 'https://a.example']]) {
+    holds = true
     const saved = page.ask('server.save', { id, dest, input: { kind: 'address', name: `Box ${address}`, address }, token: TOKEN })
-    await until(() => worker.servers.changing(id) && answer)
+    await until(() => worker.servers.changing(id) && held.length)
     const refused = id === server.id ? await page.ask('model.pull', { ...at(server), model: 'one' }) : await page.ask('operation.resume', { id: interrupted.id })
     assert.deepEqual([refused.ok, refused.error.message], [false, 'This server is being changed at the moment.'])
-    answer()
-    answer = undefined
+    holds = false
+    for (const go of held.splice(0)) go()
     assert.ok((await saved).ok)
   }
   orca.host.call = call
@@ -694,7 +696,7 @@ test('a server that repeats the token leaves it nowhere', async t => {
 
 const SLOW = { ...FAST, memoryMs: LONG, checkMs: LONG } // the list on the page stays as it was read first
 const digest = name => model(name).digest
-const change = async (page, name, request, more) => page.ask(`model.${request}`, { ...HERE, model: name, ...more })
+const change = async (page, name, request, more) => page.ask(`model.${request}`, { ...HERE, model: name, ...request === 'delete' && { server: 'This computer' }, ...more })
 const deletions = ollama => ollama.requests.filter(({ path }) => path === '/api/delete').map(({ body }) => body.model)
 const listed = async page => (await page.list('models')).map(({ name, size, digest }) => ({ name, size, digest }))
 const shown = (page, count) => until(async () => (await page.state()).lists.models.count === count && (await page.state()).lists.models.readAt)
@@ -1074,22 +1076,74 @@ test('a changed server gets no deletion, and neither does the one before it', as
   const now = worker.servers.list().find(({ id }) => id === server.id)
   await page.server(({ installed }) => installed === 1, server.id)
   const sent = [first, second].map(({ requests }) => requests.length)
-  assert.equal((await page.ask('model.delete', { ...at(server), model: 'two', digest: digest('two') })).error?.field, 'dest')
-  const { ok, changed } = await page.ask('model.delete', { ...at(server), model: 'one', digest: digest('one') })
+  assert.equal((await page.ask('model.delete', { ...at(server), server: 'Box', model: 'two', digest: digest('two') })).error?.field, 'dest')
+  const { ok, changed } = await page.ask('model.delete', { ...at(server), server: 'Box', model: 'one', digest: digest('one') })
   assert.deepEqual([first, second].map(({ requests }) => requests.length), sent)
   assert.deepEqual([ok, changed?.moved, changed?.dest, changed?.server, changed?.digest], [true, true, now.dest, 'Box', digest('one')])
   assert.deepEqual([...deletions(first), ...deletions(second), ...deletions(ollama)], [])
   assert.equal((await page.ask('model.delete', { serverId: 'gone', dest: 'gone', model: 'one', digest: digest('one') })).error?.field, 'dest')
 
+  // The name counts, too: another server can have it by now.
+  const renamed = await page.ask('model.delete', { ...at(now), server: 'Other box', model: 'one', digest: digest('one') })
+  assert.deepEqual([renamed.changed?.moved, renamed.changed?.server, deletions(second)], [true, 'Box', []])
+
   // While a deletion runs, the server stays as it is.
   const held = Promise.withResolvers()
   second.behavior['/api/delete'] = { until: held.promise }
-  const deleted = page.ask('model.delete', { ...at(now), model: 'one', digest: digest('one') })
+  const deleted = page.ask('model.delete', { ...at(now), server: 'Box', model: 'one', digest: digest('one') })
   await until(() => deletions(second).length)
   const saved = await page.ask('server.save', { id: now.id, dest: now.dest, input: { kind: 'address', name: 'Box', address: first.url } })
   assert.equal(saved.error?.message, 'This has to wait for the deletion of one.')
   held.resolve()
   assert.ok((await deleted).ok)
+})
+
+test('a deletion that waits is not sent after the last panel closed, also when it is opened again meanwhile', async t => {
+  for (const waits of ['the list', 'the connection']) {
+    const { page, ollama, worker, open } = await setup(t, { local: { models: [model('one')] }, timings: SLOW })
+    await shown(page, 1)
+    const held = Promise.withResolvers()
+    const { length } = ollama.requests
+    let asked
+    if (waits === 'the list') ollama.behavior['/api/tags'] = { until: held.promise }
+    else {
+      const { clientFor } = worker.state
+      worker.state.clientFor = async (...at) => { asked = true; await held.promise; return clientFor(...at) }
+    }
+    const deleted = change(page, 'one', 'delete', { digest: digest('one') }).catch(() => ({ ok: false }))
+    await until(() => asked || ollama.requests.length > length)
+    page.close()
+    await until(() => !worker.state.pages())
+    open()
+    held.resolve()
+    assert.equal((await deleted).ok, false)
+    await wait(200)
+    assert.deepEqual(deletions(ollama), [], waits)
+  }
+})
+
+test('a pull waits for a deletion that was sent, also after the panel closed', async t => {
+  const { page, ollama } = await setup(t, { local: { models: [model('one')], behavior: { pull: [{ status: 'success' }] } }, timings: SLOW })
+  await shown(page, 1)
+  const held = Promise.withResolvers()
+  ollama.behavior['/api/delete'] = { until: held.promise }
+  change(page, 'one', 'delete', { digest: digest('one') }).catch(() => {})
+  await until(() => deletions(ollama).length)
+  await start(page, 'one')
+  page.close()
+  await wait(200)
+  assert.deepEqual(pulls(ollama), [])
+  held.resolve()
+  await until(() => pulls(ollama).length)
+})
+
+test('a pull or a load is refused when the name that its form showed is no longer the one of its server', async t => {
+  const { page, ollama } = await setup(t, { local: { models: [model('one')] } })
+  for (const [request, more] of [['pull', {}], ['load', { keepAlive: '5m' }]]) {
+    assert.equal((await change(page, 'one', request, { ...more, server: 'Other' })).error?.field, 'dest')
+  }
+  assert.deepEqual(pulls(ollama), [])
+  assert.ok((await change(page, 'one', 'pull', { server: 'This computer' })).ok)
 })
 
 test('after a deletion whose answer never came the list is out of date until it is read again', async t => {
@@ -1099,9 +1153,13 @@ test('after a deletion whose answer never came the list is out of date until it 
   ollama.behavior['/api/delete'] = { until: held.promise }
   const deleted = change(page, 'one', 'delete', { digest: digest('one') })
   await until(() => deletions(ollama).length)
+  const waiting = await start(page, 'one')
   ollama.models.shift()
   for (const socket of ollama.sockets) socket.destroy()
   assert.equal((await deleted).ok, false)
+  // The server can still be at it, so it would delete what a pull brings now.
+  assert.match((await becomes(page, waiting, 'interrupted')).reason, /did not say whether the deletion of this model has ended/)
+  assert.deepEqual(pulls(ollama), [])
   assert.equal((await page.state()).lists.models.stale, true)
   await page.ask('refresh', HERE)
   assert.deepEqual((await listed(page)).map(({ name }) => name), ['two'])

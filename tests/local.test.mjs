@@ -33,7 +33,7 @@ async function begin(t, about, more) {
   const { options, ...pc } = await stopped(t, about)
   const made = await setup(t, { ...options, ...more })
   const server = check => soon(() => made.page.server(check, 'local'))
-  return { ...made, ...pc, server, act: async (name, which) => made.page.ask(`local.${name}`, name === 'stop' ? { which: which ?? (await server(() => true)).stop } : {}) }
+  return { ...made, ...pc, server, act: async (name, which) => made.page.ask(`local.${name}`, name === 'stop' ? { which: which ?? (await server(() => true)).stop, named: made.worker.operations.runsOn('local') } : {}) }
 }
 
 // What is there
@@ -238,11 +238,11 @@ test('a question whether it is up that still waits for its turn is not sent afte
   await local.close()
 })
 
-test('nor is the first one, and then nothing is started', async () => {
+for (const [what, about] of [['', {}], [' where Ollama is not installed', { found: [] }]]) test(`nor is the first one${what}, and then nothing is started`, async () => {
   const opened = new AbortController()
-  const pc = computer({})
+  const pc = computer(about)
   const answers = signal => new Promise(resolve => signal.addEventListener('abort', () => resolve('cancelled')))
-  const local = createLocal({ ...pc, localUrl: 'http://127.0.0.1:1', answers, watched: () => opened.signal, timings: UP })
+  const local = createLocal({ ...pc, localUrl: 'http://127.0.0.1:1', answers, watched: () => opened.signal.aborted ? undefined : opened.signal, timings: UP })
   let over
   local.start().then(() => { over = true })
   opened.abort()

@@ -1,7 +1,7 @@
 # Progress: Ollama Manager for Orca
 
 Plan: plan.md
-Spec: spec.md (sha256 1518d4556ab7)
+Spec: spec.md (sha256 31cda03419dc)
 Plan status: Approved 2026-12-21
 Plan review: codex gpt-6.3-astra high (cross-vendor); antigravity gemini-4-neon-high (cross-vendor), two rounds, reviews/plan-review-1.md and plan-review-2.md
 Written by: claude

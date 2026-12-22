@@ -25,7 +25,8 @@ const here = () => app.items('servers')?.find(isLocal)
 function confirmStop() {
   const which = here().stop
   let busy = false
-  const words = () => TEXT.here.stopBody((app.items('operations') ?? []).filter(op => op.state === 'running' && op.serverId === here()?.id).map(operationName))
+  const ends = () => (app.items('operations') ?? []).filter(op => op.state === 'running' && op.serverId === here()?.id)
+  const words = () => TEXT.here.stopBody(ends().map(operationName))
   const message = document.createTextNode(words())
   const cancel = button(TEXT.cancel, () => dialog.close())
   const stop = button(TEXT.here.stop, async () => {
@@ -33,7 +34,7 @@ function confirmStop() {
     busy = true
     stop.setAttribute('aria-disabled', 'true')
     stop.querySelector('span').textContent = TEXT.here.stopping
-    const answer = await act('local.stop', { which })
+    const answer = await act('local.stop', { which, named: ends().map(({ id }) => id) })
     dialog.close()
     toast(answer.ok ? TEXT.here.stopped : answer.error.message, answer.ok ? 'good' : 'bad')
   }, { icon: 'stop', tone: 'danger' })

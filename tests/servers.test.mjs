@@ -95,6 +95,20 @@ test('a token needs https and a key store', async () => {
   assert.ok(!box.writes.some(([call]) => call === 'secrets.set'))
 })
 
+test('a saved token is not used while the key store is not available', async () => {
+  const box = backing()
+  const servers = await box.open()
+  const { id } = await servers.save({ id: null, dest: null, input: address('https://gpu-box'), token: 'abc' })
+  assert.equal(await servers.tokenFor(id, 'https://gpu-box'), 'abc')
+  box.protection = async () => 'unavailable'
+  await assert.rejects(servers.tokenFor(id, 'https://gpu-box'), /could not be read from this computer’s key store/)
+})
+
+test('a name that would not fit into a later request is refused', async () => {
+  const servers = await backing().open()
+  await assert.rejects(servers.save({ id: null, dest: null, input: address('http://gpu-box', 'x'.repeat(5001)) }), wrong('name', /too long/))
+})
+
 test('a saved token stays with its address', async () => {
   const box = backing()
   const servers = await box.open()
@@ -338,6 +352,7 @@ test('a token that is replaced while it is read is read again', async () => {
   let go
   box.read = () => new Promise(resolve => { go = resolve })
   const pending = servers.tokenFor(at.id, 'https://a')
+  await wait(1)
   box.read = undefined
   await servers.save({ ...at, input: address('https://a'), token: 'new' })
   go()

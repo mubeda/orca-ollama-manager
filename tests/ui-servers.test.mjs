@@ -487,6 +487,22 @@ test('a page goes on with a new worker whose revision is lower', async t => {
   await until(async () => !await page.$('.notice'))
 })
 
+test('while a server that was changed elsewhere is read again, the page says that it loads', async t => {
+  const { box, page, until, row } = await open(t, { ...FAST, servers: [{ name: 'Box', address: '127.0.0.1:1' }] })
+  await until(() => row('Box'))
+  await page.click('.server:nth-child(2) .server-main')
+  await until(() => page.$('.server.chosen:nth-child(2)'))
+  let go
+  const list = new Promise(resolve => { go = resolve })
+  box.hold = (name, input) => name === 'list' && input.kind === 'servers' ? list : undefined
+  const [, { id, dest }] = box.worker.servers.list()
+  await box.worker.servers.save({ id, dest, input: { kind: 'address', name: 'Box', address: '127.0.0.1:2' } })
+  await until(() => page.$('.skeleton'))
+  assert.deepEqual(await page.$$eval('.skeleton p', all => all.map(node => node.innerText.trim())), ['Loading…'])
+  go()
+  await until(async () => !await page.$('.skeleton'))
+})
+
 test('neither the list nor a late answer of the earlier worker is shown', async t => {
   const { box, page, row, until } = await open(t, { ...FAST, servers: [{ name: 'Old', address: '127.0.0.1:1' }] })
   await until(() => row('Old'))

@@ -186,6 +186,7 @@ export async function openServers({ storage, secrets, protection, busy, onWrite 
   // The rules of the form. `token` is a new one, `null` to remove the saved one, or not there to keep it.
   function read({ id, dest, input, token }) {
     const server = parseServer(input)
+    if (server.name.length > 5000) throw new InputError('name', 'This name is too long.') // it has to fit into every request that names the server
     const secret = token == null ? undefined : parseToken(token)
     const https = server.url?.startsWith('https:')
     if (secret && !https) throw new InputError('token', 'A token needs an address that starts with https://.')
@@ -210,7 +211,7 @@ export async function openServers({ storage, secrets, protection, busy, onWrite 
     const server = list.servers.find(server => server.id === id)
     if (!server?.tokenKey || server.url !== url) return undefined
     let saved
-    try { saved = JSON.parse(await secrets.get(server.tokenKey)) } catch {}
+    try { if (await protection() === 'os-keyring') saved = JSON.parse(await secrets.get(server.tokenKey)) } catch {}
     if (!list.servers.includes(server)) return tokenFor(id, url) // changed meanwhile
     if (!text(saved?.token) || saved.url !== url) throw new OllamaError('signin', 'The saved token could not be read from this computer’s key store.')
     return saved.token

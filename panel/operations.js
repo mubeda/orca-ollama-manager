@@ -91,7 +91,7 @@ function openStart(request, texts, { title, symbol, ask, input }) {
     busy = true
     error &&= '\u00a0' // the same words again would not be read out
     morph(form, draw())
-    const answer = await begin(request, { ...at(server), ...input(form.elements) })
+    const answer = await begin(request, { ...at(server), server: server.name, ...input(form.elements) })
     busy = false
     if (answer.ok) return dialog.close()
     if (!dialog.open) return toast(answer.error.message, 'bad')
@@ -102,7 +102,7 @@ function openStart(request, texts, { title, symbol, ask, input }) {
 
   const form = draw()
   const focus = () => form.querySelector('input:checked, input:not([type="radio"])').focus()
-  const dialog = openDialog({ title, body: form, holds: () => !app.items('servers') || (Boolean(latest(server)) && !unusable(server.id)) })
+  const dialog = openDialog({ title, body: form, holds: () => !app.items('servers') || (latest(server)?.name === server.name && !unusable(server.id)) }) // another server can have the name by now
   focus()
 }
 
@@ -113,7 +113,7 @@ const openPull = (texts = TEXT.pullForm) => openStart('model.pull', texts, {
 })
 
 const openLoad = (model, texts = TEXT.loadForm) => openStart('model.load', texts, {
-  title: texts.title(model.name), symbol: 'memory', input: ({ time }) => ({ model: model.name, keepAlive: texts.times[time.value][0] }),
+  title: texts.title(model.name, selectedServer().name), symbol: 'memory', input: ({ time }) => ({ model: model.name, keepAlive: texts.times[time.value][0] }),
   ask: (hint, _, busy) => el('fieldset', { class: 'field', 'aria-describedby': hint.id, 'aria-disabled': busy ? 'true' : undefined, onclick: event => { if (busy) event.preventDefault() } }, el('legend', {}, texts.legend),
     texts.times.map(([, label], i) => el('label', { class: 'choice' }, el('input', { type: 'radio', name: 'time', value: i, checked: i === 0 }), label)), hint)
 })
@@ -132,7 +132,7 @@ function openDelete({ name, size, digest, remote }) {
     busy = true
     confirm.setAttribute('aria-disabled', 'true')
     note.textContent = '' // the same words again would not be read out
-    const { ok, changed, error } = await act('model.delete', { serverId, dest, model: name, digest })
+    const { ok, changed, error } = await act('model.delete', { serverId, dest, server, model: name, digest })
     busy = false
     if (ok && !changed) {
       dialog.close()

@@ -140,7 +140,10 @@ export function createLocal({
           mine.ended = reason
           if (running === mine) running = undefined
           if (mine.stopped) endTree(mine.child, mine.start, 'SIGKILL') // what it left
-          else if (!mine.answered) failed = { reason: `Ollama did not start. ${reason}`, output: await lastLines(printed) }
+          else if (!mine.answered) {
+            const why = failed = { reason: `Ollama did not start. ${reason}` } // at once, because the one before can say that it still runs
+            why.output = await lastLines(printed)
+          }
           await mine.forget()
           resolve()
           onChange(true)
@@ -160,11 +163,17 @@ export function createLocal({
     return mine
   }
 
+  // What `answers` gives, or nothing without an open panel.
+  function asks() {
+    const open = watched()
+    return open && answers(AbortSignal.any([closing.signal, open]))
+  }
+
   async function begin() {
     failed = undefined
     let mine, open
     const waits = () => !failed && !mine?.stopped && !closing.signal.aborted && (open = watched())
-    if (!waits() || await answers(AbortSignal.any([closing.signal, open])) !== 'unreachable' || closing.signal.aborted) return
+    if (await asks() !== 'unreachable' || closing.signal.aborted) return
     const { app, command } = detect()
     try {
       if (!app) mine = await serve(command)
@@ -209,7 +218,7 @@ export function createLocal({
       const { app, command, service } = detect()
       if (service) throw new InputError(null, 'Ollama is a service of this system, so it is started with its command.')
       if (running) return
-      if (!app && !command && await answers() === 'unreachable') throw new InputError(null, 'Neither the Ollama app nor its command was found on this computer.')
+      if (!app && !command && await asks() === 'unreachable') throw new InputError(null, 'Neither the Ollama app nor its command was found on this computer.')
       starting ??= begin().finally(() => {
         starting = undefined
         onChange()

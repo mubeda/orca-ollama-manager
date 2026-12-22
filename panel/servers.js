@@ -117,7 +117,7 @@ function serverProblem(server) {
 
 function serverContent() {
   const server = selectedServer()
-  if (!server) return skeleton(3)
+  if (!server) return skeleton(3, app.items('servers') && TEXT.loading) // without the list, that one says it
   return el('section', { class: 'section', tabindex: '-1', 'data-key': `content ${server.id} ${server.dest}`, 'aria-label': server.name },
     server.state === 'not-checked' && !connecting(server) ? skeleton(3, TEXT.checking(server.name))
       : server.state === 'running' ? [server.note && notice(server.note), runningContent(server)] : [serverProblem(server), app.items('memory') && app.head('memory').total > 0 && memorySection()])

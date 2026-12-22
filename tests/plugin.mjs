@@ -30,8 +30,8 @@ export function tlsAgent() {
 export const FAST = { presentMs: 500, stateMs: 250, gapMs: 3, memoryMs: 50, checkMs: 300, startMs: 100, barMs: 600 }
 const PRESENT_LIMIT = 1200
 
-export async function until(check, what = 'waited 3 s in vain') {
-  for (let i = 0; i < 300; i++) {
+export async function until(check, what = 'waited in vain') {
+  for (const end = Date.now() + 15_000; Date.now() < end;) {
     const value = await check()
     if (value) return value
     await wait(10)

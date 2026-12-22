@@ -53,7 +53,7 @@ const TEXT = {
   showMore: count => `Show ${number(count)} more`, showFewer: 'Show fewer',
   pullForm: { title: server => `Pull a model to ${server}`, model: 'Model', hint: 'A name from ollama.com/library, for example gemma3:4b.', start: 'Pull', starting: 'Starting…' },
   loadForm: {
-    title: name => `Load ${name}`, legend: 'Keep it in memory', start: 'Load', starting: 'Starting…', hint: 'The time starts again each time the model is used.',
+    title: (name, server) => `Load ${name} on ${server}`, legend: 'Keep it in memory', start: 'Load', starting: 'Starting…', hint: 'The time starts again each time the model is used.',
     times: [[null, 'For the server’s own time'], ['5m', 'For 5 minutes'], ['30m', 'For 30 minutes'], ['1h', 'For 1 hour'], [-1, 'Until it is unloaded']]
   },
   unloading: name => `${name} is being unloaded.`,
@@ -61,7 +61,7 @@ const TEXT = {
     title: name => `Delete ${name}?`,
     body: (name, size, server) => `${name}${size ? ` (${size})` : ''} is deleted from ${server}. To use it again, it has to be pulled again.`,
     changed: 'This is no longer the model you were asked about, so nothing was deleted.',
-    moved: 'The address of this server was changed, so nothing was deleted.',
+    moved: 'The name or the address of this server was changed, so nothing was deleted.',
     waits: running => `This has to wait for ${running}.`,
     deleted: (name, server) => `${name} is deleted from ${server}.`
   },

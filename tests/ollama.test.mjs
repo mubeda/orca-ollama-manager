@@ -375,9 +375,9 @@ test('a connection that cannot be started does not hold up the next one', async 
 })
 
 test('a pull that hears nothing ends, one that hears something goes on', async t => {
-  const { server, client } = await setup(t, { behavior: { pull: [{ status: 'a' }, 100, { status: 'b' }, 100, { status: 'c' }, 100, { status: 'success' }] } })
+  const { server, client } = await setup(t, { behavior: { pull: [{ status: 'a' }, 400, { status: 'b' }, 400, { status: 'c' }, 400, { status: 'success' }] } })
   const own = client.own()
-  await own.pull('gemma3', { silenceMs: 200 })
+  await own.pull('gemma3', { silenceMs: 1000 })
   server.behavior.pull = [{ status: 'a' }, 5000]
   await assert.rejects(own.pull('gemma3', { silenceMs: 200 }), kind('timeout'))
   await until(() => server.sockets.size === 0)

@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { setTimeout as wait } from 'node:timers/promises'
 import { model } from './fake-ollama.mjs'
 import { computer, stopped } from './fake-ollama-command.mjs'
 import { fakeSsh } from './fake-ssh.mjs'
@@ -208,6 +207,12 @@ test('Copied stays for its time while the page changes, and never brings an old 
   const { page, box, ssh, choose, waitFor, text, click, until } = await withSsh(t, { hosts: { 'gpu-box': { refuse: 'unknown' } }, saved: [{ host: 'gpu-box' }] })
   await choose('gpu-box')
   await waitFor('.empty code', /^ssh gpu-box/)
+  // The 2 seconds end when the test says so.
+  await page.evaluate(() => {
+    const real = window.setTimeout
+    window.setTimeout = (run, ms, ...rest) => ms === 2000 && run.name === 'mark' ? (window.over = run, 0) : real(run, ms, ...rest)
+  })
+  const over2s = () => page.evaluate(() => window.over())
   await click('Copy')
   await waitFor('.command button', /Copied/)
   await box.worker.servers.save({ id: null, dest: null, input: { kind: 'address', name: 'Other', address: '127.0.0.1:1' } })
@@ -223,17 +228,17 @@ test('Copied stays for its time while the page changes, and never brings an old 
   await waitFor('.empty', /host key of hop/)
   const shown = await text('.empty code')
   assert.notEqual(shown, 'ssh gpu-box')
-  await wait(2100)
+  await over2s()
   assert.equal(await text('.empty code'), shown)
-  assert.match(await text('.command button'), /Copy$/)
+  await waitFor('.command button', /Copy$/)
 
   // It is drawn anew before the 2 seconds are over.
   await click('Copy')
   await choose('This computer')
   await choose('gpu-box')
   await waitFor('.command button', /Copied/)
-  await wait(2100)
-  assert.match(await text('.command button'), /Copy$/)
+  await over2s()
+  await waitFor('.command button', /Copy$/)
 
   await page.evaluate(() => { document.execCommand = () => false })
   await click('Copy')
@@ -334,11 +339,23 @@ test('Start brings Ollama up, and Stop asks first and names what runs there', as
   await menu('This computer')
   await click('Stop Ollama', '[role="menu"]')
   await waitFor('dialog', /This also ends the pull of new/)
+  // One that the question could not name yet is not ended by it.
+  let go
+  const list = new Promise(resolve => { go = resolve })
+  box.hold = (name, input) => name === 'list' && input.kind === 'operations' ? list : undefined
+  await box.worker.operations.pull({ serverId: 'local', dest: 'local', model: 'late' })
+  await click('Stop Ollama', 'dialog')
+  await waitFor('#toasts', /Something was started on this computer meanwhile, so Ollama was not stopped/)
+  box.hold = undefined
+  go()
+  await menu('This computer')
+  await click('Stop Ollama', '[role="menu"]')
+  await waitFor('dialog', /the pull of late/)
   await click('Stop Ollama', 'dialog')
   await waitFor('.empty', /This computer: Not running[^]*Start Ollama/)
   await waitFor('#toasts', /Ollama is stopped/)
   assert.equal(await page.$('dialog'), null)
-  assert.deepEqual([started.length, sent('local.stop')], [1, 1])
+  assert.deepEqual([started.length, sent('local.stop')], [1, 2])
 })
 
 test('what Ollama printed is shown when it did not start, and it can be tried again', async t => {

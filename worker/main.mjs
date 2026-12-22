@@ -105,7 +105,11 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
   })
   handle('connect', at => during(at, () => state.check(at.serverId)))
   for (const act of ['start', 'stop']) {
-    handle(`local.${act}`, async ({ which }) => {
+    handle(`local.${act}`, async ({ which, named = [] }) => {
+      // `named` are the operations that the question before Stop named.
+      if (act === 'stop' && operations.runsOn(LOCAL_ID).some(id => !named.includes(id))) {
+        throw new InputError(null, 'Something was started on this computer meanwhile, so Ollama was not stopped.')
+      }
       await local[act](which)
       await state.refresh(LOCAL_ID)
     })

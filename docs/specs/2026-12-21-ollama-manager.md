@@ -1,10 +1,10 @@
 # Ollama Manager for Orca
 
-Status: Approved 2026-12-21 (revision 3, by Codex `gpt-6.3-astra`, approvals delegated by the user)
+Status: Approved 2026-12-22 (revision 4, by Codex `gpt-6.3-astra`, approvals delegated by the user)
 Size: full    Mode: quick    Type: feature
 Source: conversation 2026-12-21 (a new Orca plugin to control local and remote Ollama servers, using the Git Control plugin and File-Burrito as examples)
 Scenario format: v1
-Revision: 3
+Revision: 4
 
 ## Problem
 
@@ -151,7 +151,7 @@ WHEN an SSH server is needed, the plugin SHALL reach the Ollama port on that hos
 #### Scenario: R4-S9 Tunnel in use by an operation
 - GIVEN a pull or a load runs on an SSH server that is not selected
 - WHEN the panel is opened
-- THEN that server shows Running, not Not connected.
+- THEN that server shows Running if it has already answered. Until its first answer, it shows Not checked (Connecting…), never Not connected while the connection is under way.
 #### Scenario: R4-S11 Late answer from a lost connection
 - GIVEN an SSH server whose connection was lost while an answer was pending, and that was connected again
 - WHEN the old answer arrives
@@ -824,3 +824,4 @@ The user asked that approvals go to Codex (`gpt-6.3-astra`, high). "Codex" below
 - 2026-12-21 Evidence: a trial of HTTP through `ssh -W` with OpenSSH on macOS (several requests over one process, a lost process ends the open request) / Decision: revision 2 replaces the forwarded port.
 - 2026-12-21 Approval rounds of revision 2 by Codex, delegated by the user / Result: approved after nine rounds. Changed on the way: trust in certificates is decided by the computer on every new connection, a lost connection affects only what used it, one jump host is held to the same rules as the SSH host, and no setting of the person's SSH configuration can loosen the host key check.
 - 2026-12-21 Review of revision 2 by Antigravity (`gemini-4-neon-high`) / Result: eight findings, all taken over in revision 3: a stopped Ollama and a normally closed connection behind SSH, loads beside pulls, what happens after a pull whose refresh connection was lost, several windows, no online lookup of revoked certificates, trust for one host only where the system offers it, SSH settings only where the client knows them, and two more checks per system.
+- 2026-12-22 Q: What does an SSH server show whose pull or load has no answer yet (R4-S9), after the reviewers read it differently? / Recommended: Connecting until the first answer, because only an answer says that it runs / Decision: approved as revision 4, with no other change (Codex, delegated by the user).

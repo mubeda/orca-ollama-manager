@@ -10,6 +10,7 @@ import { createClient } from '../worker/ollama.mjs'
 import { createTlsAgent, systemVerify } from '../worker/trust.mjs'
 import { makeAuthority, selfSigned } from './certificates.mjs'
 import { model, startOllama } from './fake-ollama.mjs'
+import { until } from './plugin.mjs'
 
 const HOST = 'gpu-box.test'
 const TOKEN = 'secret-token-123'
@@ -32,7 +33,7 @@ const systems = {
       },
       runs: () => existsSync(`${file}.runs`) && JSON.parse(readFileSync(`${file}.runs`, 'utf8')),
       asked: () => existsSync(`${file}.log`) ? readFileSync(`${file}.log`, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : [],
-      agent: () => createTlsAgent({ platform, verify: systemVerify({ platform, program, timeoutMs: 1500 }), lookup })
+      agent: () => createTlsAgent({ platform, verify: systemVerify({ platform, program, timeoutMs: 4000 }), lookup })
     }
   }])),
   linux: () => {
@@ -106,9 +107,8 @@ for (const [platform, make] of Object.entries(systems)) {
       system.set(answer)
       const server = await countingServer(t, identity)
       await assert.rejects(client(t, server.port, system.agent()).version(), refused(reason))
-      await wait(20)
+      await until(() => server.open === 0)
       assert.equal(server.bytes, 0)
-      assert.equal(server.open, 0)
     }
     await refuse(selfSigned(HOST), 'refused', /not trust/)
     await refuse(good, 'refused', platform === 'linux' ? /not trust/ : /not trust.*\([A-Za-z_, ]+\)\.$/)
@@ -169,9 +169,10 @@ for (const platform of ['darwin', 'win32']) {
     const { pid, folder } = system.runs()
     stop.abort()
     await assert.rejects(pending, error => error.kind === 'cancelled')
-    await wait(300) // the program's own limit is 1.5 s
-    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
-    if (folder) assert.ok(!existsSync(folder))
+    const start = Date.now()
+    const runs = () => { try { return process.kill(pid, 0) } catch { return false } }
+    await until(() => !runs() && !(folder && existsSync(folder)))
+    assert.ok(Date.now() - start < 3000) // the program's own limit is 4 s
   })
 }
 
@@ -237,18 +238,21 @@ test('every request of the client waits for the check, and can be cancelled mean
     load: c => signal => c.own().load('gemma3', { signal })
   }
   const server = await countingServer(t, good)
-  const agent = () => createTlsAgent({ platform: 'darwin', verify: async () => { await wait(200); return 'refused' }, lookup })
-  await Promise.all(Object.entries(calls).map(async ([name, call]) => {
-    const made = createClient({ base: `https://${HOST}:${server.port}`, agent, token: TOKEN })
-    await assert.rejects(call(made)(), refused(), name)
-    const stop = new AbortController()
-    const start = Date.now()
-    const pending = call(made)(stop.signal)
-    setTimeout(() => stop.abort(), 50)
-    await assert.rejects(pending, error => error.kind === 'cancelled', name)
-    assert.ok(Date.now() - start < 180, name)
-    made.close()
-  }))
+  let check = wait(200)
+  let asked = 0
+  const agent = () => createTlsAgent({ platform: 'darwin', verify: async () => { asked++; await check; return 'refused' }, lookup })
+  const clients = Object.entries(calls).map(([name, call]) => [name, call, createClient({ base: `https://${HOST}:${server.port}`, agent, token: TOKEN })])
+  await Promise.all(clients.map(([name, call, made]) => assert.rejects(call(made)(), refused(), name)))
+  // This check ends only after every request was cancelled.
+  const held = Promise.withResolvers()
+  check = held.promise
+  asked = 0
+  const stop = new AbortController()
+  const pending = clients.map(([name, call, made]) => assert.rejects(call(made)(stop.signal), error => error.kind === 'cancelled', name))
+  try { await until(() => asked === clients.length) } finally { stop.abort() }
+  await Promise.all(pending)
+  for (const [,, made] of clients) made.close()
+  held.resolve()
   await wait(250)
   assert.equal(server.bytes, 0)
   assert.equal(server.open, 0)

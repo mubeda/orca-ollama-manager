@@ -52,8 +52,8 @@ export default async function activate(orca) {
 }
 export const deactivate = async () => (await running?.catch(() => {}))?.close()
 `)
-// Any other host is asked without the person's keys and list of known hosts.
-const others = { 'Host * !check-host': { UserKnownHostsFile: 'none', IdentityFile: 'none', IdentitiesOnly: 'yes', IdentityAgent: 'none' } }
+// Every host is asked without the person's keys and list of known hosts. For the test's own one its settings come first and count.
+const others = { 'Host *': { UserKnownHostsFile: 'none', IdentityFile: 'none', IdentitiesOnly: 'yes', IdentityAgent: 'none' } }
 configuration(sshConfig, others)
 console.log(`The copy is in ${out}. Its own Ollama is played at http://127.0.0.1:${port}.`)
 

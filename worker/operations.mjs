@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { cancelled, canonicalName, inWords } from './ollama.mjs'
+import { OllamaError, cancelled, canonicalName, inWords } from './ollama.mjs'
 import { InputError, keptKey } from './servers.mjs'
 import { unless } from './state.mjs'
 
@@ -57,11 +57,12 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
     const held = claims.get(key(mine))
     if (held) throw wait(held)
     claims.set(key(mine), mine)
-    return () => release(mine)
+    return error => release(mine, error)
   }
   const claim = ({ serverId, dest, model, kind }) => take({ serverId, dest, model, kind })
 
-  function release(mine) {
+  // With an error the pull that waits does not begin.
+  function release(mine, error) {
     const held = claims.get(key(mine))
     if (held !== mine) {
       if (held?.next === mine) held.next = undefined
@@ -69,7 +70,7 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
     }
     if (!mine.next) return claims.delete(key(mine))
     claims.set(key(mine), mine.next)
-    mine.next.go()
+    mine.next.go(error)
   }
 
   // The list
@@ -212,12 +213,14 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
     const mine = { ...op, op, stop: new AbortController() }
     if (held) {
       held.next = mine
-      mine.turn = new Promise(resolve => {
-        mine.go = () => {
+      mine.turn = new Promise((resolve, reject) => {
+        mine.go = error => {
+          if (error) return reject(error)
           mine.turn = undefined
           resolve()
         }
       })
+      mine.turn.catch(() => {}) // it can end before `run` waits for it
     } else claims.set(key(op), mine)
     mine.saved = write(put(op)).catch(error => {
       release(mine)
@@ -228,10 +231,12 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
     return { id: op.id, startedAt: op.startedAt }
   }
 
-  function record(kind, { serverId, dest, model }) {
+  // `server` is the name that a form showed. Another server can have it by now.
+  function record(kind, { serverId, dest, model, server }) {
     const name = typeof model === 'string' ? model.trim() : ''
     if (!name) throw new InputError('model', 'Enter the name of a model.')
     const { name: serverName } = servers.get(serverId, dest)
+    if (server !== undefined && server !== serverName) throw new InputError('dest', 'This server was changed or removed in the meantime.')
     return { id: randomUUID(), kind, serverId, serverName, dest, model: name, state: 'running', reason: null, startedAt: now(), endedAt: null }
   }
 
@@ -253,37 +258,41 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
     } finally { free() }
   }
 
-  // Deletes a model if the server is where it was and the name still stands for `digest`.
+  // Deletes a model if the server is where it was and is called `asked.server`, and the name still stands for `digest`.
   // Otherwise it gives what there is to confirm now.
-  async function remove({ serverId, dest: asked, model, digest }) {
-    const { dest, name: server } = servers.list().find(({ id }) => id === serverId) ?? servers.get(serverId, asked)
-    const moved = dest !== asked
+  async function remove({ serverId, model, digest, ...asked }) {
+    const { dest, name: server } = servers.list().find(({ id }) => id === serverId) ?? servers.get(serverId, asked.dest)
+    const moved = dest !== asked.dest || server !== asked.server
     const changed = ({ digest, size, remote }) => ({ changed: { dest, server, moved, digest, size, remote } })
     if (moved) { // the new place hears nothing before the person has confirmed it
       const known = find(state.models(serverId), model)
-      if (!known?.digest) throw new InputError('dest', 'The address of this server was changed, so nothing was deleted.')
+      if (!known?.digest) throw new InputError('dest', 'The name or the address of this server was changed, so nothing was deleted.')
       return changed(known)
     }
     const free = claim({ serverId, dest, model, kind: 'delete' })
+    let unknown
     try {
-      const client = await state.clientFor(serverId, dest)
       const signal = state.gone(serverId, dest)
+      // Without the panel it does not begin. Once it was sent, a pull that waits for it needs its answer.
+      const open = AbortSignal.any([signal, state.opened() ?? AbortSignal.abort()])
+      const client = await state.clientFor(serverId, dest)
       return await client.together(async line => {
         const turn = state.beginRead(serverId)
-        const models = await client.tags({ signal, line })
+        const models = await client.tags({ signal: open, line })
         state.publish(turn, 'models', models)
         const found = find(models, model)
         if (!found) throw new InputError('model', 'This model is no longer installed.')
         if (!found.digest) throw new InputError('model', 'Nothing was deleted, because the server does not say which model this name stands for.')
         if (found.digest !== digest) return changed(found)
         try { await client.remove(found.name, { signal, line }) } catch (error) {
-          state.changedModels(serverId) // it can have been deleted all the same
+          state.changedModels(serverId) // it can have been deleted all the same, or be deleted later
+          if (['timeout', 'lost', 'ssh'].includes(error.kind)) unknown = new OllamaError('lost', 'This was not started, because the server did not say whether the deletion of this model has ended.')
           throw error
         }
         state.removedModel(serverId, found.name)
         return { changed: null }
       })
-    } finally { free() }
+    } finally { free(unknown) }
   }
 
   // The claims of operations, also of those that wait or are still being saved.
@@ -327,6 +336,7 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
     told() { if (list.some(op => op.untold)) settle(list => list.map(({ untold, ...op }) => op)) },
     onEnded: fn => { listeners.add(fn) },
     running: () => list.filter(op => op.state === 'running').length,
+    runsOn: serverId => list.filter(op => op.state === 'running' && op.serverId === serverId).map(op => op.id),
     problem: () => [unsaved, problem].filter(Boolean).join(' ') || null,
     // What runs on a server and keeps it from being changed.
     busy(serverId) {

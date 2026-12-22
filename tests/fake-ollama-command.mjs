@@ -55,15 +55,16 @@ export async function stopped(t, about) {
 }
 
 if (process.argv[1] === OWN) {
-  const { OLLAMA_HOST, FAKE_OLLAMA } = process.env
-  console.log(`settings ${JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(OLLAMA_|https?_proxy|no_proxy)/i.test(name))))}`)
+  const { OLLAMA_HOST, FAKE_OLLAMA, FAKE_SECONDS } = process.env
+  const settings = Object.entries(process.env).filter(([name]) => /^(OLLAMA_|https?_proxy|no_proxy)/i.test(name))
+  console.log(`settings ${JSON.stringify(FAKE_SECONDS ? settings.map(([name]) => name) : Object.fromEntries(settings))}`) // in the check copy they are the person's own
   console.error('proxy http://me:se@cr/et@proxy.example:8080 HTTPS_PROXY:me:se@cret@proxy.example:8081')
   if (FAKE_OLLAMA === 'exit') {
     console.error('x'.repeat(300_000)) // is read in no time
     console.error('Error: listen tcp 127.0.0.1:11434: bind: address already in use')
     process.exit(1)
   }
-  const most = 1000 * (process.env.FAKE_SECONDS ?? 60) // when no test ends it
+  const most = 1000 * (FAKE_SECONDS ?? 60) // when no test ends it
   setTimeout(process.exit, most)
   const ignore = ['stubborn', 'leaves'].includes(FAKE_OLLAMA) ? 'process.on("SIGTERM", () => {});' : ''
   if (FAKE_OLLAMA === 'stubborn') process.on('SIGTERM', () => {})

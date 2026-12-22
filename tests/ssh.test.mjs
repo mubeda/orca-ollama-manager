@@ -415,6 +415,19 @@ test('a lost connection for reading leaves the operations alone, and only a pers
   }
 })
 
+test('a pull that waits for a deletion does not begin when the connection of the deletion was lost', async t => {
+  const { ask, far, page, here, server, endOf } = await behind(t, { far: { models: [model('one')], behavior: { '/api/delete': { until: new Promise(() => {}) } } } })
+  const deleted = page.ask('model.delete', { ...here, server: server.name, model: 'one', digest: far.models[0].digest })
+  await soon(() => paths(far, '/api/delete'))
+  await ask('model.pull', { model: 'one' })
+  endOf('/api/delete')
+  assert.equal((await deleted).ok, false)
+  const pull = await ended(page, 'one')
+  assert.equal(pull.state, 'interrupted')
+  assert.match(pull.reason, /did not say whether the deletion of this model has ended/)
+  assert.equal(paths(far, '/api/pull'), 0)
+})
+
 test('an operation that loses its connection ends alone', async t => {
   const { page, far, here, runs, endOf } = await busy(t)
   endOf('/api/pull')
@@ -520,18 +533,19 @@ test('a pull whose connection has closed starts none for a list that nobody sees
 
 test('an operation that is answered after the reading was lost makes the server Running, and nothing else starts', async t => {
   const pull = Promise.withResolvers()
-  const { page, far, here, ask, runs, endOf } = await behind(t)
+  const { page, worker, far, here, ask, runs, endOf } = await behind(t)
   endOf('/api/ps')
   await reached(page, here, 'not-connected')
   far.behavior['/api/version'] = SILENT
+  const before = paths(far, '/api/version')
   far.behavior['/api/pull'] = { until: pull.promise }
   far.behavior.pull = RUNS
   await ask('model.pull', { model: 'new' })
-  await soon(() => paths(far, '/api/pull') && far.requests.at(-1).path !== '/api/ps' && far.stats.connections === 3)
+  await soon(() => paths(far, '/api/pull') && paths(far, '/api/version') > before && far.stats.connections === 3)
   assert.equal((await page.server(() => true, here.serverId)).state, 'not-checked')
   endOf('/api/version')
   await soon(() => far.sockets.size === 1)
-  await wait(100) // the loss is noticed
+  await soon(() => worker.state.rests(here.serverId, here.dest)) // the loss is noticed
   pull.resolve()
   await reached(page, here, 'running')
   await wait(LOOKS)
@@ -868,7 +882,7 @@ test('a server that is not selected keeps running when the panel opens while a l
 test('a server that is not selected shows Running when the panel opens while an operation is connected to it', async t => {
   const { page, worker, open, far, here, ask, runs } = await behind(t, { idleMs: 300, hosts: { mute: { mute: true } }, far: { behavior: { pull: RUNS } } })
   const { id: serverId, dest } = await add(page, { kind: 'ssh', host: 'mute', port: String(far.port) })
-  assert.ok((await page.ask('model.pull', { serverId, dest, model: 'new' })).ok) // not connected yet
+  const { id } = await page.ask('model.pull', { serverId, dest, model: 'new' }) // not connected yet
   await ask('model.pull', { model: 'new' })
   await soon(() => paths(far, '/api/pull'))
   await page.ask('select', { serverId: 'local', dest: worker.servers.list()[0].dest })
@@ -880,6 +894,8 @@ test('a server that is not selected shows Running when the panel opens while an 
   assert.equal((await later.server(() => true, serverId)).state, 'not-checked') // its pull still connects
   await wait(LOOKS)
   assert.equal(runs().length, length)
+  assert.ok((await later.ask('operation.cancel', { id })).ok)
+  await reached(later, { serverId, dest }, 'not-connected')
 })
 
 test('a server is not Running before its lists have answered', async t => {

@@ -336,7 +336,7 @@ const TEXT = {
   showMore: count => `Show ${number(count)} more`, showFewer: 'Show fewer',
   pullForm: { title: server => `Pull a model to ${server}`, model: 'Model', hint: 'A name from ollama.com/library, for example gemma3:4b.', start: 'Pull', starting: 'Starting…' },
   loadForm: {
-    title: name => `Load ${name}`, legend: 'Keep it in memory', start: 'Load', starting: 'Starting…', hint: 'The time starts again each time the model is used.',
+    title: (name, server) => `Load ${name} on ${server}`, legend: 'Keep it in memory', start: 'Load', starting: 'Starting…', hint: 'The time starts again each time the model is used.',
     times: [[null, 'For the server’s own time'], ['5m', 'For 5 minutes'], ['30m', 'For 30 minutes'], ['1h', 'For 1 hour'], [-1, 'Until it is unloaded']]
   },
   unloading: name => `${name} is being unloaded.`,
@@ -344,7 +344,7 @@ const TEXT = {
     title: name => `Delete ${name}?`,
     body: (name, size, server) => `${name}${size ? ` (${size})` : ''} is deleted from ${server}. To use it again, it has to be pulled again.`,
     changed: 'This is no longer the model you were asked about, so nothing was deleted.',
-    moved: 'The address of this server was changed, so nothing was deleted.',
+    moved: 'The name or the address of this server was changed, so nothing was deleted.',
     waits: running => `This has to wait for ${running}.`,
     deleted: (name, server) => `${name} is deleted from ${server}.`
   },
@@ -863,7 +863,7 @@ function serverProblem(server) {
 
 function serverContent() {
   const server = selectedServer()
-  if (!server) return skeleton(3)
+  if (!server) return skeleton(3, app.items('servers') && TEXT.loading) // without the list, that one says it
   return el('section', { class: 'section', tabindex: '-1', 'data-key': `content ${server.id} ${server.dest}`, 'aria-label': server.name },
     server.state === 'not-checked' && !connecting(server) ? skeleton(3, TEXT.checking(server.name))
       : server.state === 'running' ? [server.note && notice(server.note), runningContent(server)] : [serverProblem(server), app.items('memory') && app.head('memory').total > 0 && memorySection()])
@@ -1323,7 +1323,7 @@ function openStart(request, texts, { title, symbol, ask, input }) {
     busy = true
     error &&= '\u00a0' // the same words again would not be read out
     morph(form, draw())
-    const answer = await begin(request, { ...at(server), ...input(form.elements) })
+    const answer = await begin(request, { ...at(server), server: server.name, ...input(form.elements) })
     busy = false
     if (answer.ok) return dialog.close()
     if (!dialog.open) return toast(answer.error.message, 'bad')
@@ -1334,7 +1334,7 @@ function openStart(request, texts, { title, symbol, ask, input }) {
 
   const form = draw()
   const focus = () => form.querySelector('input:checked, input:not([type="radio"])').focus()
-  const dialog = openDialog({ title, body: form, holds: () => !app.items('servers') || (Boolean(latest(server)) && !unusable(server.id)) })
+  const dialog = openDialog({ title, body: form, holds: () => !app.items('servers') || (latest(server)?.name === server.name && !unusable(server.id)) }) // another server can have the name by now
   focus()
 }
 
@@ -1345,7 +1345,7 @@ const openPull = (texts = TEXT.pullForm) => openStart('model.pull', texts, {
 })
 
 const openLoad = (model, texts = TEXT.loadForm) => openStart('model.load', texts, {
-  title: texts.title(model.name), symbol: 'memory', input: ({ time }) => ({ model: model.name, keepAlive: texts.times[time.value][0] }),
+  title: texts.title(model.name, selectedServer().name), symbol: 'memory', input: ({ time }) => ({ model: model.name, keepAlive: texts.times[time.value][0] }),
   ask: (hint, _, busy) => el('fieldset', { class: 'field', 'aria-describedby': hint.id, 'aria-disabled': busy ? 'true' : undefined, onclick: event => { if (busy) event.preventDefault() } }, el('legend', {}, texts.legend),
     texts.times.map(([, label], i) => el('label', { class: 'choice' }, el('input', { type: 'radio', name: 'time', value: i, checked: i === 0 }), label)), hint)
 })
@@ -1364,7 +1364,7 @@ function openDelete({ name, size, digest, remote }) {
     busy = true
     confirm.setAttribute('aria-disabled', 'true')
     note.textContent = '' // the same words again would not be read out
-    const { ok, changed, error } = await act('model.delete', { serverId, dest, model: name, digest })
+    const { ok, changed, error } = await act('model.delete', { serverId, dest, server, model: name, digest })
     busy = false
     if (ok && !changed) {
       dialog.close()
@@ -1446,7 +1446,8 @@ const here = () => app.items('servers')?.find(isLocal)
 function confirmStop() {
   const which = here().stop
   let busy = false
-  const words = () => TEXT.here.stopBody((app.items('operations') ?? []).filter(op => op.state === 'running' && op.serverId === here()?.id).map(operationName))
+  const ends = () => (app.items('operations') ?? []).filter(op => op.state === 'running' && op.serverId === here()?.id)
+  const words = () => TEXT.here.stopBody(ends().map(operationName))
   const message = document.createTextNode(words())
   const cancel = button(TEXT.cancel, () => dialog.close())
   const stop = button(TEXT.here.stop, async () => {
@@ -1454,7 +1455,7 @@ function confirmStop() {
     busy = true
     stop.setAttribute('aria-disabled', 'true')
     stop.querySelector('span').textContent = TEXT.here.stopping
-    const answer = await act('local.stop', { which })
+    const answer = await act('local.stop', { which, named: ends().map(({ id }) => id) })
     dialog.close()
     toast(answer.ok ? TEXT.here.stopped : answer.error.message, answer.ok ? 'good' : 'bad')
   }, { icon: 'stop', tone: 'danger' })
