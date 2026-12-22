@@ -41,7 +41,7 @@ function untilUnload(expires) {
 const memoryRow = ({ name, size, vram, context, expires }) => el('li', { class: 'model', 'data-key': name },
   el('div', { class: 'model-main' },
     el('span', { class: 'model-name' }, name),
-    meta([size && bytes(size), vram !== undefined && TEXT.onGpu(bytes(vram), size && Math.round(vram / size * 100)), context && TEXT.context(context), untilUnload(expires)])))
+    meta([size && bytes(size), vram !== undefined && TEXT.onGpu(bytes(vram), size > 0 ? Math.round(vram / size * 100) : undefined), context && TEXT.context(context), untilUnload(expires)])))
 
 // When a list was read, if that is no longer now, and what is wrong with it.
 function listNote({ stale, readAt, note }) {
@@ -85,7 +85,8 @@ function modelSection(server) {
   if (!items || head.readAt === null) return skeleton(3)
   if (!head.total) return [listNote(head), emptyState({ icon: 'box', title: TEXT.noModels, text: TEXT.noModelsText(server.name), actions: pull() })]
   return [
-    sectionHead(TEXT.modelsTitle, head.total, head.size !== null && el('span', { class: 'total' }, bytes(head.size))),
+    sectionHead(TEXT.modelsTitle, head.total, el('span', { class: 'total' }, head.size !== null && bytes(head.size)),
+      button(TEXT.pullForm.start, () => openPull(), { icon: 'download', tone: 'small', 'aria-label': TEXT.pull })),
     listNote(head),
     items.length > 0 && el('div', { class: 'tools', 'data-key': 'tools' },
       el('label', { class: 'search' }, icon('search'),

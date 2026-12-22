@@ -4,8 +4,8 @@ const at = server => ({ serverId: server.id, dest: server.dest })
 // The list can be older than the state, which already names the server's new destination.
 const selectedServer = () => app.items('servers')?.find(({ id, dest }) => id === app.state.selected && dest === app.state.lists.models.dest)
 
-async function run(name, input) {
-  const answer = await act(name, input)
+async function run(name, input, how = act) {
+  const answer = await how(name, input)
   if (!answer.ok) toast(answer.error.message, 'bad')
 }
 
@@ -138,7 +138,7 @@ function openServerForm(server, focus) {
       id: `${id}-${name}`, name, type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
       'aria-describedby': `${id}-${name}-hint`, 'aria-invalid': errors[name] ? 'true' : undefined, readonly: busy === 'save', oninput: () => changed(name), ...props
     }),
-    el('p', { id: `${id}-${name}-hint`, class: errors[name] ? 'hint error' : 'hint', 'aria-live': name === 'token' ? 'polite' : undefined }, errors[name] ?? hint))
+    el('p', { id: `${id}-${name}-hint`, class: errors[name] ? 'hint error' : 'hint', 'aria-live': 'polite' }, errors[name] ?? hint))
 
   // The field would take a line break out and make another token of what was pasted.
   function pasted(event) {

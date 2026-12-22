@@ -15,6 +15,9 @@ export class InputError extends Error {
   }
 }
 
+// The same value always gets the same key, so that it is kept once, however often this is tried.
+export const keptKey = (list, value) => `${list}.kept.${createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 12)}`
+
 const text = value => typeof value === 'string' ? value.trim() : ''
 
 function parsePort(value, field, name) {
@@ -117,8 +120,7 @@ export async function openServers({ storage, secrets, protection, busy, onWrite 
 
   async function write(next) {
     if (locked) throw new Error(UNREADABLE)
-    // The same value always gets the same key, so that it is kept once, however often this is tried.
-    if (aside !== undefined) await storage.set(`${LIST}.kept.${createHash('sha256').update(JSON.stringify(aside)).digest('hex').slice(0, 12)}`, aside)
+    if (aside !== undefined) await storage.set(keptKey(LIST, aside), aside)
     if (ended) throw cancelled()
     await storage.set(LIST, next)
     aside = undefined

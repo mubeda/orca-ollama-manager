@@ -1,0 +1,635 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { setTimeout as wait } from 'node:timers/promises'
+import { LIMITS } from '../worker/ollama.mjs'
+import { InputError, LOCAL_ID } from '../worker/servers.mjs'
+import { model } from './fake-ollama.mjs'
+import { fakeOrca } from './fake-orca.mjs'
+import { FAST, TOKEN, add, another, authority, paths, running as answers, setup, until } from './plugin.mjs'
+
+const HERE = { serverId: LOCAL_ID, dest: LOCAL_ID }
+const LONG = 60_000 // a pull waits this long, longer than any test
+const part = (digest, total, completed) => ({ status: `pulling ${digest}`, digest: `sha256:${digest}`, total, completed })
+const HALF = [part('aa', 100, 60), LONG]
+
+const pulls = ollama => ollama.requests.filter(({ path }) => path === '/api/pull').map(({ body }) => body.model)
+const at = ({ id, dest }) => ({ serverId: id, dest })
+const start = async (page, name, where = HERE) => {
+  const answer = await page.ask('model.pull', { ...where, model: name })
+  assert.ok(answer.ok, JSON.stringify(answer.error))
+  return answer.id
+}
+const find = async (page, id) => (await page.list('operations')).find(operation => operation.id === id)
+const progress = async (page, id) => (await page.list('running')).find(operation => operation.id === id)
+const becomes = (page, id, state) => until(async () => {
+  const operation = await find(page, id)
+  return operation?.state === state && operation
+}, `the operation never became ${state}`)
+const stored = orca => orca.data.storage.get('operations')?.operations ?? []
+const record = (number, more) => ({
+  id: `id-${number}`, kind: 'pull', ...HERE, serverName: 'This computer', model: `model-${number}`, state: 'interrupted', reason: null,
+  startedAt: number, endedAt: number, ...more
+})
+const kept = operations => fakeOrca({ data: { storage: new Map([['operations', { v: 1, operations }]]), secrets: new Map(), settings: new Map() } })
+// Holds what Orca answers to a write until it is let go.
+function hold(orca, key = 'operations') {
+  const { set } = orca.storage
+  const waiting = []
+  orca.storage.set = (name, value) => name === key ? new Promise((resolve, reject) => {
+    waiting.push({ value, go: () => set(name, value).then(resolve, reject), fail: () => reject(new Error('The disk is full.')) })
+  }) : set(name, value)
+  return Object.assign(waiting, { free: () => { orca.storage.set = set; for (const each of waiting.splice(0)) each.go() } })
+}
+
+// Pulls
+
+test('pulls on two servers run together and show their own progress', async t => {
+  const { page, ollama } = await setup(t, { local: { behavior: { pull: [part('aa', 100, 20), LONG] } } })
+  const other = await another(t, { behavior: { pull: [part('bb', 200, 100), LONG] } })
+  const server = await add(page, { name: 'Other', address: other.url })
+  const [one, two] = [await start(page, 'one'), await start(page, 'two', at(server))]
+  await until(async () => (await progress(page, one))?.percent && (await progress(page, two))?.percent)
+  assert.deepEqual(await progress(page, one), { id: one, status: 'pulling aa', completed: 20, total: 100, percent: 20 })
+  assert.deepEqual(await progress(page, two), { id: two, status: 'pulling bb', completed: 100, total: 200, percent: 50 })
+  const { startedAt, ...first } = await find(page, one)
+  assert.deepEqual(first, { id: one, kind: 'pull', ...HERE, serverName: 'This computer', model: 'one', state: 'running', reason: null, endedAt: null, resumable: false })
+  assert.ok(Date.now() - startedAt < 5000)
+  assert.equal((await find(page, two)).serverName, 'Other')
+  assert.deepEqual([pulls(ollama), pulls(other)], [['one'], ['two']])
+})
+
+test('a model that is being pulled is not pulled a second time, whatever it is called', async t => {
+  const { page, ollama } = await setup(t, { local: { behavior: { pull: HALF } } })
+  const names = ['gemma3', 'gemma3:latest', 'Gemma3', 'library/gemma3:latest', 'registry.ollama.ai/library/gemma3:latest']
+  const ids = await Promise.all(names.map(name => start(page, name)))
+  await until(() => pulls(ollama).length)
+  ids.push(await start(page, ' gemma3 '))
+  assert.equal(new Set(ids).size, 1)
+  assert.equal((await page.list('operations')).length, 1)
+  await start(page, 'gemma3:4b')
+  await until(() => pulls(ollama).length === 2)
+  assert.deepEqual(pulls(ollama), ['gemma3', 'gemma3:4b'])
+})
+
+test('a name is needed', async t => {
+  const { page, ollama } = await setup(t)
+  for (const name of ['   ', '', undefined, 5]) {
+    const { ok, error } = await page.ask('model.pull', { ...HERE, model: name })
+    assert.deepEqual([ok, error.field], [false, 'model'])
+  }
+  assert.deepEqual(pulls(ollama), [])
+  assert.equal((await page.list('operations')).length, 0)
+})
+
+test('a status without a total has no percentage, and every part counts once', async t => {
+  const script = [{ status: 'pulling manifest' }, 150]
+  for (const completed of [10, 50, 100, 100]) script.push(part('aa', 100, completed), 30)
+  script.push({ status: 'pulling bb', digest: 'sha256:bb', total: 100 }, 30, part('cc', 100, 100), 30, part('aa', 100, 100), 150)
+  script.push(part('bb', 100, 100), 150, { status: 'verifying sha256 digest' }, 150, { status: 'success' })
+  const { page } = await setup(t, { local: { behavior: { pull: script } } })
+  const id = await start(page, 'one')
+  const seen = []
+  await until(async () => {
+    const now = await progress(page, id)
+    if (now && JSON.stringify(now) !== JSON.stringify(seen.at(-1))) seen.push(now)
+    return !now && seen.length
+  })
+  const shown = seen.filter(({ status }) => status)
+  assert.deepEqual(shown[0], { id, status: 'pulling manifest', completed: 0, total: null, percent: null })
+  assert.ok(seen.some(({ completed, total, percent }) => completed === 200 && total === 300 && percent === 66), JSON.stringify(seen))
+  assert.ok(seen.some(({ status, percent }) => status === 'verifying sha256 digest' && percent === 99))
+  assert.ok(seen.every(({ percent, total }) => percent < 100 && total <= 300))
+  assert.equal((await find(page, id)).state, 'done')
+})
+
+test('while the server reports, a page that waits hears of new numbers', async t => {
+  const steps = Array.from({ length: 30 }, (_, i) => [part('aa', 100, i + 1), 100]).flat()
+  const { page } = await setup(t, { local: { behavior: { pull: [...steps, LONG] } }, timings: { ...FAST, gapMs: 250 } })
+  const id = await start(page, 'one')
+  await until(async () => (await progress(page, id))?.completed)
+  let state = await page.state()
+  for (let i = 0; i < 4; i++) {
+    const { worker, revision, lists: { running: { version } } } = state
+    const asked = Date.now()
+    while (state.lists.running.version === version) state = await page.ask('state', { worker, since: state.revision })
+    assert.ok(state.revision > revision)
+    assert.ok(Date.now() - asked < 2000, `${Date.now() - asked} ms`)
+  }
+  assert.equal((await page.list('operations')).length, 1)
+})
+
+// How a pull ends
+
+test('a pull that the server refuses has failed, with its words', async t => {
+  const { page, ollama } = await setup(t, { local: { behavior: { '/api/pull': { status: 404, body: { error: 'pull model manifest: file does not exist' } } } } })
+  const one = await becomes(page, await start(page, 'one'), 'failed')
+  assert.equal(one.reason, 'pull model manifest: file does not exist')
+  assert.equal(one.resumable, false)
+  delete ollama.behavior['/api/pull']
+  ollama.behavior.pull = [part('aa', 100, 60), { error: 'no space left on device' }]
+  assert.equal((await becomes(page, await start(page, 'two'), 'failed')).reason, 'no space left on device')
+})
+
+test('a pull whose connection closes is interrupted, never done', async t => {
+  for (const pull of [[part('aa', 100, 60)], [part('aa', 100, 60), 'close'], [part('aa', 100, 100), '{"status":"succ']]) {
+    const { page } = await setup(t, { local: { behavior: { pull } } })
+    const { reason, resumable } = await becomes(page, await start(page, 'one'), 'interrupted')
+    assert.match(reason, /closed/)
+    assert.equal(resumable, true)
+  }
+})
+
+test('Cancel ends the request at once', async t => {
+  const { page, ollama } = await setup(t, { local: { behavior: { pull: HALF } } })
+  const id = await start(page, 'one')
+  await until(() => pulls(ollama).length)
+  const before = ollama.sockets.size
+  const asked = Date.now()
+  assert.ok((await page.ask('operation.cancel', { id })).ok)
+  await until(() => ollama.sockets.size === before - 1)
+  const { reason, resumable, endedAt } = await becomes(page, id, 'cancelled')
+  assert.ok(Date.now() - asked < 2000)
+  assert.deepEqual([reason, resumable], [null, true])
+  assert.ok(endedAt >= asked)
+  assert.equal(await progress(page, id), undefined)
+})
+
+test('a server that says nothing any more interrupts the pull', async t => {
+  const { page } = await setup(t, { local: { behavior: { pull: HALF } }, limits: { ...LIMITS, longMs: 150 } })
+  const { reason } = await becomes(page, await start(page, 'one'), 'interrupted')
+  assert.equal(reason, 'The server sent nothing for 10 minutes.')
+})
+
+test('the first end counts', async t => {
+  const { page, ollama } = await setup(t, { local: { behavior: { pull: [{ status: 'success' }, LONG], '/api/tags': { delay: 300 } } } })
+  const done = await start(page, 'one')
+  await until(async () => (await progress(page, done))?.status === 'success')
+  await page.ask('operation.cancel', { id: done })
+  await wait(50)
+  assert.equal((await find(page, done)).state, 'running', 'it reads the models first')
+  await becomes(page, done, 'done')
+  await page.ask('operation.cancel', { id: done })
+  ollama.behavior.pull = [part('aa', 100, 60), 150, { status: 'success' }, LONG]
+  const cancelled = await start(page, 'two')
+  await until(async () => (await progress(page, cancelled))?.percent)
+  await page.ask('operation.cancel', { id: cancelled })
+  await wait(300)
+  assert.equal((await find(page, cancelled)).state, 'cancelled')
+  assert.equal((await find(page, done)).state, 'done')
+})
+
+test('a pull on a server that cannot be reached is interrupted with the reason', async t => {
+  const { page } = await setup(t)
+  const server = await add(page, { address: '127.0.0.1:1' })
+  const { reason, resumable } = await becomes(page, await start(page, 'one', at(server)), 'interrupted')
+  assert.equal(reason, 'Nothing answers at this address and port.')
+  assert.equal(resumable, true)
+})
+
+// The models afterwards
+
+test('the new model is listed when the pull is done, also when its connection was closed', async t => {
+  for (const pull of [[{ status: 'success' }], [{ status: 'success' }, 'close']]) {
+    const { page, ollama } = await setup(t, { local: { models: [model('old')], behavior: { pull } }, timings: { ...FAST, checkMs: LONG } })
+    await until(async () => (await page.list('models')).length === 1)
+    const id = await start(page, 'new')
+    await becomes(page, id, 'done')
+    assert.deepEqual((await page.list('models')).map(({ name }) => name).sort(), ['new', 'old'])
+    await until(() => ollama.sockets.size === 1, 'the connection of the pull stayed open')
+  }
+})
+
+test('a list of models that was asked for earlier does not take back what changed since', async t => {
+  const { page, ollama, worker } = await setup(t, { local: { models: [model('old')] }, timings: { ...FAST, checkMs: LONG } })
+  await until(async () => (await page.list('models')).length === 1)
+  ollama.behavior['/api/tags'] = { delay: 400, body: { models: [model('old')] } }
+  const late = worker.state.refresh(LOCAL_ID)
+  await until(() => paths(ollama, '/api/tags') === 2)
+  delete ollama.behavior['/api/tags']
+  await becomes(page, await start(page, 'one'), 'done')
+  await becomes(page, await start(page, 'two'), 'done')
+  await late
+  assert.deepEqual((await page.list('models')).map(({ name }) => name).sort(), ['old', 'one', 'two'])
+})
+
+test('a list that was asked for earlier is asked for again when the one after the pull fails', async t => {
+  const { page, ollama, worker } = await setup(t, { local: { models: [model('old')] }, timings: { ...FAST, checkMs: LONG } })
+  await until(async () => (await page.list('models')).length === 1)
+  const first = Promise.withResolvers()
+  ollama.behavior['/api/tags'] = { until: first.promise, body: { models: [model('old')] } }
+  const late = worker.state.refresh(LOCAL_ID)
+  await until(() => paths(ollama, '/api/tags') === 2)
+  ollama.behavior['/api/tags'] = { status: 500 }
+  await becomes(page, await start(page, 'one'), 'done')
+  delete ollama.behavior['/api/tags']
+  first.resolve()
+  await late
+  assert.deepEqual((await page.list('models')).map(({ name }) => name).sort(), ['old', 'one'])
+  assert.equal((await page.state()).lists.models.stale, false)
+})
+
+test('without a panel the models are read once at the end, and then nothing more', async t => {
+  const { page, ollama, open } = await setup(t, { local: { behavior: { pull: [part('aa', 100, 60), 200, { status: 'success' }] } } })
+  await page.server(answers, LOCAL_ID)
+  await start(page, 'one')
+  page.close()
+  await until(() => pulls(ollama).length)
+  await wait(50)
+  const before = ollama.requests.length
+  await until(() => ollama.requests.length > before)
+  await wait(500)
+  assert.deepEqual(ollama.requests.slice(before).map(({ path }) => path), ['/api/tags'])
+  assert.equal((await open().list('operations'))[0].state, 'done')
+})
+
+// Two at once
+
+test('from its start on a pull holds its server', async t => {
+  const { page, orca, ollama } = await setup(t, { local: { behavior: { pull: HALF } } })
+  const other = await another(t, { behavior: { pull: HALF } })
+  const server = await add(page, { name: 'Box', address: other.url })
+  const where = { id: server.id, dest: server.dest }
+  const writes = hold(orca)
+  const id = start(page, 'one', at(server))
+  const change = input => page.ask('server.save', { ...where, input: { kind: 'address', name: 'Box', address: other.url, ...input } })
+  const check = async () => {
+    for (const answer of [await change({ address: '127.0.0.1:1' }), await page.ask('server.remove', at(server))]) {
+      assert.equal(answer.ok, false)
+      assert.match(answer.error.message, /the pull of one/)
+    }
+  }
+  await until(() => writes.length)
+  await check()
+  assert.deepEqual(pulls(other), [], 'it is sent only when it is saved')
+  writes.free()
+  await until(() => pulls(other).length)
+  await check()
+  assert.ok((await change({ name: 'Renamed' })).ok)
+  assert.equal((await find(page, await id)).serverName, 'Renamed')
+  assert.equal((await find(page, await id)).state, 'running')
+  await page.ask('operation.cancel', { id: await id })
+  await becomes(page, await id, 'cancelled')
+  assert.ok((await page.ask('server.remove', at(server))).ok)
+  assert.deepEqual(pulls(ollama), [])
+})
+
+test('a server that is being changed takes no pull', async t => {
+  const orca = kept([])
+  const { page, worker } = await setup(t, { orca })
+  const other = await another(t, { tls: authority.issue({ ip: ['127.0.0.1'] }) })
+  const server = await add(page, { name: 'Box', address: other.url })
+  orca.data.storage.set('operations', { v: 1, operations: [] })
+  const interrupted = await becomes(page, await start(page, 'zero', { ...at(await add(page, { address: '127.0.0.1:1' })) }), 'interrupted')
+  let answer
+  const { call } = orca.host
+  orca.host.call = () => new Promise(resolve => { answer = () => resolve({ status: 'os-keyring' }) })
+  for (const [id, dest, address] of [[server.id, server.dest, other.url], [interrupted.serverId, interrupted.dest, 'https://a.example']]) {
+    const saved = page.ask('server.save', { id, dest, input: { kind: 'address', name: `Box ${address}`, address }, token: TOKEN })
+    await until(() => worker.servers.changing(id) && answer)
+    const refused = id === server.id ? await page.ask('model.pull', { ...at(server), model: 'one' }) : await page.ask('operation.resume', { id: interrupted.id })
+    assert.deepEqual([refused.ok, refused.error.message], [false, 'This server is being changed at the moment.'])
+    answer()
+    answer = undefined
+    assert.ok((await saved).ok)
+  }
+  orca.host.call = call
+  assert.deepEqual(pulls(other), [])
+  assert.deepEqual(stored(orca).map(({ state }) => state), ['interrupted'])
+  await becomes(page, await start(page, 'one', at(server)), 'done') // no claim was left behind
+})
+
+test('a pull waits for the deletion of the same model, and sends nothing when its server changed', async t => {
+  const { page, ollama, worker, orca } = await setup(t)
+  const free = worker.operations.claim({ ...HERE, model: 'one', kind: 'delete' })
+  const id = await start(page, 'One:latest')
+  assert.equal(await start(page, 'one'), id)
+  await until(async () => (await progress(page, id))?.status === 'Waiting for the deletion of one to end.')
+  await wait(50)
+  assert.deepEqual(pulls(ollama), [])
+  free()
+  await becomes(page, id, 'done')
+  assert.deepEqual(pulls(ollama), ['One:latest'])
+
+  const again = worker.operations.claim({ ...HERE, model: 'one', kind: 'delete' })
+  const second = await start(page, 'one')
+  const { get } = worker.servers
+  worker.servers.get = () => { throw new InputError('dest', 'This server was changed or removed in the meantime.') }
+  again()
+  await until(() => stored(orca).find(({ id }) => id === second).state === 'interrupted')
+  worker.servers.get = get
+  assert.match((await find(page, second)).reason, /changed or removed/)
+  assert.equal(pulls(ollama).length, 1)
+  assert.ok(worker.operations.claim({ ...HERE, model: 'one', kind: 'delete' }))
+})
+
+test('a pull whose deletion ended while it was saved does not say that it waits', async t => {
+  const { page, orca, worker } = await setup(t, { local: { behavior: { pull: [500, LONG] } } })
+  const free = worker.operations.claim({ ...HERE, model: 'one', kind: 'delete' })
+  const waiting = hold(orca)
+  const asked = page.ask('model.pull', { ...HERE, model: 'one' })
+  await until(() => waiting.length)
+  free()
+  waiting.free()
+  const { id } = await asked
+  assert.equal((await until(() => progress(page, id))).status, null)
+})
+
+test('a waiting pull can be cancelled, and is none that holds its server', async t => {
+  const { page, ollama, worker } = await setup(t)
+  const free = worker.operations.claim({ ...HERE, model: 'one', kind: 'delete' })
+  const id = await start(page, 'one')
+  assert.equal(worker.operations.busy(LOCAL_ID), 'the deletion of one')
+  await page.ask('operation.cancel', { id })
+  await becomes(page, id, 'cancelled')
+  free()
+  assert.equal(worker.operations.busy(LOCAL_ID), undefined)
+  await wait(50)
+  assert.deepEqual(pulls(ollama), [])
+})
+
+// Restarts
+
+test('pulls that ran when the worker ended are interrupted, and only Resume starts them again', async t => {
+  const first = await setup(t, { local: { behavior: { pull: HALF } } })
+  await Promise.all(Array.from({ length: 51 }, (_, i) => start(first.page, `model-${i}`)))
+  await until(() => pulls(first.ollama).length === 51)
+  await first.worker.close()
+
+  const { page, ollama, orca } = await setup(t, { orca: fakeOrca({ data: first.orca.data }) })
+  const operations = await page.list('operations')
+  assert.equal(operations.length, 51)
+  assert.ok(operations.every(({ state, resumable, reason }) => state === 'interrupted' && resumable && /was stopped/.test(reason)))
+  await page.server(answers, LOCAL_ID)
+  await wait(100)
+  assert.deepEqual(pulls(ollama), [])
+  const { id, model: name } = operations[7]
+  assert.deepEqual(await page.ask('operation.resume', { id }), { ok: true, id })
+  await becomes(page, id, 'done')
+  assert.deepEqual(pulls(ollama), [name])
+  assert.equal((await page.ask('operation.resume', { id })).ok, false)
+  assert.deepEqual(pulls(ollama), [name])
+  await until(() => stored(orca).filter(({ state }) => state === 'interrupted').length === 50)
+})
+
+test('a pull whose server points elsewhere now cannot be resumed, also after a change back', async t => {
+  const { page } = await setup(t)
+  const other = await another(t, { behavior: { pull: HALF } })
+  const server = await add(page, { name: 'Box', address: other.url })
+  const id = await start(page, 'one', at(server))
+  await until(() => pulls(other).length)
+  await page.ask('operation.cancel', { id })
+  await becomes(page, id, 'cancelled')
+  let { dest } = server
+  for (const address of ['127.0.0.1:1', other.url]) {
+    ({ dest } = await page.ask('server.save', { id: server.id, dest, input: { kind: 'address', name: 'Box', address } }))
+    const { resumable, reason } = await find(page, id)
+    assert.deepEqual([resumable, reason], [false, 'The address of this server was changed since.'])
+    assert.equal((await page.ask('operation.resume', { id })).ok, false)
+  }
+  assert.equal(pulls(other).length, 1)
+})
+
+test('a pull that cannot be saved is not sent', async t => {
+  const { page, ollama, orca } = await setup(t)
+  const { set } = orca.storage
+  const refuse = () => { orca.storage.set = async () => { throw new Error('The disk is full.') } }
+  refuse()
+  const { ok, error } = await page.ask('model.pull', { ...HERE, model: 'one' })
+  assert.deepEqual([ok, error.message], [false, 'This was not started, because Orca could not save it: The disk is full.'])
+  assert.equal((await page.list('operations')).length, 0)
+  orca.storage.set = set
+  ollama.behavior.pull = HALF
+  const id = await start(page, 'one')
+  await page.ask('operation.cancel', { id })
+  await becomes(page, id, 'cancelled')
+  const sent = pulls(ollama).length
+  await until(() => stored(orca)[0].state === 'cancelled')
+  refuse()
+  assert.equal((await page.ask('operation.resume', { id })).ok, false)
+  assert.equal((await find(page, id)).state, 'cancelled')
+  assert.equal(pulls(ollama).length, sent)
+})
+
+test('operations are written one after another, each time all of them', async t => {
+  const { page, ollama, orca } = await setup(t, { local: { behavior: { pull: HALF } } })
+  const writes = hold(orca)
+  const both = [start(page, 'one'), start(page, 'two')]
+  await until(() => writes.length)
+  await wait(50)
+  assert.equal(writes.length, 1)
+  assert.deepEqual(writes[0].value.operations.map(({ model }) => model), ['one'])
+  writes[0].go()
+  await until(() => writes.length === 2)
+  assert.deepEqual(writes[1].value.operations.map(({ model }) => model), ['two', 'one'])
+  assert.deepEqual((await page.list('operations')).map(({ model }) => model), ['one'])
+  writes[1].fail()
+  await both[0]
+  await assert.rejects(both[1])
+  writes.free()
+  await start(page, 'three')
+  assert.deepEqual(stored(orca).map(({ model }) => model), ['three', 'one'])
+  await until(() => pulls(ollama).length === 2)
+})
+
+test('an end that cannot be saved is shown, with the problem, and is saved with the next write', async t => {
+  const { page, ollama, orca, worker } = await setup(t, { local: { behavior: { pull: HALF } } })
+  const id = await start(page, 'one')
+  const { set } = orca.storage
+  orca.storage.set = async () => { throw new Error('The disk is full.') }
+  await page.ask('operation.cancel', { id })
+  await becomes(page, id, 'cancelled')
+  const problem = await until(async () => (await page.state()).problem)
+  assert.match(problem, /could not be saved.*The disk is full/)
+  assert.equal(stored(orca)[0].state, 'running')
+  orca.storage.set = set
+  await start(page, 'two')
+  assert.deepEqual(stored(orca).map(({ state }) => state), ['running', 'cancelled'])
+  assert.equal((await page.state()).problem, null)
+  assert.ok(worker && ollama)
+})
+
+test('a stored list that cannot be read is kept, and one that Orca does not hand out is not written over', async t => {
+  for (const value of [{ v: 2 }, { v: 1, operations: [record(1, { state: 'odd' })] }, { v: 1, operations: [record(1, { model: 5 })] }, 'text']) {
+    const orca = kept([])
+    orca.data.storage.set('operations', value)
+    const { page } = await setup(t, { orca })
+    assert.match((await page.state()).problem, /saved downloads could not be read/)
+    assert.deepEqual(orca.data.storage.get('operations'), value)
+    await start(page, 'one')
+    const [[, copy], ...more] = [...orca.data.storage].filter(([key]) => key.startsWith('operations.kept.'))
+    assert.deepEqual([copy, more], [value, []])
+  }
+  const orca = kept([record(1)])
+  const { get } = orca.storage
+  orca.storage.get = async key => { if (key === 'operations') throw new Error('unavailable'); return get(key) }
+  const { page, ollama } = await setup(t, { orca })
+  assert.match((await page.state()).problem, /saved downloads could not be read/)
+  assert.equal((await page.ask('model.pull', { ...HERE, model: 'one' })).ok, false)
+  assert.deepEqual(pulls(ollama), [])
+  assert.equal(stored(orca).length, 1)
+})
+
+test('a worker that ended does not write over the operations of the next one', async t => {
+  const orca = fakeOrca()
+  orca.data.storage.set('operations', 'no list')
+  const { page, worker } = await setup(t, { orca })
+  const { set } = orca.storage
+  let go
+  orca.storage.set = (key, value) => key.startsWith('operations.kept.') ? new Promise(resolve => { go = () => resolve(set(key, value)) }) : set(key, value)
+  const late = page.ask('model.pull', { ...HERE, model: 'late' })
+  await until(() => go)
+  await worker.close()
+  const next = await setup(t, { orca: fakeOrca({ data: orca.data }), local: { behavior: { pull: HALF } } })
+  await start(next.page, 'next')
+  go()
+  assert.equal((await late).ok, false)
+  assert.deepEqual(stored(orca).map(({ model }) => model), ['next'])
+})
+
+test('what has ended is saved before the worker is gone', async t => {
+  const { page, orca, ollama, worker } = await setup(t, { local: { behavior: { pull: HALF } } })
+  const [one, late] = [await start(page, 'one'), await start(page, 'late'), await start(page, 'open')]
+  const { set } = orca.storage
+  let writing = 0
+  orca.storage.set = async (key, value) => {
+    writing++
+    await wait(60)
+    await set(key, value)
+    writing--
+  }
+  const two = page.ask('model.pull', { ...HERE, model: 'two' })
+  await until(() => writing)
+  await page.ask('operation.cancel', { id: one })
+  await becomes(page, one, 'cancelled')
+  worker.operations.cancel(late)
+  await worker.close()
+  await two
+  assert.equal(writing, 0)
+  const states = Object.fromEntries(stored(orca).map(({ model, state }) => [model, state]))
+  assert.deepEqual(states, { one: 'cancelled', late: 'cancelled', open: 'running', two: 'running' })
+  assert.ok(!pulls(ollama).includes('two'))
+})
+
+test('a worker that ends while the models are read after a pull leaves no request, and the pull is done', async t => {
+  const { page, orca, ollama, worker } = await setup(t, { timings: { ...FAST, memoryMs: LONG, checkMs: LONG } })
+  await until(async () => (await page.state()).lists.models.readAt)
+  ollama.behavior.pull = () => { ollama.behavior['/api/tags'] = { silent: true }; return [{ status: 'success' }] }
+  const asked = paths(ollama, '/api/tags')
+  await start(page, 'one')
+  await until(() => paths(ollama, '/api/tags') > asked)
+  await worker.close()
+  await until(() => ollama.sockets.size === 0)
+  assert.deepEqual(stored(orca).map(({ state }) => state), ['done'])
+})
+
+test('a second request for a pull hears whether the first could be saved', async t => {
+  const { page, orca, ollama } = await setup(t)
+  const waiting = hold(orca)
+  const both = [page.ask('model.pull', { ...HERE, model: 'one' }), page.ask('model.pull', { ...HERE, model: 'One:latest' })]
+  await until(() => waiting.length)
+  waiting[0].fail()
+  for (const { ok, error } of await Promise.all(both)) assert.deepEqual([ok, /^This was not started/.test(error?.message)], [false, true])
+  assert.deepEqual(pulls(ollama), [])
+})
+
+test('a pull that is just being resumed is neither dismissed nor cleared', async t => {
+  const orca = kept([record(1, { state: 'cancelled' }), record(2, { state: 'done' })])
+  const { page } = await setup(t, { orca, local: { behavior: { pull: HALF } } })
+  const waiting = hold(orca)
+  const resumed = page.ask('operation.resume', { id: 'id-1' })
+  await until(() => waiting.length)
+  assert.equal((await page.ask('operation.dismiss', { id: 'id-1' })).error?.field, 'busy')
+  assert.ok((await page.ask('operation.clearEnded')).ok)
+  assert.deepEqual((await page.list('operations')).map(({ id }) => id), ['id-1'])
+  waiting.free()
+  assert.ok((await resumed).ok)
+  await until(() => stored(orca).length === 1)
+  assert.deepEqual((await page.list('operations')).map(({ id, state }) => [id, state]), [['id-1', 'running']])
+})
+
+test('an end that cannot be saved is named also beside an earlier problem', async t => {
+  const orca = fakeOrca()
+  orca.data.storage.set('operations', 'no list')
+  const { page } = await setup(t, { orca, local: { behavior: { pull: HALF } } })
+  const id = await start(page, 'one')
+  orca.storage.set = async () => { throw new Error('The disk is full.') }
+  await page.ask('operation.cancel', { id })
+  await until(async () => /The disk is full.*could not be read/.test((await page.state()).problem))
+})
+
+// The list
+
+test('the newest 50 that ended are kept, and every one that was interrupted', async t => {
+  const orca = kept([...Array.from({ length: 50 }, (_, i) => record(i, { state: 'done' })), ...Array.from({ length: 60 }, (_, i) => record(100 + i))])
+  const { page } = await setup(t, { orca })
+  const id = await start(page, 'new')
+  await becomes(page, id, 'done')
+  const operations = await page.list('operations')
+  assert.equal(operations.filter(({ state }) => state === 'interrupted').length, 60)
+  const ended = operations.filter(({ state }) => state === 'done').map(({ id }) => id)
+  assert.equal(ended.length, 50)
+  assert.ok(ended.includes(id) && !ended.includes('id-0') && ended.includes('id-1'))
+})
+
+test('Clear ended leaves what runs or was interrupted, and Dismiss sends nothing', async t => {
+  const orca = kept([record(1, { state: 'done' }), record(2, { state: 'failed' }), record(3, { state: 'cancelled' }), record(4), record(5)])
+  const { page, ollama } = await setup(t, { orca, local: { behavior: { pull: HALF } } })
+  const id = await start(page, 'new')
+  assert.ok((await page.ask('operation.clearEnded', {})).ok)
+  assert.deepEqual((await page.list('operations')).map(({ id }) => id), [id, 'id-4', 'id-5'])
+  assert.ok((await page.ask('operation.dismiss', { id: 'id-4' })).ok)
+  assert.ok((await page.ask('operation.dismiss', { id: 'id-4' })).ok)
+  const refused = await page.ask('operation.dismiss', { id })
+  assert.match(refused.error.message, /still running/)
+  assert.deepEqual((await page.list('operations')).map(({ id }) => id), [id, 'id-5'])
+  await until(() => stored(orca).length === 2 && pulls(ollama).length)
+  await wait(50)
+  assert.equal(pulls(ollama).length, 1)
+  assert.equal((await page.ask('operation.resume', { id: 'id-4' })).error.message, 'This is not in the list any more.')
+})
+
+test('with a server its operations go, also when that could not be saved at once', async t => {
+  const { page, orca, worker } = await setup(t)
+  const other = await another(t, { behavior: { pull: [] } })
+  const server = await add(page, { name: 'Box', address: other.url })
+  await becomes(page, await start(page, 'here'), 'done')
+  await becomes(page, await start(page, 'there', at(server)), 'interrupted')
+  await until(() => stored(orca).every(({ state }) => state !== 'running'))
+  const { set } = orca.storage
+  orca.storage.set = async (key, value) => { if (key === 'operations') throw new Error('The disk is full.'); return set(key, value) }
+  assert.ok((await page.ask('server.remove', at(server))).ok)
+  assert.deepEqual((await page.list('operations')).map(({ model }) => model), ['here'])
+  assert.equal(stored(orca).length, 2)
+  await worker.close()
+
+  const second = fakeOrca({ data: orca.data })
+  const servers = orca.data.storage.get('servers')
+  orca.data.storage.set('servers', 'no list')
+  const broken = await setup(t, { orca: second })
+  assert.equal((await broken.page.list('operations')).length, 2, 'without a list of servers nothing is removed')
+  await broken.worker.close()
+  orca.data.storage.set('servers', servers)
+  const whole = await setup(t, { orca: fakeOrca({ data: orca.data }) })
+  assert.deepEqual((await whole.page.list('operations')).map(({ model }) => model), ['here'])
+  await until(() => stored(orca).length === 1)
+})
+
+test('500 interrupted pulls with long reasons arrive complete', async t => {
+  const reason = '€'.repeat(2000)
+  const { page } = await setup(t, { orca: kept(Array.from({ length: 500 }, (_, i) => record(i, { reason }))) })
+  const operations = await page.list('operations')
+  assert.equal(new Set(operations.map(({ id }) => id)).size, 500)
+  assert.ok(operations.every(operation => operation.reason === reason))
+})
+
+test('a server that repeats the token leaves it nowhere', async t => {
+  const { page, orca } = await setup(t)
+  const other = await another(t, { tls: authority.issue({ ip: ['127.0.0.1'] }), token: TOKEN, behavior: { pull: [{ status: `pulling with ${TOKEN}` }, 100, { error: `Bearer ${TOKEN} is not allowed` }] } })
+  const server = await add(page, { address: other.url }, { token: TOKEN })
+  const id = await start(page, 'one', at(server))
+  await until(async () => /pulling with/.test((await progress(page, id))?.status))
+  assert.equal((await progress(page, id)).status, 'pulling with [token]')
+  assert.equal((await becomes(page, id, 'failed')).reason, 'Bearer [token] is not allowed')
+  await until(() => stored(orca)[0].state === 'failed')
+  assert.ok(!JSON.stringify([[...orca.data.storage], await page.state(), await page.list('operations'), orca.log.lines, orca.notifications]).includes(TOKEN))
+})

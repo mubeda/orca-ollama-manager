@@ -32,6 +32,14 @@ const TEXT = {
   noModels: 'No models are installed', noModelsText: name => `Pull a model to use it on ${name}.`,
   modelsFailed: 'The models cannot be read', detailsFailed: 'The details cannot be read', modelGone: 'This model is no longer installed',
   detailsShown: 'The details are shown.',
+  operations: 'Operations', clearEnded: 'Clear ended', resume: 'Resume', dismiss: 'Dismiss',
+  operation: { pull: (model, server) => `the pull of ${model} on ${server}` },
+  runs: { pull: 'Pulling' },
+  ends: { done: 'Done', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted' },
+  started: name => `Started: ${name}.`, ended: (name, state) => `${state}: ${name}.`,
+  bytesOf: (completed, total) => `${completed} of ${total}`,
+  showMore: count => `Show ${number(count)} more`, showFewer: 'Show fewer',
+  pullForm: { title: server => `Pull a model to ${server}`, model: 'Model', hint: 'A name from ollama.com/library, for example gemma3:4b.', start: 'Pull', starting: 'Starting…' },
   outOfDate: time => `Out of date, read at ${time}.`,
   onGpu: (size, percent) => `${size} in GPU memory${percent === undefined ? '' : ` (${percent}%)`}`,
   context: count => `${number(count)} tokens`,
@@ -174,6 +182,7 @@ function keepFocus(event) {
 // It closes when what it is about is gone, see `holds`.
 function openDialog({ title, body, actions, kind = 'dialog', message, holds }) {
   const opener = document.activeElement
+  const part = opener.closest('#app section')?.dataset.key
   const id = `dialog-${++ids}`
   const dialog = el('dialog', { class: kind, 'aria-labelledby': `${id}-title`, role: message && 'alertdialog', 'aria-describedby': message && `${id}-text`, onkeydown: keepFocus },
     el('header', { class: 'dialog-head' }, el('h2', { id: `${id}-title` }, title), iconButton('close', TEXT.close, () => dialog.close())),
@@ -181,7 +190,8 @@ function openDialog({ title, body, actions, kind = 'dialog', message, holds }) {
     actions && el('footer', { class: 'dialog-foot' }, actions))
   dialog.addEventListener('close', () => {
     dialog.remove()
-    const target = opener?.isConnected && opener !== document.body ? opener : document.querySelector('#app button')
+    const near = document.querySelector(`#app section[data-key="${part}"] button`)
+    const target = opener.isConnected && opener !== document.body ? opener : near ?? document.querySelector('#app button')
     target?.focus()
   })
   dialog.holds = holds
@@ -254,6 +264,12 @@ function toast(text, tone = 'good') {
   setTimeout(() => node.remove(), tone === 'good' ? 4000 : 10_000)
 }
 
+// For screen readers, when something changes elsewhere on the page.
+function say(text) {
+  const said = document.querySelector('#said')
+  said.textContent = said.textContent === text ? `${text}\u00a0` : text // the same text again would not be read out
+}
+
 const emptyState = ({ icon: name, tone = '', title, text, hint, actions }) => el('div', { class: `empty ${tone}` },
   el('span', { class: 'empty-icon' }, icon(name)), el('h3', {}, title),
   text && el('p', { class: 'reason' }, text), hint && el('p', { class: 'hint' }, hint),
@@ -286,10 +302,7 @@ const app = {
     return list && list.at === place(kind) ? list.items : null
   },
   // What is known about the items on the page. The state can already be about newer ones.
-  head(kind) {
-    const head = app.state.lists[kind]
-    return app.items(kind) && app.lists[kind].head.version !== head.version ? app.lists[kind].head : head
-  }
+  head: kind => app.items(kind) ? app.lists[kind].head : app.state.lists[kind]
 }
 
 // What a list belongs to: a worker and, for the lists of one server, that server.
@@ -329,7 +342,8 @@ function update(kind) {
   const has = app.lists[kind]
   if (reading[kind]?.at === at || (has?.at === at && has.head.version === version)) return
   readList(kind, list => {
-    app.lists[kind] = list
+    const head = app.state.lists[kind] // it can have learned more about the same items meanwhile
+    app.lists[kind] = head.version === list.head.version ? { ...list, head } : list
     app.changed()
   }).then(() => {
     // Again only when the state went on meanwhile. Whatever else came is right until the next state.

@@ -135,7 +135,7 @@ test('filter and sort say what they do also after another server was shown', asy
 test('how many models were found is said by one element that stays', async t => {
   const { page, until, type } = await open(t, { local: { models: ten() } })
   await until(async () => (await names(page)).length === 10)
-  const said = () => page.$eval('[data-key="found"]', node => [node === (window.said ??= node), node.textContent])
+  const said = () => page.$eval('[data-key="found"]', node => [node === (window.first ??= node), node.textContent])
   assert.deepEqual(await said(), [true, ''])
   for (const [typed, text] of [['gem', '3 models'], ['gemx', '0 models'], ['gem', '3 models']]) {
     await type('filter', typed)
@@ -164,7 +164,7 @@ test('models that cannot be shown are not called missing', async t => {
   await page.waitForSelector('[name="filter"]')
   await type('filter', 'gem')
   await page.click('.server:nth-child(1) .server-main')
-  await waitFor('[data-key="models"]', /Models\s+1\s+.*\s*1 model is left out/)
+  await waitFor('[data-key="models"]', /Models\s+1\s[^]*1 model is left out/)
   assert.ok(!/No model/.test(await text('[data-key="models"]')))
   assert.equal(await page.$('[name="filter"]'), null)
   ollama.loaded.push({ ...model('x'.repeat(2001)), size: 1 })
@@ -186,6 +186,17 @@ test('a list that arrives late does not hide that a newer reading failed', async
   go()
   await until(async () => (await names(page)).length === 11)
   assert.match(await text('[data-key="models"]'), /Out of date, read at .*the disk is gone/)
+  // Also while the next version is still on its way.
+  delete ollama.behavior['/api/tags']
+  go = undefined
+  ollama.models.push(model('newer'))
+  worker.state.refresh('local')
+  await until(() => go)
+  await wait(100)
+  assert.match(await text('[data-key="models"]'), /Out of date, read at .*the disk is gone/)
+  box.hold = undefined
+  go()
+  await until(async () => (await names(page)).length === 12)
 })
 
 test('rows that are used after a server left and came back are complete', async t => {
@@ -219,7 +230,7 @@ test('details that hold nothing are left out, and the outcome is said', async t 
   await box.click('Actions for plain')
   await box.click('Details')
   await box.until(() => go)
-  const said = () => box.page.$eval('dialog [role="status"]', node => [node === (window.said ??= node), node.textContent])
+  const said = () => box.page.$eval('dialog [role="status"]', node => [node === (window.first ??= node), node.textContent])
   assert.deepEqual(await said(), [true, ''])
   go()
   await box.waitFor('dialog', /Family/)
@@ -310,7 +321,7 @@ test('models in memory, one without a time limit', async t => {
   loaded('gemma3:4b', { expires_at: '2318-01-01T00:00:00Z' })
   loaded('qwen3', { expires_at: new Date(Date.now() + 4.5 * 60_000).toISOString() })
   loaded('phi4', { expires_at: new Date(Date.now() + 20_000).toISOString(), size_vram: 0 })
-  loaded('only-gpu', { size: undefined, expires_at: '2318-01-01T00:00:00Z' })
+  loaded('only-gpu', { size: 0, expires_at: '2318-01-01T00:00:00Z' })
   await waitFor('[data-key="memory"]', /In memory\s+4/)
   const rows = await texts(box, 'memory')
   assert.match(rows[0], /^gemma3:4b 6 GB .*3 GB in GPU memory \(50%\).*8,192 tokens.*Until unloaded$/)

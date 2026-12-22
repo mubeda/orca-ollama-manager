@@ -36,7 +36,7 @@ export function unless(signal, promise, reason = cancelled) {
 
 // What the page shows: the servers with their states, the models of the selected one, and the lists
 // that other parts hand in with `show`. Servers are asked only while a page is open.
-export function createState({ servers, connect, now = Date.now, timings = TIMINGS, onError = () => {} }) {
+export function createState({ servers, connect, now = Date.now, timings = TIMINGS, problem = servers.problem, onError = () => {} }) {
   const worker = randomUUID()
   const pages = new Map()
   const entries = new Map() // what is known about a server, for one destination and token
@@ -130,13 +130,13 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
   }
 
   // Gives the error when it failed.
-  async function read(kind, server, signal) {
+  async function read(kind, server, signal, own) {
     const entry = entryOf(server)
     for (;;) {
       const turn = beginRead(server.id)
       const asked = Date.now()
       try {
-        const client = await clientFor(server.id, server.dest)
+        const client = own ?? await clientFor(server.id, server.dest)
         if (!counts(entry, signal)) return
         const items = await (kind === 'models' ? client.tags({ signal }) : client.ps({ signal }))
         if (!counts(entry, signal) || publish(turn, kind, items) || turn.number > entry.changed) return
@@ -346,7 +346,7 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
   }
 
   const answer = () => ({
-    worker, revision, selected: servers.selected(), problem: servers.problem(),
+    worker, revision, selected: servers.selected(), problem: problem(),
     lists: Object.fromEntries(Object.keys(versions).map(kind => [kind, head(kind)]))
   })
 
@@ -365,6 +365,8 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
 
   return {
     enter, wait, list, clientFor, beginRead, publish, changedModels, check, sync, changed,
+    // Reads the models over the connection of an operation, also while no panel is open.
+    readModels: (id, dest, own) => read('models', servers.get(id, dest), undefined, own),
     signal: ended.signal,
     // Aborts when the server is removed or gets another destination or token, and when the worker ends.
     gone: (id, dest) => ended.signal.aborted ? ended.signal : entryOf(servers.get(id, dest)).gone.signal,

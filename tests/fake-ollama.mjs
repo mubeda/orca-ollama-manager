@@ -1,6 +1,6 @@
 // A stand-in for an Ollama server. `behavior['/api/tags']`, or `behavior['*']`, changes how a path
 // answers: { silent }, { endless }, { redirect }, { status, body }, { text }, { delay }, { until: a promise }.
-// `behavior.pull` is the script of a pull: an object is a line, a string is sent as it is, a number
+// `behavior.pull` is the script of a pull, or gives it for a model: an object is a line, a string is sent as it is, a number
 // waits, and 'close' ends the connection.
 import http from 'node:http'
 import https from 'node:https'
@@ -73,7 +73,8 @@ export async function startOllama({ version = '0.40.25', models = [], tls, token
     }
     if (api === '/api/pull') {
       response.writeHead(200, { 'content-type': 'application/x-ndjson' })
-      for (const step of behavior.pull ?? [{ status: 'pulling manifest' }, { status: 'success' }]) {
+      const script = typeof behavior.pull === 'function' ? behavior.pull(body.model) : behavior.pull
+      for (const step of script ?? [{ status: 'pulling manifest' }, { status: 'success' }]) {
         if (response.destroyed) return
         if (step === 'close') return request.socket.destroy()
         if (typeof step === 'number') await wait(step, undefined, { ref: false })

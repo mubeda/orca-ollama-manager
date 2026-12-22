@@ -1,4 +1,5 @@
 import { LIMITS, OllamaError, cancelled, createClient, cutText } from './ollama.mjs'
+import { openOperations } from './operations.mjs'
 import { InputError, openServers } from './servers.mjs'
 import { createState, unless } from './state.mjs'
 import { createTlsAgent } from './trust.mjs'
@@ -7,6 +8,7 @@ const MOST = { bytes: 1024 * 1024, objects: 10_000 } // Orca drops a larger answ
 
 const objects = value => value && typeof value === 'object' ? 1 + Object.values(value).reduce((sum, part) => sum + objects(part), 0) : 0
 
+const shorten = text => text.slice(0, 2000).replace(/[\ud800-\udbff]$/, '') // not in the middle of a character
 const LONG_TEXTS = ['license', 'template', 'parameters']
 
 // The whole answer has to stay below Orca's limit, however the characters are written in JSON.
@@ -17,10 +19,10 @@ function cutDetails({ capabilities, ...details }) {
     return kept
   }
   const shown = Object.fromEntries(Object.entries(details).map(([name, value]) => [name,
-    typeof value !== 'string' ? value : short(name, value, LONG_TEXTS.includes(name) ? cutText(value, 250_000) : value.slice(0, 2000))]))
+    typeof value !== 'string' ? value : short(name, value, LONG_TEXTS.includes(name) ? cutText(value, 250_000) : shorten(value))]))
   if (capabilities) {
     let left = 20_000
-    const all = capabilities.map(text => short('capabilities', text, text.slice(0, 2000)))
+    const all = capabilities.map(text => short('capabilities', text, shorten(text)))
     shown.capabilities = all.filter(text => (left -= Buffer.byteLength(JSON.stringify(text))) >= 0)
     if (left < 0) cut.add('capabilities')
   }
@@ -48,7 +50,11 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
   })
 
   const servers = await openServers({
-    storage: orca.storage, secrets: orca.secrets, localUrl, busy: () => undefined, onWrite: moved => state.sync(moved),
+    storage: orca.storage, secrets: orca.secrets, localUrl, busy: id => operations.busy(id),
+    onWrite(moved) {
+      state.sync(moved)
+      operations.sync(moved)
+    },
     protection: async () => (await unless(AbortSignal.timeout(limits.checkMs), orca.host.call('secrets.protection', {}))).status
   })
 
@@ -58,7 +64,8 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
   }
   const noKeyStore = () => new OllamaError('timeout', 'This computer’s key store did not answer in time.')
   connect ??= async server => open(server, await unless(AbortSignal.timeout(limits.checkMs), servers.tokenFor(server.id, server.url), noKeyStore))
-  const state = createState({ servers, connect, now, timings, onError: report })
+  const state = createState({ servers, connect, now, timings, problem: () => [servers.problem(), operations.problem()].filter(Boolean).join(' ') || null, onError: report })
+  const operations = await openOperations({ storage: orca.storage, servers, state, now, onError: report })
 
   // Nothing is sent to a destination that was changed meanwhile, and an answer from it is none.
   async function during({ serverId, dest }, run) {
@@ -98,12 +105,19 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
     }
   }))
 
+  handle('model.pull', input => operations.pull(input))
+  handle('operation.cancel', async ({ id }) => { operations.cancel(id) })
+  handle('operation.resume', ({ id }) => operations.resume(id))
+  handle('operation.dismiss', async ({ id }) => { operations.dismiss(id) })
+  handle('operation.clearEnded', async () => { operations.clearEnded() })
+
   return {
     state,
     servers,
-    close() {
+    operations,
+    async close() {
       servers.close()
-      return state.close()
+      await Promise.all([operations.close(), state.close()])
     }
   }
 }

@@ -137,6 +137,28 @@ button.model-main { cursor: pointer; touch-action: manipulation; }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (hover: hover) { .model:hover { background: var(--raised); } }
 
+/* Operations */
+.operation { display: flex; gap: 8px; padding: 7px 4px 7px 9px; border-radius: var(--radius); }
+.operation-main { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.operation-head { display: flex; align-items: flex-start; gap: 6px; }
+.operation-head .model-name { flex: 1; min-width: 0; padding-top: 3px; }
+.section-head > .button:last-child { margin-left: auto; }
+.total + .button:last-child { margin-left: 0; }
+.mark { padding-top: 4px; color: var(--quiet); }
+.mark.good { color: var(--good); }
+.mark.warn { color: var(--warn); }
+.mark.bad { color: var(--bad); }
+.operation .icon-button { width: 24px; height: 24px; }
+.operation .hint:empty { display: none; }
+progress { display: block; width: 100%; height: 4px; margin: 3px 0 2px; border: 0; border-radius: 2px; overflow: hidden; appearance: none; background: var(--high); }
+progress::-webkit-progress-bar { background: none; }
+progress::-webkit-progress-value { background: var(--blue); }
+progress::-moz-progress-bar { background: var(--blue); }
+progress:not([value]) { background: linear-gradient(90deg, var(--high), var(--blue), var(--high)) 0 / 200%; animation: slide 1.6s linear infinite; }
+progress:not([value])::-moz-progress-bar { background: none; }
+@keyframes slide { from { background-position: 200%; } }
+@media (hover: hover) { .operation:hover { background: var(--raised); } }
+
 /* Details */
 .details, .details section { display: grid; gap: 6px; }
 .details { gap: 16px; }
@@ -217,12 +239,14 @@ dialog::backdrop { background: var(--shade); }
   :focus-visible { outline-color: Highlight; }
   .server.chosen { border-color: Highlight; }
   .dot.good { background: CanvasText; }
+  progress { appearance: auto; }
 }
 </style>
 </head>
 <body>
 <div id="app"></div>
 <div id="toasts" role="status"></div>
+<p id="said" class="unseen" role="status"></p>
 <script type="module">
 // Every text the panel shows, except those that come from the worker.
 const TEXT = {
@@ -258,6 +282,14 @@ const TEXT = {
   noModels: 'No models are installed', noModelsText: name => `Pull a model to use it on ${name}.`,
   modelsFailed: 'The models cannot be read', detailsFailed: 'The details cannot be read', modelGone: 'This model is no longer installed',
   detailsShown: 'The details are shown.',
+  operations: 'Operations', clearEnded: 'Clear ended', resume: 'Resume', dismiss: 'Dismiss',
+  operation: { pull: (model, server) => `the pull of ${model} on ${server}` },
+  runs: { pull: 'Pulling' },
+  ends: { done: 'Done', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted' },
+  started: name => `Started: ${name}.`, ended: (name, state) => `${state}: ${name}.`,
+  bytesOf: (completed, total) => `${completed} of ${total}`,
+  showMore: count => `Show ${number(count)} more`, showFewer: 'Show fewer',
+  pullForm: { title: server => `Pull a model to ${server}`, model: 'Model', hint: 'A name from ollama.com/library, for example gemma3:4b.', start: 'Pull', starting: 'Starting…' },
   outOfDate: time => `Out of date, read at ${time}.`,
   onGpu: (size, percent) => `${size} in GPU memory${percent === undefined ? '' : ` (${percent}%)`}`,
   context: count => `${number(count)} tokens`,
@@ -400,6 +432,7 @@ function keepFocus(event) {
 // It closes when what it is about is gone, see `holds`.
 function openDialog({ title, body, actions, kind = 'dialog', message, holds }) {
   const opener = document.activeElement
+  const part = opener.closest('#app section')?.dataset.key
   const id = `dialog-${++ids}`
   const dialog = el('dialog', { class: kind, 'aria-labelledby': `${id}-title`, role: message && 'alertdialog', 'aria-describedby': message && `${id}-text`, onkeydown: keepFocus },
     el('header', { class: 'dialog-head' }, el('h2', { id: `${id}-title` }, title), iconButton('close', TEXT.close, () => dialog.close())),
@@ -407,7 +440,8 @@ function openDialog({ title, body, actions, kind = 'dialog', message, holds }) {
     actions && el('footer', { class: 'dialog-foot' }, actions))
   dialog.addEventListener('close', () => {
     dialog.remove()
-    const target = opener?.isConnected && opener !== document.body ? opener : document.querySelector('#app button')
+    const near = document.querySelector(`#app section[data-key="${part}"] button`)
+    const target = opener.isConnected && opener !== document.body ? opener : near ?? document.querySelector('#app button')
     target?.focus()
   })
   dialog.holds = holds
@@ -480,6 +514,12 @@ function toast(text, tone = 'good') {
   setTimeout(() => node.remove(), tone === 'good' ? 4000 : 10_000)
 }
 
+// For screen readers, when something changes elsewhere on the page.
+function say(text) {
+  const said = document.querySelector('#said')
+  said.textContent = said.textContent === text ? `${text}\u00a0` : text // the same text again would not be read out
+}
+
 const emptyState = ({ icon: name, tone = '', title, text, hint, actions }) => el('div', { class: `empty ${tone}` },
   el('span', { class: 'empty-icon' }, icon(name)), el('h3', {}, title),
   text && el('p', { class: 'reason' }, text), hint && el('p', { class: 'hint' }, hint),
@@ -512,10 +552,7 @@ const app = {
     return list && list.at === place(kind) ? list.items : null
   },
   // What is known about the items on the page. The state can already be about newer ones.
-  head(kind) {
-    const head = app.state.lists[kind]
-    return app.items(kind) && app.lists[kind].head.version !== head.version ? app.lists[kind].head : head
-  }
+  head: kind => app.items(kind) ? app.lists[kind].head : app.state.lists[kind]
 }
 
 // What a list belongs to: a worker and, for the lists of one server, that server.
@@ -555,7 +592,8 @@ function update(kind) {
   const has = app.lists[kind]
   if (reading[kind]?.at === at || (has?.at === at && has.head.version === version)) return
   readList(kind, list => {
-    app.lists[kind] = list
+    const head = app.state.lists[kind] // it can have learned more about the same items meanwhile
+    app.lists[kind] = head.version === list.head.version ? { ...list, head } : list
     app.changed()
   }).then(() => {
     // Again only when the state went on meanwhile. Whatever else came is right until the next state.
@@ -621,8 +659,8 @@ const at = server => ({ serverId: server.id, dest: server.dest })
 // The list can be older than the state, which already names the server's new destination.
 const selectedServer = () => app.items('servers')?.find(({ id, dest }) => id === app.state.selected && dest === app.state.lists.models.dest)
 
-async function run(name, input) {
-  const answer = await act(name, input)
+async function run(name, input, how = act) {
+  const answer = await how(name, input)
   if (!answer.ok) toast(answer.error.message, 'bad')
 }
 
@@ -755,7 +793,7 @@ function openServerForm(server, focus) {
       id: `${id}-${name}`, name, type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
       'aria-describedby': `${id}-${name}-hint`, 'aria-invalid': errors[name] ? 'true' : undefined, readonly: busy === 'save', oninput: () => changed(name), ...props
     }),
-    el('p', { id: `${id}-${name}-hint`, class: errors[name] ? 'hint error' : 'hint', 'aria-live': name === 'token' ? 'polite' : undefined }, errors[name] ?? hint))
+    el('p', { id: `${id}-${name}-hint`, class: errors[name] ? 'hint error' : 'hint', 'aria-live': 'polite' }, errors[name] ?? hint))
 
   // The field would take a line break out and make another token of what was pasted.
   function pasted(event) {
@@ -925,7 +963,7 @@ function untilUnload(expires) {
 const memoryRow = ({ name, size, vram, context, expires }) => el('li', { class: 'model', 'data-key': name },
   el('div', { class: 'model-main' },
     el('span', { class: 'model-name' }, name),
-    meta([size && bytes(size), vram !== undefined && TEXT.onGpu(bytes(vram), size && Math.round(vram / size * 100)), context && TEXT.context(context), untilUnload(expires)])))
+    meta([size && bytes(size), vram !== undefined && TEXT.onGpu(bytes(vram), size > 0 ? Math.round(vram / size * 100) : undefined), context && TEXT.context(context), untilUnload(expires)])))
 
 // When a list was read, if that is no longer now, and what is wrong with it.
 function listNote({ stale, readAt, note }) {
@@ -969,7 +1007,8 @@ function modelSection(server) {
   if (!items || head.readAt === null) return skeleton(3)
   if (!head.total) return [listNote(head), emptyState({ icon: 'box', title: TEXT.noModels, text: TEXT.noModelsText(server.name), actions: pull() })]
   return [
-    sectionHead(TEXT.modelsTitle, head.total, head.size !== null && el('span', { class: 'total' }, bytes(head.size))),
+    sectionHead(TEXT.modelsTitle, head.total, el('span', { class: 'total' }, head.size !== null && bytes(head.size)),
+      button(TEXT.pullForm.start, () => openPull(), { icon: 'download', tone: 'small', 'aria-label': TEXT.pull })),
     listNote(head),
     items.length > 0 && el('div', { class: 'tools', 'data-key': 'tools' },
       el('label', { class: 'search' }, icon('search'),
@@ -1013,19 +1052,130 @@ function details({ details, cut }) {
   ]
 }
 
+// What runs on the servers and what has ended there, for all servers, and the form that starts a pull.
+const MARKS = { running: ['download', ''], interrupted: ['alert', 'warn'], done: ['check', 'good'], failed: ['alert', 'bad'], cancelled: ['close', ''] }
+const FEW = 4
+let showAll = false
+let started // the operation that was just asked for, until it is in the list
+const lastStates = new Map()
+
+const operationName = ({ kind, model, serverName }) => TEXT.operation[kind](model, serverName)
+const operationState = ({ kind, state }) => state === 'running' ? TEXT.runs[kind] : TEXT.ends[state]
+
+function operationRow(op) {
+  const { id, model, serverName, state, reason, resumable, endedAt } = op
+  const { status, completed, total, percent } = app.items('running')?.find(one => one.id === id) ?? {}
+  const running = state === 'running'
+  const [mark, tone] = MARKS[state]
+  const name = operationName(op)
+  const does = (request, label, how) => ({ 'data-key': label, 'aria-label': `${label} ${name}`, onclick: () => run(`operation.${request}`, { id }, how) })
+  return el('li', { class: 'operation', 'data-key': id },
+    el('span', { class: `mark ${tone}` }, icon(mark)),
+    el('div', { class: 'operation-main' },
+      el('div', { class: 'operation-head' },
+        el('span', { class: 'model-name' }, model),
+        running && button(TEXT.cancel, undefined, { tone: 'small', ...does('cancel', TEXT.cancel) }),
+        resumable && button(TEXT.resume, undefined, { tone: 'small', ...does('resume', TEXT.resume, begin) }),
+        !running && iconButton('close', TEXT.dismiss, undefined, { ...does('dismiss', TEXT.dismiss), title: TEXT.dismiss })),
+      meta([
+        el('span', { class: tone }, operationState(op)), serverName, !running && time(endedAt),
+        running && percent != null && `${percent}%`, running && total && TEXT.bytesOf(bytes(completed), bytes(total))
+      ]),
+      running && el('progress', { max: 100, value: percent, 'aria-label': name }),
+      el('p', { class: 'hint' }, running ? status : reason)))
+}
+
+function operationSection() {
+  const all = app.items('operations')
+  if (!all?.length) return
+  const inState = (...states) => all.filter(({ state }) => states.includes(state))
+  const running = inState('running')
+  const ended = inState('done', 'failed', 'cancelled')
+  const sorted = [...running, ...inState('interrupted'), ...ended]
+  const few = Math.max(FEW, running.length)
+  return el('section', { class: 'section', 'data-key': 'operations' },
+    sectionHead(TEXT.operations, all.length, ended.length > 0 && button(TEXT.clearEnded, () => run('operation.clearEnded'), { tone: 'small' })),
+    el('ul', { class: 'rows' }, (showAll ? sorted : sorted.slice(0, few)).map(operationRow)),
+    all.length > few && button(showAll ? TEXT.showFewer : TEXT.showMore(all.length - few), () => { showAll = !showAll; app.changed() }, { tone: 'small', 'data-key': 'more', 'aria-expanded': String(showAll) }))
+}
+
+// Starts an operation. The answer names the one that runs, which can be an earlier one of the same model.
+async function begin(name, input) {
+  const answer = await act(name, input)
+  if (answer.ok) {
+    started = answer.id
+    app.changed()
+  }
+  return answer
+}
+
+// After every redraw: says what started and ended, and brings what was asked for into view.
+function followOperations() {
+  const all = app.items('operations') ?? []
+  const asked = all.find(({ id }) => id === started)
+  const news = all.filter(op => op.state === 'running' ? op === asked : op === asked || lastStates.get(op.id) === 'running')
+  if (news.length) say(news.map(op => op.state === 'running' ? TEXT.started(operationName(op)) : TEXT.ended(operationName(op), operationState(op))).join(' '))
+  for (const { id, state } of all) lastStates.set(id, state)
+  if (!asked) return
+  started = undefined
+  document.querySelector(`[data-key="${asked.id}"]`)?.scrollIntoView({ block: 'nearest' })
+}
+
+function openPull() {
+  const server = selectedServer()
+  const texts = TEXT.pullForm
+  const id = `pull-${++ids}`
+  let busy = false
+  let error
+
+  const draw = () => el('form', { class: 'form', novalidate: true, onsubmit: send },
+    el('div', { class: 'field' },
+      el('label', { for: id }, texts.model),
+      el('input', {
+        id, name: 'model', type: 'text', maxlength: 1000, required: true, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', readonly: busy,
+        'aria-describedby': `${id}-hint`, 'aria-invalid': error ? 'true' : undefined, oninput() { error = undefined; morph(form, draw()) }
+      }),
+      el('p', { id: `${id}-hint`, class: error ? 'hint error' : 'hint', 'aria-live': 'polite' }, error ?? texts.hint)),
+    el('footer', { class: 'form-foot' }, button(busy ? texts.starting : texts.start, undefined, { icon: 'download', tone: 'primary', busy, type: 'submit' })))
+
+  async function send(event) {
+    event.preventDefault()
+    if (busy) return
+    busy = true
+    morph(form, draw())
+    const answer = await begin('model.pull', { ...at(server), model: form.elements.model.value })
+    busy = false
+    if (answer.ok) return dialog.close()
+    if (!dialog.open) return toast(answer.error.message, 'bad')
+    error = answer.error.message
+    morph(form, draw())
+    form.elements.model.focus()
+  }
+
+  const form = draw()
+  const dialog = openDialog({ title: texts.title(server.name), body: form, holds: () => !app.items('servers') || Boolean(latest(server)) })
+  form.elements.model.focus()
+}
+
 const root = document.querySelector('#app')
 
 function render() {
+  const focused = document.activeElement
+  const row = focused.closest('#app li')
+  const near = [row, row?.nextElementSibling, row?.previousElementSibling, focused.closest('#app section'), root]
   morph(root, el('div', { id: 'app' },
     pageHead(),
     el('main', {},
       app.offline && notice(TEXT.offline),
       app.state?.problem && notice(app.state.problem),
-      app.state ? [serverSection(), serverContent()] : skeleton(3))))
+      app.state ? [serverSection(), operationSection(), serverContent()] : skeleton(3))))
+  // What had the focus can be gone, so that it goes to what is next to it.
+  if (!focused.isConnected) near.find(node => node?.isConnected && node.querySelector('button')).querySelector('button').focus()
   updateOverlays()
 }
 
 app.on(render)
+app.on(followOperations)
 render()
 const page = `${Date.now()} ${Math.random()}` // crypto.randomUUID is missing where Orca is served over plain http
 stayPresent(page)

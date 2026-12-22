@@ -1,106 +1,15 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { after, test } from 'node:test'
+import { readFileSync } from 'node:fs'
+import { test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 import activate, { deactivate, start } from '../worker/main.mjs'
 import { LIMITS, OllamaError } from '../worker/ollama.mjs'
 import { LOCAL_ID } from '../worker/servers.mjs'
 import { createTlsAgent } from '../worker/trust.mjs'
-import { makeAuthority } from './certificates.mjs'
 import { model, startOllama } from './fake-ollama.mjs'
 import { fakeOrca } from './fake-orca.mjs'
-
-const TOKEN = 'Secret-Token-123'
-const folder = mkdtempSync(join(tmpdir(), 'ollama-manager-worker-'))
-after(() => rmSync(folder, { recursive: true, force: true }))
-const authority = makeAuthority()
-const bundle = join(folder, 'bundle.crt')
-writeFileSync(bundle, authority.cert)
-const tlsAgent = () => createTlsAgent({ platform: 'linux', bundles: [bundle] })
-
-// The times of the plugin, a hundred times faster: a second takes 10 ms here.
-const FAST = { presentMs: 500, stateMs: 250, gapMs: 3, memoryMs: 50, checkMs: 300 }
-const PRESENT_LIMIT = 1200
-
-async function until(check, what = 'waited 3 s in vain') {
-  for (let i = 0; i < 300; i++) {
-    const value = await check()
-    if (value) return value
-    await wait(10)
-  }
-  assert.fail(what)
-}
-
-// A page as the panel is one: two requests say that it is there, and it has no timer.
-function openPage(orca, name = randomUUID()) {
-  const stop = new AbortController()
-  const errors = []
-  const keep = async () => {
-    while (!stop.signal.aborted) {
-      const start = Date.now()
-      await orca.request('present', { page: name }, { signal: stop.signal, timeoutMs: PRESENT_LIMIT })
-        .catch(error => { if (!stop.signal.aborted) errors.push(error.message) })
-      if (Date.now() - start < 5) await wait(5) // the worker is ending
-    }
-  }
-  keep()
-  keep()
-  const ask = (request, input) => orca.request(request, input, { signal: stop.signal, timeoutMs: 60_000 })
-  const state = () => ask('state', { worker: null, since: 0 })
-  return {
-    errors, ask, state, close: () => stop.abort(),
-    async list(kind, between = () => {}) {
-      const { [kind]: head } = (await state()).lists
-      const items = []
-      let { version } = head
-      for (let from = 0; from !== null;) {
-        const part = await ask('list', { kind, serverId: head.serverId, dest: head.dest, version, from })
-        assert.ok(part.ok, JSON.stringify(part.error))
-        if (part.version !== version) { items.length = 0; version = part.version }
-        items.push(...part.items)
-        from = part.next
-        await between(part)
-      }
-      return Object.assign(items, { version, head })
-    },
-    server: async (check, id) => until(async () => {
-      const servers = []
-      const { servers: head } = (await state()).lists
-      for (let from = 0; from !== null;) {
-        const part = await ask('list', { kind: 'servers', serverId: null, dest: null, version: head.version, from })
-        servers.push(...part.items)
-        from = part.next
-      }
-      const found = servers.find(server => id ? server.id === id : server.id !== LOCAL_ID)
-      return found && check(found) && found
-    }, `the server never became what was waited for: ${check}`)
-  }
-}
-
-async function setup(t, { local = {}, orca = fakeOrca(), page = true, ...deps } = {}) {
-  const ollama = await startOllama(local)
-  const worker = await start(orca, { timings: FAST, localUrl: ollama.url, tlsAgent, ...deps })
-  const pages = []
-  const open = name => { const made = openPage(orca, name); pages.push(made); return made }
-  t.after(async () => { for (const each of pages) each.close(); await worker.close(); await ollama.close() })
-  return { orca, ollama, worker, open, page: page ? open() : undefined }
-}
-async function another(t, options) {
-  const ollama = await startOllama(options)
-  t.after(() => ollama.close())
-  return ollama
-}
-const add = async (page, input, more = {}) => {
-  const answer = await page.ask('server.save', { id: null, dest: null, input: { kind: 'address', name: '', ...input }, ...more })
-  assert.ok(answer.ok, JSON.stringify(answer.error))
-  return { id: answer.id, dest: answer.dest }
-}
-const paths = (ollama, path) => ollama.requests.filter(request => request.path === path).length
-const running = server => server.state === 'running'
+import { FAST, TOKEN, add, another, authority, paths, running, setup, tlsAgent, until } from './plugin.mjs'
 
 // Presence
 
@@ -166,15 +75,15 @@ test('a page whose requests all ran out is opened again with its next one', asyn
   const { orca, ollama, worker } = await setup(t, { page: false })
   const other = await another(t)
   await worker.servers.save({ id: null, dest: null, input: { kind: 'address', name: '', address: other.url } })
-  const present = () => [1, 2].map(() => orca.request('present', { page: 'one' }, { timeoutMs: 100 }).catch(() => {}))
-  await Promise.all(present())
+  const present = timeoutMs => [1, 2].map(() => orca.request('present', { page: 'one' }, { timeoutMs }).catch(() => {}))
+  await Promise.all(present(700)) // long enough for the first checks
   assert.equal(worker.state.pages(), 0)
   const before = ollama.requests.length
   assert.equal(paths(other, '/api/version'), 1)
   await wait(150)
   assert.equal(ollama.requests.length, before)
   for (const each of [ollama, other]) each.behavior['*'] = { delay: 40 }
-  const again = present()
+  const again = present(100)
   const { lists } = await orca.request('state', { worker: null, since: 0 })
   assert.equal(lists.models.stale, true)
   assert.ok(lists.models.readAt > 0)
@@ -219,12 +128,13 @@ test('the end of the worker leaves no timer, no request and no connection', asyn
     import { start } from './worker/main.mjs'
     import { startOllama } from './tests/fake-ollama.mjs'
     import { fakeOrca } from './tests/fake-orca.mjs'
-    const ollama = await startOllama({ behavior: { '/api/tags': { silent: true } } })
+    const ollama = await startOllama({ behavior: { '/api/tags': { silent: true }, pull: [{ status: 'pulling' }, 60_000] } })
     const orca = fakeOrca()
     const worker = await start(orca, { localUrl: ollama.url })
     const { worker: name } = await orca.request('state', { worker: null, since: 0 })
     const asked = [orca.request('present', { page: 'one' }), orca.request('present', { page: 'one' }), orca.request('state', { worker: name, since: 1e9 })]
-    while (!ollama.requests.some(r => r.path === '/api/tags')) await new Promise(resolve => setTimeout(resolve, 5))
+    await orca.request('model.pull', { serverId: 'local', dest: 'local', model: 'one' })
+    while (!['/api/tags', '/api/pull'].every(path => ollama.requests.some(r => r.path === path))) await new Promise(resolve => setTimeout(resolve, 5))
     const start_ = Date.now()
     await worker.close()
     await Promise.all(asked)
@@ -1221,6 +1131,14 @@ test('the size counts all models on the disk, and is left out when one is not kn
   ollama.models.push(model('new', { size: undefined }))
   await page.ask('refresh', { serverId: LOCAL_ID, dest: LOCAL_ID })
   assert.deepEqual([(await page.state()).lists.models.total, (await page.state()).lists.models.size], [2102, null])
+})
+
+test('a text of the details is not cut in the middle of a character', async t => {
+  const long = `${'x'.repeat(1999)}😀`
+  const { page } = await setup(t, { local: { models: [model('one', { details: { family: long }, show: { capabilities: [long] } })] } })
+  const { details, cut } = await page.ask('model.show', { serverId: LOCAL_ID, dest: LOCAL_ID, model: 'one' })
+  assert.deepEqual([details.family, details.capabilities], ['x'.repeat(1999), ['x'.repeat(1999)]])
+  assert.deepEqual(cut.sort(), ['capabilities', 'family'])
 })
 
 test('an older version of a list keeps what was known about it', async t => {
