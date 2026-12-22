@@ -1,0 +1,266 @@
+const TONES = { running: 'good', 'not-answering': 'bad', 'not-ollama': 'bad', 'sign-in': 'warn', 'too-old': 'warn', 'not-connected': 'warn' }
+const isLocal = server => server.kind === 'local'
+const at = server => ({ serverId: server.id, dest: server.dest })
+// The list can be older than the state, which already names the server's new destination.
+const selectedServer = () => app.items('servers')?.find(({ id, dest }) => id === app.state.selected && dest === app.state.lists.models.dest)
+
+async function run(name, input) {
+  const answer = await act(name, input)
+  if (!answer.ok) toast(answer.error.message, 'bad')
+}
+
+let refreshing = false
+async function refresh(server) {
+  if (refreshing) return
+  refreshing = true
+  app.changed()
+  await run('refresh', at(server))
+  refreshing = false
+  app.changed()
+}
+
+const pageHead = () => el('header', { class: 'page-head' },
+  el('span', { class: 'logo' }, icon('logo')), el('h1', {}, TEXT.title),
+  iconButton('plus', TEXT.addServer, () => openServerForm()),
+  iconButton('refresh', TEXT.refresh, () => { const server = selectedServer(); if (server) refresh(server) }, { 'aria-busy': refreshing ? 'true' : 'false' }))
+
+const notice = (text, tone = 'warn') => el('p', { class: `notice ${tone}` }, icon('alert'), el('span', {}, text))
+
+const sectionHead = (title, count, ...more) => el('header', { class: 'section-head' },
+  el('h2', {}, title), count !== undefined && el('span', { class: 'count' }, number(count)), more)
+
+// A menu can stay open while another window changes its server. The state knows first where the selected one points.
+const latest = server => (server.id !== app.state.selected || server.dest === app.state.lists.models.dest) &&
+  app.items('servers')?.find(({ id, dest }) => id === server.id && dest === server.dest)
+
+function serverMenu(server) {
+  const items = [{ label: TEXT.checkAgain, icon: 'refresh', run: () => refresh(server) }]
+  if (!isLocal(server)) {
+    items.push(
+      { label: TEXT.edit, icon: 'edit', run: () => openServerForm(latest(server)) },
+      { label: TEXT.remove, icon: 'trash', danger: true, run: () => confirmRemove(latest(server)) }
+    )
+  }
+  return items
+}
+
+function serverRow(server) {
+  const { id, name, state, version, installed, loaded, stale, checkedAt } = server
+  const label = TEXT.states[state]
+  const facts = state === 'running' ? [version, installed !== null && TEXT.models(installed), loaded !== null && TEXT.loaded(loaded)] : []
+  if (stale && checkedAt) facts.push(TEXT.asOf(time(checkedAt)))
+  const chosen = id === app.state.selected
+  return el('li', { class: chosen ? 'server chosen' : 'server', 'data-key': id },
+    el('button', { type: 'button', class: 'server-main', 'aria-current': chosen ? 'true' : undefined, title: server.address, onclick: () => run('select', at(server)) },
+      el('span', { class: `dot ${TONES[state] ?? ''}`, 'aria-hidden': 'true' }),
+      el('span', { class: 'server-text' },
+        el('span', { class: 'server-name' }, name),
+        el('span', { class: 'meta' }, el('span', { class: `state ${TONES[state] ?? ''}` }, label), facts.filter(Boolean).map(fact => el('span', {}, fact))))),
+    iconButton('more', TEXT.actionsOf(name), event => openMenu(event.currentTarget, serverMenu(server), () => latest(server)), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }))
+}
+
+function serverSection() {
+  const servers = app.items('servers')
+  return el('section', { class: 'section', 'data-key': 'servers' },
+    sectionHead(TEXT.servers, servers?.length),
+    servers ? el('ul', { class: 'rows' }, servers.map(serverRow)) : skeleton(2))
+}
+
+const skeleton = rows => el('div', { class: 'skeleton', 'aria-hidden': 'true' }, Array.from({ length: rows }, () => el('div', {})))
+
+// What the panel says about a server that cannot be used, and what to do next.
+function serverProblem(server) {
+  const { state, reason, next, name } = server
+  const actions = []
+  if (next === 'token') actions.push(button(TEXT.enterToken, () => openServerForm(server, 'token'), { icon: 'key', tone: 'primary', 'data-key': 'token' }))
+  else if (['address', 'certificate'].includes(next) && !isLocal(server)) actions.push(button(TEXT.editServer, () => openServerForm(server), { icon: 'edit', 'data-key': 'edit' }))
+  actions.push(button(TEXT.tryAgain, () => refresh(server), { icon: 'refresh', busy: refreshing, 'data-key': 'again' }))
+  return emptyState({
+    icon: { 'sign-in': 'key', 'not-running': 'power', 'not-installed': 'power' }[state] ?? 'plug', tone: TONES[state],
+    title: `${name}: ${TEXT.states[state]}`, text: reason, hint: next === 'address' && isLocal(server) ? TEXT.next.addressLocal : TEXT.next[next], actions
+  })
+}
+
+function serverContent() {
+  const server = selectedServer()
+  if (!server) return skeleton(3)
+  return el('section', { class: 'section', 'data-key': `content ${server.id} ${server.dest}`, 'aria-label': server.name },
+    server.state === 'not-checked' ? [el('p', { class: 'hint pad' }, TEXT.checking(server.name)), skeleton(3)]
+      : server.state !== 'running' && serverProblem(server))
+}
+
+function confirmRemove(server) {
+  let busy = false
+  const dialog = openDialog({
+    title: TEXT.removeTitle(server.name), message: TEXT.removeBody,
+    actions: [
+      button(TEXT.cancel, () => dialog.close()),
+      button(TEXT.removeServer, async () => {
+        if (busy) return
+        busy = true
+        const answer = await act('server.remove', at(server))
+        dialog.close()
+        toast(answer.ok ? TEXT.removed(server.name) : answer.error.message, answer.ok ? 'good' : 'bad')
+      }, { icon: 'trash', tone: 'danger' })
+    ]
+  })
+  dialog.querySelector('footer button').focus()
+}
+
+// The scheme, host, port and path of an address as it was typed, to see whether it still means the same.
+function destination(text) {
+  const address = text.trim()
+  try { return new URL(address.includes('://') ? address : `http://${address}`).href.replace(/\/$/, '') } catch { return address }
+}
+
+const MOST_INPUT = 64 * 1024 // more is refused by Orca
+
+function openServerForm(server, focus) {
+  const texts = TEXT.form
+  const id = `form-${++ids}`
+  let token = server?.hasToken ? 'saved' : 'field' // or 'removed'
+  let typedFor // the destination a token was typed for
+  let emptied = false
+  let errors = {}
+  let result // of Test connection
+  let busy // 'test' or 'save'
+  let attempt = 0
+
+  const field = name => form.querySelector(`[name="${name}"]`)
+
+  function redraw() {
+    morph(form, draw())
+  }
+
+  const input = (name, label, hint, props) => el('div', { class: 'field', 'data-key': name },
+    el('label', { for: `${id}-${name}` }, label, name === 'name' && el('span', { class: 'optional' }, ` (${texts.optional})`)),
+    el('input', {
+      id: `${id}-${name}`, name, type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
+      'aria-describedby': `${id}-${name}-hint`, 'aria-invalid': errors[name] ? 'true' : undefined, readonly: busy === 'save', oninput: () => changed(name), ...props
+    }),
+    el('p', { id: `${id}-${name}-hint`, class: errors[name] ? 'hint error' : 'hint', 'aria-live': name === 'token' ? 'polite' : undefined }, errors[name] ?? hint))
+
+  // The field would take a line break out and make another token of what was pasted.
+  function pasted(event) {
+    if (busy === 'save' || !/[\r\n]/.test(event.clipboardData.getData('text').trim())) return
+    event.preventDefault()
+    changed('token')
+    errors.token = texts.tokenBreak
+    redraw()
+  }
+
+  function tokenPart() {
+    const set = (value, label) => button(label, () => {
+      if (busy === 'save') return
+      outdated()
+      token = value
+      errors = {}
+      redraw()
+      form.querySelector('[data-key="token"] input, [data-key="saved"] button').focus()
+    }, { tone: 'small', 'aria-describedby': errors.token && token !== 'field' ? `${id}-token-hint` : undefined })
+    if (token === 'field') {
+      return [
+        input('token', texts.token, emptied ? texts.tokenEmptied : texts.tokenHint, { type: 'password', autocomplete: 'new-password', onpaste: pasted }),
+        server?.hasToken && el('div', { class: 'choices', 'data-key': 'choices' }, set('saved', texts.keepSaved), set('removed', texts.removeSaved))
+      ]
+    }
+    return el('div', { class: 'field', 'data-key': 'saved', role: 'group', 'aria-label': texts.token },
+      el('span', { class: 'label' }, texts.token),
+      el('div', { class: 'saved' }, icon('key'), el('span', {}, token === 'saved' ? texts.tokenSaved : texts.tokenRemoved),
+        token === 'saved' ? [set('field', TEXT.replace), set('removed', TEXT.remove)] : set('saved', TEXT.keep)),
+      errors.token && el('p', { id: `${id}-token-hint`, class: 'hint error' }, errors.token))
+  }
+
+  const draw = () => el('form', { class: 'form', novalidate: true, onsubmit: save },
+    input('address', texts.address, texts.addressHint, { value: server?.address, required: true, inputmode: 'url' }),
+    input('name', texts.name, texts.nameHint, { value: server?.name }),
+    tokenPart(),
+    el('div', { class: 'result', role: 'status' }, result && el('p', { class: result.ok ? 'good' : 'bad' }, icon(result.ok ? 'check' : 'alert'), el('span', {}, result.text))),
+    el('footer', { class: 'form-foot' },
+      button(busy === 'test' ? texts.testing : texts.test, test, { icon: 'plug', busy }),
+      button(busy === 'save' ? texts.saving : texts.save, undefined, { icon: 'check', tone: 'primary', busy, type: 'submit' })))
+
+  // A test that is still running was about another input.
+  function outdated() {
+    attempt++
+    busy = result = undefined
+  }
+
+  function changed(name) {
+    outdated()
+    delete errors[name]
+    const typed = field('token')
+    if (name === 'token') {
+      typedFor = typed.value ? destination(field('address').value) : undefined
+      emptied = false
+    } else if (name === 'address' && typed?.value && destination(field('address').value) !== typedFor) {
+      typed.value = ''
+      typedFor = undefined
+      emptied = true
+    }
+    if (name === 'address') {
+      delete errors.token
+      if (!field('name').value.trim()) delete errors.name // the name was made from the address
+    }
+    redraw()
+  }
+
+  async function send(kind) {
+    if (busy) return
+    const typed = field('token')?.value
+    const form = {
+      id: server?.id ?? null, dest: server?.dest ?? null,
+      input: { kind: 'address', address: field('address').value, name: field('name').value },
+      ...token === 'removed' && { token: null }, ...token === 'field' && (typed || server?.hasToken) && { token: typed }
+    }
+    errors = {}
+    if (new Blob([JSON.stringify(form)]).size > MOST_INPUT) {
+      result = { ok: false, text: texts.tooLong }
+      return redraw()
+    }
+    const mine = ++attempt
+    busy = kind
+    result = undefined
+    redraw()
+    const answer = kind === 'save' ? await act('server.save', form)
+      : await ask('server.test', form).catch(() => ({ ok: false, error: { field: null, message: TEXT.noAnswer } }))
+    if (mine !== attempt && kind === 'test') return
+    busy = undefined
+    if (!answer.ok) {
+      const { field: name, message } = answer.error
+      if (['address', 'name', 'token'].includes(name)) errors[name] = message
+      else result = { ok: false, text: message }
+    }
+    return answer
+  }
+
+  function showErrors() {
+    redraw()
+    form.querySelector('[aria-invalid], .field:has(.error) button')?.focus()
+  }
+
+  async function test() {
+    const answer = await send('test')
+    if (!answer) return
+    if (answer.ok) result = { ok: true, text: texts.works(answer.version) }
+    showErrors()
+  }
+
+  async function save(event) {
+    event.preventDefault()
+    const answer = await send('save')
+    if (!answer) return
+    if (!answer.ok && !dialog.open) return toast(answer.error.message, 'bad')
+    if (answer.ok) {
+      dialog.close()
+      return toast(TEXT.saved(field('name').value.trim() || field('address').value.trim()))
+    }
+    showErrors()
+  }
+
+  const form = el('form')
+  morph(form, draw())
+  const dialog = openDialog({ title: server ? TEXT.editServer : TEXT.addServer, body: form })
+  if (focus === 'token') form.querySelector('[data-key="token"] input, [data-key="saved"] button').focus()
+  else field('address').focus()
+}

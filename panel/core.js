@@ -1,0 +1,356 @@
+// Every text the panel shows, except those that come from the worker.
+const TEXT = {
+  title: 'Ollama', close: 'Close', cancel: 'Cancel', tryAgain: 'Try again', refresh: 'Refresh',
+  servers: 'Servers', addServer: 'Add server', editServer: 'Edit server', removeServer: 'Remove server',
+  actionsOf: name => `Actions for ${name}`,
+  checkAgain: 'Check again', edit: 'Edit', remove: 'Remove', replace: 'Replace', keep: 'Keep it',
+  offline: 'The plugin does not answer. Trying again…',
+  lost: 'The plugin did not answer. This may have been carried out, so look at the list before you try again.',
+  noAnswer: 'The plugin did not answer. Try again.',
+  states: {
+    running: 'Running', 'not-running': 'Not running', 'not-installed': 'Not installed', 'not-answering': 'Not answering',
+    'not-connected': 'Not connected', 'sign-in': 'Sign-in needed', 'not-ollama': 'Not Ollama', 'too-old': 'Too old', 'not-checked': 'Not checked'
+  },
+  checking: name => `Checking ${name}…`,
+  asOf: time => `as of ${time}`,
+  models: count => `${number(count)} ${count === 1 ? 'model' : 'models'}`,
+  loaded: count => `${number(count)} in memory`,
+  next: {
+    token: 'Enter the access token of this server.',
+    address: 'Check the address of this server.',
+    addressLocal: 'Another program may be using the address of Ollama. End it, start Ollama and try again.',
+    update: 'Update Ollama on that computer, then try again.',
+    certificate: 'The server needs a certificate that this computer trusts. A private authority has to be added to the trusted certificates of this computer.',
+    retry: 'Check that the server is switched on and can be reached from this computer.',
+    start: 'Start Ollama on this computer, then try again.'
+  },
+  enterToken: 'Enter token',
+  form: {
+    address: 'Address', addressHint: 'For example 192.0.2.7:11434 or https://ollama.example.com',
+    name: 'Name', nameHint: 'Shown in the list. Without a name, the host is shown.', optional: 'optional',
+    token: 'Access token', tokenHint: 'Only for a server behind a sign-in, at an address that starts with https://.',
+    keepSaved: 'Keep the saved token', removeSaved: 'Remove the saved token',
+    tokenSaved: 'A token is saved.', tokenRemoved: 'The token is removed when you save.',
+    tokenBreak: 'What you pasted has a line break in it, so it is not one token.', tooLong: 'This is too long to be sent. Shorten the address, the name or the token.',
+    tokenEmptied: 'The address changed, so the token was cleared. Enter it again if this address needs one.',
+    test: 'Test connection', testing: 'Testing…', save: 'Save server', saving: 'Saving…',
+    works: version => `Connected. Ollama ${version} answers.`
+  },
+  saved: name => `${name} is saved.`,
+  removed: name => `${name} is removed.`,
+  removeTitle: name => `Remove ${name}?`,
+  removeBody: 'The server and its saved token are removed from this list. Nothing changes on the server itself.'
+}
+
+const number = value => value.toLocaleString()
+
+function time(ms) {
+  const date = new Date(ms)
+  const today = date.toDateString() === new Date().toDateString()
+  return date.toLocaleString(undefined, { ...!today && { month: 'short', day: 'numeric' }, hour: '2-digit', minute: '2-digit' })
+}
+
+// Elements. Text only ever becomes a text node, so nothing a server sends is read as markup.
+
+const HANDLERS = ['onclick', 'oninput', 'onchange', 'onsubmit', 'onkeydown', 'onpaste']
+
+function fill(node, props, children) {
+  for (const [name, value] of Object.entries(props ?? {})) {
+    if (HANDLERS.includes(name)) node[name] = value
+    else if (value !== undefined && value !== null && value !== false) node.setAttribute(name, value === true ? '' : value)
+  }
+  node.append(...children.flat(Infinity).filter(child => child !== undefined && child !== null && child !== false))
+  return node
+}
+const el = (tag, props, ...children) => fill(document.createElement(tag), props, children)
+
+const ICONS = {
+  logo: ['M7 10V5.5a2 2 0 0 1 4 0V8h2V5.5a2 2 0 0 1 4 0V10', 'M6 21v-7a6 6 0 0 1 12 0v7', 'M10 14h.01', 'M14 14h.01', 'M11 17.5h2'],
+  plus: ['M12 5v14', 'M5 12h14'],
+  refresh: ['M20 11a8 8 0 0 0-14.3-4L4 9', 'M4 4v5h5', 'M4 13a8 8 0 0 0 14.3 4L20 15', 'M20 20v-5h-5'],
+  more: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
+  close: ['M6 6l12 12', 'M18 6 6 18'],
+  check: ['m5 12.5 4.5 4.5L19 7.5'],
+  alert: ['M12 4 2.8 20h18.4z', 'M12 10v4', 'M12 17h.01'],
+  edit: ['M4 20h4L19 9l-4-4L4 16z', 'm13 7 4 4'],
+  trash: ['M4 7h16', 'M9 7V4h6v3', 'm6 7 1 13h10l1-13', 'M10 11v5', 'M14 11v5'],
+  key: ['M14.5 14a5 5 0 1 0-4.6-3L3 18v3h4v-2h2v-2h2l1.500-3', 'M16 8h.01'],
+  plug: ['M9 3v5', 'M15 3v5', 'M6 8h12v3a6 6 0 0 1-12 0z', 'M12 17v4'],
+  power: ['M12 3v9', 'M6.500 7a8 8 0 1 0 11 0']
+}
+
+function icon(name) {
+  const make = (tag, props) => {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag)
+    for (const [key, value] of Object.entries(props)) node.setAttribute(key, value)
+    return node
+  }
+  const svg = make('svg', { viewBox: '0 0 24 24', class: `icon icon-${name}`, 'aria-hidden': 'true' })
+  svg.append(...ICONS[name].map(d => make('path', { d })))
+  return svg
+}
+
+const button = (label, onclick, { icon: name, tone = '', busy, ...props } = {}) =>
+  el('button', { type: 'button', class: `button ${tone}`, 'aria-disabled': busy !== undefined && busy !== false ? 'true' : undefined, onclick, ...props }, name && icon(name), el('span', {}, label))
+
+const iconButton = (name, label, onclick, props) =>
+  el('button', { type: 'button', class: 'icon-button', 'aria-label': label, title: label, onclick, ...props }, icon(name))
+
+let menuOf // the button whose menu is open
+let menuHolds // whether what the menu is about is still there
+
+// Makes `old` look like `next` but keeps its elements, so that the focus, a selection and a click
+// that has begun survive a redraw. Children with a `data-key` are found again by it.
+function morph(old, next) {
+  if (old.nodeType === Node.TEXT_NODE) {
+    if (old.data !== next.data) old.data = next.data
+    return
+  }
+  const kept = name => old === menuOf && ['aria-expanded', 'popovertarget'].includes(name) // these belong to the open menu
+  for (const { name } of [...old.attributes]) if (!next.hasAttribute(name) && !kept(name)) old.removeAttribute(name)
+  for (const { name, value } of next.attributes) if (old.getAttribute(name) !== value && !kept(name)) old.setAttribute(name, value)
+  for (const name of HANDLERS) if (old[name] !== next[name]) old[name] = next[name]
+
+  const key = node => node.dataset?.key
+  const wanted = new Set([...next.childNodes].map(key))
+  for (const child of [...old.childNodes]) if (key(child) && !wanted.has(key(child))) child.remove()
+  const known = new Map([...old.childNodes].filter(key).map(child => [key(child), child]))
+  let at = old.firstChild
+  for (const child of [...next.childNodes]) {
+    let same = known.get(key(child))
+    if (!key(child) && at && !key(at) && at.nodeName === child.nodeName) same = at
+    if (!same) old.insertBefore(child, at)
+    else {
+      if (same === at) at = at.nextSibling
+      else if (old.moveBefore) old.moveBefore(same, at)
+      else old.insertBefore(same, at)
+      morph(same, child)
+    }
+  }
+  while (at) {
+    const rest = at.nextSibling
+    at.remove()
+    at = rest
+  }
+}
+
+// What lies over the page
+
+let ids = 0
+
+// The focus stays inside, also at the ends, where the browser would hand it to Orca.
+function keepFocus(event) {
+  if (event.key !== 'Tab') return
+  const all = [...event.currentTarget.querySelectorAll('button, input, select, textarea, [tabindex="0"]')].filter(node => node.checkVisibility())
+  const [from, to] = event.shiftKey ? [all[0], all.at(-1)] : [all.at(-1), all[0]]
+  if (document.activeElement !== from) return
+  event.preventDefault()
+  to.focus()
+}
+
+function openDialog({ title, body, actions, kind = 'dialog', message }) {
+  const opener = document.activeElement
+  const id = `dialog-${++ids}`
+  const dialog = el('dialog', { class: kind, 'aria-labelledby': `${id}-title`, role: message && 'alertdialog', 'aria-describedby': message && `${id}-text`, onkeydown: keepFocus },
+    el('header', { class: 'dialog-head' }, el('h2', { id: `${id}-title` }, title), iconButton('close', TEXT.close, () => dialog.close())),
+    el('div', { class: 'dialog-body' }, message && el('p', { id: `${id}-text` }, message), body),
+    actions && el('footer', { class: 'dialog-foot' }, actions))
+  dialog.addEventListener('close', () => {
+    dialog.remove()
+    const target = opener?.isConnected && opener !== document.body ? opener : document.querySelector('#app button')
+    target?.focus()
+  })
+  document.body.append(dialog)
+  dialog.showModal()
+  return dialog
+}
+const openSheet = options => openDialog({ ...options, kind: 'sheet' })
+
+// After every redraw.
+function updateMenu() {
+  if (!menuOf) return
+  const menu = document.querySelector('.menu:popover-open')
+  if (menuOf.isConnected && menuHolds()) menu.setAttribute('aria-label', menuOf.getAttribute('aria-label'))
+  else menu.hidePopover()
+}
+
+// `items`: { label, icon, danger, run }
+function openMenu(anchor, items, holds = () => true) {
+  if (menuOf === anchor) return // the browser closes it, see popoverTargetElement
+  const menu = el('div', {
+    class: 'menu', role: 'menu', popover: 'auto', 'aria-label': anchor.getAttribute('aria-label'),
+    onkeydown(event) {
+      const all = [...menu.children]
+      const at = all.indexOf(document.activeElement)
+      const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[event.key]
+      if (to === undefined) {
+        if (event.key === 'Tab') menu.hidePopover()
+        return
+      }
+      event.preventDefault()
+      all.at(to % all.length).focus()
+    }
+  }, items.map(({ label, icon: name, danger, run }) => el('button', {
+    type: 'button', role: 'menuitem', tabindex: '-1', class: danger ? 'menu-item danger' : 'menu-item',
+    onclick() {
+      menu.hidePopover()
+      run()
+    }
+  }, icon(name), label)))
+  menu.addEventListener('beforetoggle', event => {
+    if (event.newState !== 'closed') return
+    menuOf = undefined
+    anchor.popoverTargetElement = null
+    anchor.setAttribute('aria-expanded', 'false')
+    window.removeEventListener('scroll', close, true)
+    window.removeEventListener('resize', close)
+    setTimeout(() => menu.remove())
+  })
+  const close = () => menu.hidePopover()
+  document.body.append(menu)
+  menu.showPopover() // closes one that is still open
+  menuOf = anchor
+  menuHolds = holds
+  anchor.setAttribute('aria-expanded', 'true')
+  setTimeout(() => { if (menuOf === anchor) anchor.popoverTargetElement = menu }) // not in this click, which would close it again
+  const { right, bottom, top } = anchor.getBoundingClientRect()
+  const { width, height } = menu.getBoundingClientRect()
+  menu.style.left = `${Math.max(8, right - width)}px`
+  menu.style.top = `${bottom + 4 + height < innerHeight ? bottom + 4 : Math.max(8, top - 4 - height)}px`
+  menu.firstChild.focus()
+  window.addEventListener('scroll', close, true)
+  window.addEventListener('resize', close)
+}
+
+function toast(text, tone = 'good') {
+  const node = el('div', { class: `toast ${tone}` }, icon(tone === 'good' ? 'check' : 'alert'), el('span', {}, text))
+  document.querySelector('#toasts').append(node)
+  setTimeout(() => node.remove(), tone === 'good' ? 4000 : 10_000)
+}
+
+const emptyState = ({ icon: name, tone = '', title, text, hint, actions }) => el('div', { class: `empty ${tone}` },
+  el('span', { class: 'empty-icon' }, icon(name)), el('h3', {}, title),
+  text && el('p', { class: 'reason' }, text), hint && el('p', { class: 'hint' }, hint),
+  actions && el('div', { class: 'empty-actions' }, actions))
+
+// The worker
+
+const TIME_LIMITS = { present: 120_000, state: 45_000 } // Orca's own 30 s would end them early
+const ask = (name, input = {}) => orca.plugin.request(name, input, { timeoutMs: TIME_LIMITS[name] ?? 60_000 })
+
+// Waits before the next try, but not when the page is shown again or runs again after a pause.
+const rest = tries => new Promise(resolve => {
+  const stop = new AbortController()
+  const done = () => { stop.abort(); clearTimeout(timer); resolve() }
+  const timer = setTimeout(done, [500, 1000, 2000][Math.min(tries, 2)])
+  for (const name of ['visibilitychange', 'resume']) document.addEventListener(name, done, { signal: stop.signal })
+})
+
+const app = {
+  state: null, // the last answer to `state`, and the number of the request it came for
+  turn: 0,
+  lists: {}, // per kind the last complete list: { version, at, items }
+  offline: false,
+  listeners: [],
+  on(fn) { app.listeners.push(fn) },
+  changed() { for (const fn of app.listeners) fn() },
+  // The items of a list, or null while it was never read for what is selected now.
+  items(kind) {
+    const list = app.lists[kind]
+    return list && list.at === place(kind) ? list.items : null
+  }
+}
+
+// What a list belongs to: a worker and, for the lists of one server, that server.
+const place = kind => {
+  const { worker, lists: { [kind]: { serverId, dest } } } = app.state
+  return `${worker} ${serverId} ${dest}`
+}
+
+const reading = {}
+
+// Gives a list when it is complete, and never one of an earlier worker, server or destination.
+async function readList(kind, onDone) {
+  const { serverId, dest, version: wanted } = app.state.lists[kind]
+  const at = place(kind)
+  const mine = reading[kind] = { at }
+  let version = wanted
+  let items = []
+  for (let from = 0, tries = 0; from !== null;) {
+    let part
+    try { part = await ask('list', { kind, serverId, dest, version, from }) } catch { await rest(tries++) }
+    if (reading[kind] !== mine) return
+    if (!part) continue
+    tries = 0
+    if (!part.ok || part.serverId !== serverId || part.dest !== dest) break // the next state says what holds now
+    if (part.version !== version) items = []
+    version = part.version
+    items.push(...part.items)
+    from = part.next
+    if (from === null) onDone({ version, at, items })
+  }
+  reading[kind] = undefined
+}
+
+function update(kind) {
+  const at = place(kind)
+  const { version } = app.state.lists[kind]
+  const has = app.lists[kind]
+  if (reading[kind]?.at === at || (has?.at === at && has.version === version)) return
+  readList(kind, list => {
+    app.lists[kind] = list
+    app.changed()
+  }).then(() => {
+    // Again only when the state went on meanwhile. Whatever else came is right until the next state.
+    if (!reading[kind] && (place(kind) !== at || app.state.lists[kind].version !== version)) update(kind)
+  })
+}
+
+let turns = 0
+
+// Requests for the state can overtake each other. What an earlier worker said last must not come after its successor.
+async function readState(input) {
+  const turn = ++turns
+  const answer = await ask('state', input)
+  if (!answer.ok) throw new Error(answer.error.message)
+  const { state } = app
+  if (state && (state.worker === answer.worker ? answer.revision < state.revision : turn < app.turn)) return
+  app.state = answer
+  app.turn = turn
+  app.offline = false
+  for (const kind of Object.keys(answer.lists)) update(kind)
+  app.changed()
+}
+
+async function followState() {
+  for (let tries = 0; ;) {
+    try {
+      await readState({ worker: app.state?.worker ?? null, since: app.state?.revision ?? 0 })
+      tries = 0
+    } catch {
+      if (tries === 2) {
+        app.offline = true
+        app.changed()
+      }
+      await rest(tries++)
+    }
+  }
+}
+
+// Two of these are always pending, which tells the worker that the page is there.
+async function stayPresent(page) {
+  for (let tries = 0; ;) {
+    const start = performance.now()
+    const answered = await ask('present', { page }).then(() => true, () => false)
+    if (answered && performance.now() - start > 200) tries = 0
+    else await rest(tries++)
+  }
+}
+
+// An action is never sent twice. Without an answer nobody knows whether it was carried out, so the state is read.
+async function act(name, input) {
+  try { return await ask(name, input) } catch {
+    readState({ worker: null, since: 0 }).catch(() => {})
+    return { ok: false, error: { field: null, kind: 'lost', message: TEXT.lost } }
+  }
+}

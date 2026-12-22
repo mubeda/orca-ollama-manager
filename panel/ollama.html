@@ -1,0 +1,837 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ollama</title>
+<style>
+/* Surfaces go from --bg (page) over --raised (fields, buttons) to --card (rows, dialogs, menus).
+   Everything is mixed from Orca's own background and foreground, so a theme change needs no script. */
+:root {
+  --bg: color-mix(in srgb, var(--orca-background, #111216) 78%, #2a2e38);
+  --fg: var(--orca-foreground, #e6e7ea);
+  --raised: color-mix(in srgb, var(--fg) 4%, var(--bg));
+  --card: color-mix(in srgb, var(--fg) 7%, var(--bg));
+  --high: color-mix(in srgb, var(--fg) 12%, var(--bg));
+  --line: color-mix(in srgb, var(--fg) 13%, var(--bg));
+  --edge: color-mix(in srgb, var(--fg) 42%, var(--bg));
+  --text: color-mix(in srgb, var(--fg) 93%, var(--bg));
+  --quiet: color-mix(in srgb, var(--fg) 72%, var(--bg));
+  --blue: #82aef2;
+  --good: #86c574;
+  --warn: #e0b25c;
+  --bad: #f0919f;
+  --on-blue: #10151f;
+  --shade: rgb(0 0 0 / 45%);
+  --shadow: 0 10px 30px rgb(0 0 0 / 32%), 0 2px 6px rgb(0 0 0 / 20%);
+  --radius: 8px;
+  --small: 6px;
+  --mono: var(--orca-font-mono, ui-monospace, 'SF Mono', Menlo, Consolas, monospace);
+  color-scheme: dark;
+}
+:root.light {
+  --bg: var(--orca-background, #ffffff);
+  --fg: var(--orca-foreground, #1b1d22);
+  --raised: color-mix(in srgb, var(--fg) 3%, var(--bg));
+  --card: color-mix(in srgb, var(--fg) 5%, var(--bg));
+  --high: color-mix(in srgb, var(--fg) 9%, var(--bg));
+  --edge: color-mix(in srgb, var(--fg) 50%, var(--bg));
+  --quiet: color-mix(in srgb, var(--fg) 74%, var(--bg));
+  --blue: #2559b8;
+  --good: #2c6e20;
+  --warn: #83560a;
+  --bad: #b02a3b;
+  --on-blue: #ffffff;
+  --shade: rgb(20 24 34 / 30%);
+  --shadow: 0 10px 30px rgb(15 20 30 / 16%), 0 2px 6px rgb(15 20 30 / 9%);
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 12.5px/1.45 var(--orca-font-sans, system-ui), system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+}
+button, input, select { font: inherit; color: inherit; }
+h1, h2, h3, p, ul { margin: 0; padding: 0; }
+ul { list-style: none; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.icon { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.icon-more { stroke-width: 2.8; }
+
+/* Page */
+#app { display: flex; flex-direction: column; }
+.page-head { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.page-head h1 { flex: 1; font-size: 14px; font-weight: 650; }
+.logo { display: grid; color: var(--blue); }
+.logo .icon { width: 19px; height: 19px; }
+main { flex: 1; min-height: 0; overflow: hidden auto; padding-bottom: 16px; }
+.section { padding: 12px 12px 0; }
+.section + .section { margin-top: 12px; border-top: 1px solid var(--line); }
+.section-head { display: flex; align-items: center; gap: 8px; min-height: 28px; margin-bottom: 4px; }
+.section-head h2 { font-size: 12px; font-weight: 600; color: var(--quiet); }
+.count { padding: 0 7px; border-radius: 9px; background: var(--high); color: var(--quiet); font-size: 11px; line-height: 17px; font-variant-numeric: tabular-nums; }
+
+/* Buttons */
+.button, .icon-button, .menu-item, .server-main { border: 0; background: none; cursor: pointer; user-select: none; touch-action: manipulation; }
+.button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 4px 12px;
+  border: 1px solid var(--line); border-radius: var(--small); background: var(--card); font-weight: 550; white-space: nowrap;
+}
+.button.small { min-height: 24px; padding: 1px 8px; font-weight: 500; }
+.button.primary { background: var(--blue); border-color: var(--blue); color: var(--on-blue); }
+.button.danger { background: color-mix(in srgb, var(--bad) 12%, var(--bg)); border-color: color-mix(in srgb, var(--bad) 50%, var(--bg)); color: var(--bad); }
+.icon-button { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: var(--small); color: var(--quiet); }
+.icon-button[aria-expanded='true'] { background: var(--high); color: var(--text); }
+.button:active, .icon-button:active { transform: scale(.97); }
+.button[aria-disabled='true'] { cursor: progress; }
+@media (hover: hover) {
+  .button:hover { background: var(--high); }
+  .button.primary:hover { background: color-mix(in srgb, var(--blue) 88%, var(--text)); }
+  .button.danger:hover { background: color-mix(in srgb, var(--bad) 20%, var(--bg)); }
+  .icon-button:hover { background: var(--high); color: var(--text); }
+}
+[aria-busy='true'] .icon { animation: turn 1s linear infinite; }
+@keyframes turn { to { transform: rotate(1turn); } }
+
+/* Servers */
+.rows { display: grid; gap: 2px; margin: 0 -6px; }
+.server { display: flex; align-items: center; gap: 2px; padding-right: 4px; border: 1px solid transparent; border-radius: var(--radius); }
+.server.chosen { background: var(--card); border-color: var(--line); }
+.server-main { flex: 1; min-width: 0; display: flex; gap: 10px; padding: 7px 4px 7px 9px; border-radius: var(--radius); text-align: left; }
+.server-text { min-width: 0; display: grid; gap: 1px; }
+.server-name { font-weight: 600; overflow-wrap: anywhere; }
+.meta { display: flex; flex-wrap: wrap; column-gap: 5px; color: var(--quiet); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.meta > * { min-width: 0; overflow-wrap: anywhere; }
+.meta > * + *::before { content: '·' / ''; margin-right: 5px; }
+.dot { width: 8px; height: 8px; margin-top: 5px; flex: none; border-radius: 50%; border: 1.5px solid var(--edge); }
+.dot.good { background: var(--good); border-color: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 20%, transparent); }
+.dot.warn { background: var(--warn); border-color: var(--warn); }
+.dot.bad { border-color: var(--bad); border-width: 2.5px; }
+.good { color: var(--good); }
+.warn { color: var(--warn); }
+.bad { color: var(--bad); }
+@media (hover: hover) { .server:not(.chosen):hover { background: var(--raised); } }
+
+/* Notes, empty and loading */
+.hint { color: var(--quiet); font-size: 11.5px; overflow-wrap: anywhere; }
+.pad { padding: 4px 0 8px; }
+.notice { display: flex; gap: 8px; margin: 12px 12px 0; padding: 8px 10px; border-radius: var(--small); overflow-wrap: anywhere; }
+.notice .icon { margin-top: 1px; }
+.notice.warn { background: color-mix(in srgb, var(--warn) 12%, var(--bg)); }
+.notice.bad { background: color-mix(in srgb, var(--bad) 12%, var(--bg)); }
+.empty { display: grid; justify-items: center; gap: 6px; max-width: 420px; margin: 0 auto; padding: 22px 8px; text-align: center; color: var(--text); }
+.empty h3 { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.empty-icon { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 4px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); color: var(--quiet); }
+.empty-icon .icon { width: 19px; height: 19px; }
+.empty.warn .empty-icon { color: var(--warn); }
+.empty.bad .empty-icon { color: var(--bad); }
+.reason { overflow-wrap: anywhere; max-height: 12em; overflow-y: auto; }
+.empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
+.skeleton { display: grid; gap: 6px; padding: 8px 0; animation: appear .3s .2s both; }
+main > .skeleton { padding: 12px; }
+.skeleton div { height: 40px; border-radius: var(--radius); background: var(--card); animation: breathe 1.6s ease-in-out infinite alternate; }
+@keyframes appear { from { opacity: 0; } }
+@keyframes breathe { to { opacity: .45; } }
+
+/* Dialogs, side sheets, menus, messages */
+dialog { padding: 0; border: 1px solid var(--line); background: var(--bg); color: var(--text); box-shadow: var(--shadow); }
+dialog::backdrop { background: var(--shade); }
+.dialog { width: min(440px, 100vw - 24px); max-width: none; max-height: calc(100dvh - 24px); border-radius: 12px; overflow: auto; }
+.sheet { width: min(520px, 100vw); max-width: none; height: 100dvh; max-height: none; margin: 0 0 0 auto; border-width: 0 0 0 1px; overflow: auto; }
+.dialog-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 10px 8px 10px 14px; border-bottom: 1px solid var(--line); background: var(--raised); }
+.dialog-head h2 { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 650; overflow-wrap: anywhere; }
+.dialog-body { padding: 14px; overflow-wrap: anywhere; }
+.dialog-foot, .form-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.dialog-foot { padding: 0 14px 14px; }
+.form { display: grid; gap: 14px; }
+.form-foot .button { flex: 1 0 auto; }
+.field { display: grid; gap: 4px; }
+.field label, .field .label { font-weight: 600; }
+.optional { color: var(--quiet); font-weight: 400; }
+.field input {
+  width: 100%; min-height: 32px; padding: 5px 9px; border: 1px solid var(--edge); border-radius: var(--small); background: var(--raised);
+}
+.field input:focus-visible { outline-offset: -1px; }
+.field input[aria-invalid] { border-color: var(--bad); }
+.hint.error { color: var(--bad); font-weight: 550; }
+.saved { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 5px 5px 9px; border: 1px solid var(--line); border-radius: var(--small); background: var(--raised); }
+.saved > span { flex: 1; min-width: 100px; }
+.choices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -8px; }
+.field input[readonly] { color: var(--quiet); }
+.result p { display: flex; gap: 7px; padding: 7px 10px; border-radius: var(--small); overflow-wrap: anywhere; min-width: 0; }
+.result p.good { background: color-mix(in srgb, var(--good) 11%, var(--bg)); }
+.result p.bad { background: color-mix(in srgb, var(--bad) 11%, var(--bg)); }
+.result .icon { margin-top: 1px; }
+.result span { min-width: 0; }
+.menu { position: fixed; inset: auto; margin: 0; min-width: 160px; max-width: calc(100vw - 16px); padding: 4px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--text); box-shadow: var(--shadow); }
+.menu-item { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 28px; padding: 4px 9px; border-radius: 5px; text-align: left; }
+.menu-item .icon { color: var(--quiet); }
+.menu-item.danger, .menu-item.danger .icon { color: var(--bad); }
+.menu-item:focus-visible { outline-offset: -2px; background: var(--high); }
+@media (hover: hover) { .menu-item:hover { background: var(--high); } }
+#toasts { position: fixed; inset: auto 8px 8px; display: grid; gap: 6px; justify-items: center; pointer-events: none; }
+.toast { display: flex; gap: 8px; width: min(100%, 420px); padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow); overflow-wrap: anywhere; animation: rise .18s ease-out; }
+.toast span { min-width: 0; color: var(--text); }
+.toast .icon { margin-top: 1px; }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition: none !important; }
+}
+@media (forced-colors: active) {
+  :focus-visible { outline-color: Highlight; }
+  .server.chosen { border-color: Highlight; }
+  .dot.good { background: CanvasText; }
+}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toasts" role="status"></div>
+<script type="module">
+// Every text the panel shows, except those that come from the worker.
+const TEXT = {
+  title: 'Ollama', close: 'Close', cancel: 'Cancel', tryAgain: 'Try again', refresh: 'Refresh',
+  servers: 'Servers', addServer: 'Add server', editServer: 'Edit server', removeServer: 'Remove server',
+  actionsOf: name => `Actions for ${name}`,
+  checkAgain: 'Check again', edit: 'Edit', remove: 'Remove', replace: 'Replace', keep: 'Keep it',
+  offline: 'The plugin does not answer. Trying again…',
+  lost: 'The plugin did not answer. This may have been carried out, so look at the list before you try again.',
+  noAnswer: 'The plugin did not answer. Try again.',
+  states: {
+    running: 'Running', 'not-running': 'Not running', 'not-installed': 'Not installed', 'not-answering': 'Not answering',
+    'not-connected': 'Not connected', 'sign-in': 'Sign-in needed', 'not-ollama': 'Not Ollama', 'too-old': 'Too old', 'not-checked': 'Not checked'
+  },
+  checking: name => `Checking ${name}…`,
+  asOf: time => `as of ${time}`,
+  models: count => `${number(count)} ${count === 1 ? 'model' : 'models'}`,
+  loaded: count => `${number(count)} in memory`,
+  next: {
+    token: 'Enter the access token of this server.',
+    address: 'Check the address of this server.',
+    addressLocal: 'Another program may be using the address of Ollama. End it, start Ollama and try again.',
+    update: 'Update Ollama on that computer, then try again.',
+    certificate: 'The server needs a certificate that this computer trusts. A private authority has to be added to the trusted certificates of this computer.',
+    retry: 'Check that the server is switched on and can be reached from this computer.',
+    start: 'Start Ollama on this computer, then try again.'
+  },
+  enterToken: 'Enter token',
+  form: {
+    address: 'Address', addressHint: 'For example 192.0.2.7:11434 or https://ollama.example.com',
+    name: 'Name', nameHint: 'Shown in the list. Without a name, the host is shown.', optional: 'optional',
+    token: 'Access token', tokenHint: 'Only for a server behind a sign-in, at an address that starts with https://.',
+    keepSaved: 'Keep the saved token', removeSaved: 'Remove the saved token',
+    tokenSaved: 'A token is saved.', tokenRemoved: 'The token is removed when you save.',
+    tokenBreak: 'What you pasted has a line break in it, so it is not one token.', tooLong: 'This is too long to be sent. Shorten the address, the name or the token.',
+    tokenEmptied: 'The address changed, so the token was cleared. Enter it again if this address needs one.',
+    test: 'Test connection', testing: 'Testing…', save: 'Save server', saving: 'Saving…',
+    works: version => `Connected. Ollama ${version} answers.`
+  },
+  saved: name => `${name} is saved.`,
+  removed: name => `${name} is removed.`,
+  removeTitle: name => `Remove ${name}?`,
+  removeBody: 'The server and its saved token are removed from this list. Nothing changes on the server itself.'
+}
+
+const number = value => value.toLocaleString()
+
+function time(ms) {
+  const date = new Date(ms)
+  const today = date.toDateString() === new Date().toDateString()
+  return date.toLocaleString(undefined, { ...!today && { month: 'short', day: 'numeric' }, hour: '2-digit', minute: '2-digit' })
+}
+
+// Elements. Text only ever becomes a text node, so nothing a server sends is read as markup.
+
+const HANDLERS = ['onclick', 'oninput', 'onchange', 'onsubmit', 'onkeydown', 'onpaste']
+
+function fill(node, props, children) {
+  for (const [name, value] of Object.entries(props ?? {})) {
+    if (HANDLERS.includes(name)) node[name] = value
+    else if (value !== undefined && value !== null && value !== false) node.setAttribute(name, value === true ? '' : value)
+  }
+  node.append(...children.flat(Infinity).filter(child => child !== undefined && child !== null && child !== false))
+  return node
+}
+const el = (tag, props, ...children) => fill(document.createElement(tag), props, children)
+
+const ICONS = {
+  logo: ['M7 10V5.5a2 2 0 0 1 4 0V8h2V5.5a2 2 0 0 1 4 0V10', 'M6 21v-7a6 6 0 0 1 12 0v7', 'M10 14h.01', 'M14 14h.01', 'M11 17.5h2'],
+  plus: ['M12 5v14', 'M5 12h14'],
+  refresh: ['M20 11a8 8 0 0 0-14.3-4L4 9', 'M4 4v5h5', 'M4 13a8 8 0 0 0 14.3 4L20 15', 'M20 20v-5h-5'],
+  more: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
+  close: ['M6 6l12 12', 'M18 6 6 18'],
+  check: ['m5 12.5 4.5 4.5L19 7.5'],
+  alert: ['M12 4 2.8 20h18.4z', 'M12 10v4', 'M12 17h.01'],
+  edit: ['M4 20h4L19 9l-4-4L4 16z', 'm13 7 4 4'],
+  trash: ['M4 7h16', 'M9 7V4h6v3', 'm6 7 1 13h10l1-13', 'M10 11v5', 'M14 11v5'],
+  key: ['M14.5 14a5 5 0 1 0-4.6-3L3 18v3h4v-2h2v-2h2l1.500-3', 'M16 8h.01'],
+  plug: ['M9 3v5', 'M15 3v5', 'M6 8h12v3a6 6 0 0 1-12 0z', 'M12 17v4'],
+  power: ['M12 3v9', 'M6.500 7a8 8 0 1 0 11 0']
+}
+
+function icon(name) {
+  const make = (tag, props) => {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag)
+    for (const [key, value] of Object.entries(props)) node.setAttribute(key, value)
+    return node
+  }
+  const svg = make('svg', { viewBox: '0 0 24 24', class: `icon icon-${name}`, 'aria-hidden': 'true' })
+  svg.append(...ICONS[name].map(d => make('path', { d })))
+  return svg
+}
+
+const button = (label, onclick, { icon: name, tone = '', busy, ...props } = {}) =>
+  el('button', { type: 'button', class: `button ${tone}`, 'aria-disabled': busy !== undefined && busy !== false ? 'true' : undefined, onclick, ...props }, name && icon(name), el('span', {}, label))
+
+const iconButton = (name, label, onclick, props) =>
+  el('button', { type: 'button', class: 'icon-button', 'aria-label': label, title: label, onclick, ...props }, icon(name))
+
+let menuOf // the button whose menu is open
+let menuHolds // whether what the menu is about is still there
+
+// Makes `old` look like `next` but keeps its elements, so that the focus, a selection and a click
+// that has begun survive a redraw. Children with a `data-key` are found again by it.
+function morph(old, next) {
+  if (old.nodeType === Node.TEXT_NODE) {
+    if (old.data !== next.data) old.data = next.data
+    return
+  }
+  const kept = name => old === menuOf && ['aria-expanded', 'popovertarget'].includes(name) // these belong to the open menu
+  for (const { name } of [...old.attributes]) if (!next.hasAttribute(name) && !kept(name)) old.removeAttribute(name)
+  for (const { name, value } of next.attributes) if (old.getAttribute(name) !== value && !kept(name)) old.setAttribute(name, value)
+  for (const name of HANDLERS) if (old[name] !== next[name]) old[name] = next[name]
+
+  const key = node => node.dataset?.key
+  const wanted = new Set([...next.childNodes].map(key))
+  for (const child of [...old.childNodes]) if (key(child) && !wanted.has(key(child))) child.remove()
+  const known = new Map([...old.childNodes].filter(key).map(child => [key(child), child]))
+  let at = old.firstChild
+  for (const child of [...next.childNodes]) {
+    let same = known.get(key(child))
+    if (!key(child) && at && !key(at) && at.nodeName === child.nodeName) same = at
+    if (!same) old.insertBefore(child, at)
+    else {
+      if (same === at) at = at.nextSibling
+      else if (old.moveBefore) old.moveBefore(same, at)
+      else old.insertBefore(same, at)
+      morph(same, child)
+    }
+  }
+  while (at) {
+    const rest = at.nextSibling
+    at.remove()
+    at = rest
+  }
+}
+
+// What lies over the page
+
+let ids = 0
+
+// The focus stays inside, also at the ends, where the browser would hand it to Orca.
+function keepFocus(event) {
+  if (event.key !== 'Tab') return
+  const all = [...event.currentTarget.querySelectorAll('button, input, select, textarea, [tabindex="0"]')].filter(node => node.checkVisibility())
+  const [from, to] = event.shiftKey ? [all[0], all.at(-1)] : [all.at(-1), all[0]]
+  if (document.activeElement !== from) return
+  event.preventDefault()
+  to.focus()
+}
+
+function openDialog({ title, body, actions, kind = 'dialog', message }) {
+  const opener = document.activeElement
+  const id = `dialog-${++ids}`
+  const dialog = el('dialog', { class: kind, 'aria-labelledby': `${id}-title`, role: message && 'alertdialog', 'aria-describedby': message && `${id}-text`, onkeydown: keepFocus },
+    el('header', { class: 'dialog-head' }, el('h2', { id: `${id}-title` }, title), iconButton('close', TEXT.close, () => dialog.close())),
+    el('div', { class: 'dialog-body' }, message && el('p', { id: `${id}-text` }, message), body),
+    actions && el('footer', { class: 'dialog-foot' }, actions))
+  dialog.addEventListener('close', () => {
+    dialog.remove()
+    const target = opener?.isConnected && opener !== document.body ? opener : document.querySelector('#app button')
+    target?.focus()
+  })
+  document.body.append(dialog)
+  dialog.showModal()
+  return dialog
+}
+const openSheet = options => openDialog({ ...options, kind: 'sheet' })
+
+// After every redraw.
+function updateMenu() {
+  if (!menuOf) return
+  const menu = document.querySelector('.menu:popover-open')
+  if (menuOf.isConnected && menuHolds()) menu.setAttribute('aria-label', menuOf.getAttribute('aria-label'))
+  else menu.hidePopover()
+}
+
+// `items`: { label, icon, danger, run }
+function openMenu(anchor, items, holds = () => true) {
+  if (menuOf === anchor) return // the browser closes it, see popoverTargetElement
+  const menu = el('div', {
+    class: 'menu', role: 'menu', popover: 'auto', 'aria-label': anchor.getAttribute('aria-label'),
+    onkeydown(event) {
+      const all = [...menu.children]
+      const at = all.indexOf(document.activeElement)
+      const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[event.key]
+      if (to === undefined) {
+        if (event.key === 'Tab') menu.hidePopover()
+        return
+      }
+      event.preventDefault()
+      all.at(to % all.length).focus()
+    }
+  }, items.map(({ label, icon: name, danger, run }) => el('button', {
+    type: 'button', role: 'menuitem', tabindex: '-1', class: danger ? 'menu-item danger' : 'menu-item',
+    onclick() {
+      menu.hidePopover()
+      run()
+    }
+  }, icon(name), label)))
+  menu.addEventListener('beforetoggle', event => {
+    if (event.newState !== 'closed') return
+    menuOf = undefined
+    anchor.popoverTargetElement = null
+    anchor.setAttribute('aria-expanded', 'false')
+    window.removeEventListener('scroll', close, true)
+    window.removeEventListener('resize', close)
+    setTimeout(() => menu.remove())
+  })
+  const close = () => menu.hidePopover()
+  document.body.append(menu)
+  menu.showPopover() // closes one that is still open
+  menuOf = anchor
+  menuHolds = holds
+  anchor.setAttribute('aria-expanded', 'true')
+  setTimeout(() => { if (menuOf === anchor) anchor.popoverTargetElement = menu }) // not in this click, which would close it again
+  const { right, bottom, top } = anchor.getBoundingClientRect()
+  const { width, height } = menu.getBoundingClientRect()
+  menu.style.left = `${Math.max(8, right - width)}px`
+  menu.style.top = `${bottom + 4 + height < innerHeight ? bottom + 4 : Math.max(8, top - 4 - height)}px`
+  menu.firstChild.focus()
+  window.addEventListener('scroll', close, true)
+  window.addEventListener('resize', close)
+}
+
+function toast(text, tone = 'good') {
+  const node = el('div', { class: `toast ${tone}` }, icon(tone === 'good' ? 'check' : 'alert'), el('span', {}, text))
+  document.querySelector('#toasts').append(node)
+  setTimeout(() => node.remove(), tone === 'good' ? 4000 : 10_000)
+}
+
+const emptyState = ({ icon: name, tone = '', title, text, hint, actions }) => el('div', { class: `empty ${tone}` },
+  el('span', { class: 'empty-icon' }, icon(name)), el('h3', {}, title),
+  text && el('p', { class: 'reason' }, text), hint && el('p', { class: 'hint' }, hint),
+  actions && el('div', { class: 'empty-actions' }, actions))
+
+// The worker
+
+const TIME_LIMITS = { present: 120_000, state: 45_000 } // Orca's own 30 s would end them early
+const ask = (name, input = {}) => orca.plugin.request(name, input, { timeoutMs: TIME_LIMITS[name] ?? 60_000 })
+
+// Waits before the next try, but not when the page is shown again or runs again after a pause.
+const rest = tries => new Promise(resolve => {
+  const stop = new AbortController()
+  const done = () => { stop.abort(); clearTimeout(timer); resolve() }
+  const timer = setTimeout(done, [500, 1000, 2000][Math.min(tries, 2)])
+  for (const name of ['visibilitychange', 'resume']) document.addEventListener(name, done, { signal: stop.signal })
+})
+
+const app = {
+  state: null, // the last answer to `state`, and the number of the request it came for
+  turn: 0,
+  lists: {}, // per kind the last complete list: { version, at, items }
+  offline: false,
+  listeners: [],
+  on(fn) { app.listeners.push(fn) },
+  changed() { for (const fn of app.listeners) fn() },
+  // The items of a list, or null while it was never read for what is selected now.
+  items(kind) {
+    const list = app.lists[kind]
+    return list && list.at === place(kind) ? list.items : null
+  }
+}
+
+// What a list belongs to: a worker and, for the lists of one server, that server.
+const place = kind => {
+  const { worker, lists: { [kind]: { serverId, dest } } } = app.state
+  return `${worker} ${serverId} ${dest}`
+}
+
+const reading = {}
+
+// Gives a list when it is complete, and never one of an earlier worker, server or destination.
+async function readList(kind, onDone) {
+  const { serverId, dest, version: wanted } = app.state.lists[kind]
+  const at = place(kind)
+  const mine = reading[kind] = { at }
+  let version = wanted
+  let items = []
+  for (let from = 0, tries = 0; from !== null;) {
+    let part
+    try { part = await ask('list', { kind, serverId, dest, version, from }) } catch { await rest(tries++) }
+    if (reading[kind] !== mine) return
+    if (!part) continue
+    tries = 0
+    if (!part.ok || part.serverId !== serverId || part.dest !== dest) break // the next state says what holds now
+    if (part.version !== version) items = []
+    version = part.version
+    items.push(...part.items)
+    from = part.next
+    if (from === null) onDone({ version, at, items })
+  }
+  reading[kind] = undefined
+}
+
+function update(kind) {
+  const at = place(kind)
+  const { version } = app.state.lists[kind]
+  const has = app.lists[kind]
+  if (reading[kind]?.at === at || (has?.at === at && has.version === version)) return
+  readList(kind, list => {
+    app.lists[kind] = list
+    app.changed()
+  }).then(() => {
+    // Again only when the state went on meanwhile. Whatever else came is right until the next state.
+    if (!reading[kind] && (place(kind) !== at || app.state.lists[kind].version !== version)) update(kind)
+  })
+}
+
+let turns = 0
+
+// Requests for the state can overtake each other. What an earlier worker said last must not come after its successor.
+async function readState(input) {
+  const turn = ++turns
+  const answer = await ask('state', input)
+  if (!answer.ok) throw new Error(answer.error.message)
+  const { state } = app
+  if (state && (state.worker === answer.worker ? answer.revision < state.revision : turn < app.turn)) return
+  app.state = answer
+  app.turn = turn
+  app.offline = false
+  for (const kind of Object.keys(answer.lists)) update(kind)
+  app.changed()
+}
+
+async function followState() {
+  for (let tries = 0; ;) {
+    try {
+      await readState({ worker: app.state?.worker ?? null, since: app.state?.revision ?? 0 })
+      tries = 0
+    } catch {
+      if (tries === 2) {
+        app.offline = true
+        app.changed()
+      }
+      await rest(tries++)
+    }
+  }
+}
+
+// Two of these are always pending, which tells the worker that the page is there.
+async function stayPresent(page) {
+  for (let tries = 0; ;) {
+    const start = performance.now()
+    const answered = await ask('present', { page }).then(() => true, () => false)
+    if (answered && performance.now() - start > 200) tries = 0
+    else await rest(tries++)
+  }
+}
+
+// An action is never sent twice. Without an answer nobody knows whether it was carried out, so the state is read.
+async function act(name, input) {
+  try { return await ask(name, input) } catch {
+    readState({ worker: null, since: 0 }).catch(() => {})
+    return { ok: false, error: { field: null, kind: 'lost', message: TEXT.lost } }
+  }
+}
+
+const TONES = { running: 'good', 'not-answering': 'bad', 'not-ollama': 'bad', 'sign-in': 'warn', 'too-old': 'warn', 'not-connected': 'warn' }
+const isLocal = server => server.kind === 'local'
+const at = server => ({ serverId: server.id, dest: server.dest })
+// The list can be older than the state, which already names the server's new destination.
+const selectedServer = () => app.items('servers')?.find(({ id, dest }) => id === app.state.selected && dest === app.state.lists.models.dest)
+
+async function run(name, input) {
+  const answer = await act(name, input)
+  if (!answer.ok) toast(answer.error.message, 'bad')
+}
+
+let refreshing = false
+async function refresh(server) {
+  if (refreshing) return
+  refreshing = true
+  app.changed()
+  await run('refresh', at(server))
+  refreshing = false
+  app.changed()
+}
+
+const pageHead = () => el('header', { class: 'page-head' },
+  el('span', { class: 'logo' }, icon('logo')), el('h1', {}, TEXT.title),
+  iconButton('plus', TEXT.addServer, () => openServerForm()),
+  iconButton('refresh', TEXT.refresh, () => { const server = selectedServer(); if (server) refresh(server) }, { 'aria-busy': refreshing ? 'true' : 'false' }))
+
+const notice = (text, tone = 'warn') => el('p', { class: `notice ${tone}` }, icon('alert'), el('span', {}, text))
+
+const sectionHead = (title, count, ...more) => el('header', { class: 'section-head' },
+  el('h2', {}, title), count !== undefined && el('span', { class: 'count' }, number(count)), more)
+
+// A menu can stay open while another window changes its server. The state knows first where the selected one points.
+const latest = server => (server.id !== app.state.selected || server.dest === app.state.lists.models.dest) &&
+  app.items('servers')?.find(({ id, dest }) => id === server.id && dest === server.dest)
+
+function serverMenu(server) {
+  const items = [{ label: TEXT.checkAgain, icon: 'refresh', run: () => refresh(server) }]
+  if (!isLocal(server)) {
+    items.push(
+      { label: TEXT.edit, icon: 'edit', run: () => openServerForm(latest(server)) },
+      { label: TEXT.remove, icon: 'trash', danger: true, run: () => confirmRemove(latest(server)) }
+    )
+  }
+  return items
+}
+
+function serverRow(server) {
+  const { id, name, state, version, installed, loaded, stale, checkedAt } = server
+  const label = TEXT.states[state]
+  const facts = state === 'running' ? [version, installed !== null && TEXT.models(installed), loaded !== null && TEXT.loaded(loaded)] : []
+  if (stale && checkedAt) facts.push(TEXT.asOf(time(checkedAt)))
+  const chosen = id === app.state.selected
+  return el('li', { class: chosen ? 'server chosen' : 'server', 'data-key': id },
+    el('button', { type: 'button', class: 'server-main', 'aria-current': chosen ? 'true' : undefined, title: server.address, onclick: () => run('select', at(server)) },
+      el('span', { class: `dot ${TONES[state] ?? ''}`, 'aria-hidden': 'true' }),
+      el('span', { class: 'server-text' },
+        el('span', { class: 'server-name' }, name),
+        el('span', { class: 'meta' }, el('span', { class: `state ${TONES[state] ?? ''}` }, label), facts.filter(Boolean).map(fact => el('span', {}, fact))))),
+    iconButton('more', TEXT.actionsOf(name), event => openMenu(event.currentTarget, serverMenu(server), () => latest(server)), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }))
+}
+
+function serverSection() {
+  const servers = app.items('servers')
+  return el('section', { class: 'section', 'data-key': 'servers' },
+    sectionHead(TEXT.servers, servers?.length),
+    servers ? el('ul', { class: 'rows' }, servers.map(serverRow)) : skeleton(2))
+}
+
+const skeleton = rows => el('div', { class: 'skeleton', 'aria-hidden': 'true' }, Array.from({ length: rows }, () => el('div', {})))
+
+// What the panel says about a server that cannot be used, and what to do next.
+function serverProblem(server) {
+  const { state, reason, next, name } = server
+  const actions = []
+  if (next === 'token') actions.push(button(TEXT.enterToken, () => openServerForm(server, 'token'), { icon: 'key', tone: 'primary', 'data-key': 'token' }))
+  else if (['address', 'certificate'].includes(next) && !isLocal(server)) actions.push(button(TEXT.editServer, () => openServerForm(server), { icon: 'edit', 'data-key': 'edit' }))
+  actions.push(button(TEXT.tryAgain, () => refresh(server), { icon: 'refresh', busy: refreshing, 'data-key': 'again' }))
+  return emptyState({
+    icon: { 'sign-in': 'key', 'not-running': 'power', 'not-installed': 'power' }[state] ?? 'plug', tone: TONES[state],
+    title: `${name}: ${TEXT.states[state]}`, text: reason, hint: next === 'address' && isLocal(server) ? TEXT.next.addressLocal : TEXT.next[next], actions
+  })
+}
+
+function serverContent() {
+  const server = selectedServer()
+  if (!server) return skeleton(3)
+  return el('section', { class: 'section', 'data-key': `content ${server.id} ${server.dest}`, 'aria-label': server.name },
+    server.state === 'not-checked' ? [el('p', { class: 'hint pad' }, TEXT.checking(server.name)), skeleton(3)]
+      : server.state !== 'running' && serverProblem(server))
+}
+
+function confirmRemove(server) {
+  let busy = false
+  const dialog = openDialog({
+    title: TEXT.removeTitle(server.name), message: TEXT.removeBody,
+    actions: [
+      button(TEXT.cancel, () => dialog.close()),
+      button(TEXT.removeServer, async () => {
+        if (busy) return
+        busy = true
+        const answer = await act('server.remove', at(server))
+        dialog.close()
+        toast(answer.ok ? TEXT.removed(server.name) : answer.error.message, answer.ok ? 'good' : 'bad')
+      }, { icon: 'trash', tone: 'danger' })
+    ]
+  })
+  dialog.querySelector('footer button').focus()
+}
+
+// The scheme, host, port and path of an address as it was typed, to see whether it still means the same.
+function destination(text) {
+  const address = text.trim()
+  try { return new URL(address.includes('://') ? address : `http://${address}`).href.replace(/\/$/, '') } catch { return address }
+}
+
+const MOST_INPUT = 64 * 1024 // more is refused by Orca
+
+function openServerForm(server, focus) {
+  const texts = TEXT.form
+  const id = `form-${++ids}`
+  let token = server?.hasToken ? 'saved' : 'field' // or 'removed'
+  let typedFor // the destination a token was typed for
+  let emptied = false
+  let errors = {}
+  let result // of Test connection
+  let busy // 'test' or 'save'
+  let attempt = 0
+
+  const field = name => form.querySelector(`[name="${name}"]`)
+
+  function redraw() {
+    morph(form, draw())
+  }
+
+  const input = (name, label, hint, props) => el('div', { class: 'field', 'data-key': name },
+    el('label', { for: `${id}-${name}` }, label, name === 'name' && el('span', { class: 'optional' }, ` (${texts.optional})`)),
+    el('input', {
+      id: `${id}-${name}`, name, type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
+      'aria-describedby': `${id}-${name}-hint`, 'aria-invalid': errors[name] ? 'true' : undefined, readonly: busy === 'save', oninput: () => changed(name), ...props
+    }),
+    el('p', { id: `${id}-${name}-hint`, class: errors[name] ? 'hint error' : 'hint', 'aria-live': name === 'token' ? 'polite' : undefined }, errors[name] ?? hint))
+
+  // The field would take a line break out and make another token of what was pasted.
+  function pasted(event) {
+    if (busy === 'save' || !/[\r\n]/.test(event.clipboardData.getData('text').trim())) return
+    event.preventDefault()
+    changed('token')
+    errors.token = texts.tokenBreak
+    redraw()
+  }
+
+  function tokenPart() {
+    const set = (value, label) => button(label, () => {
+      if (busy === 'save') return
+      outdated()
+      token = value
+      errors = {}
+      redraw()
+      form.querySelector('[data-key="token"] input, [data-key="saved"] button').focus()
+    }, { tone: 'small', 'aria-describedby': errors.token && token !== 'field' ? `${id}-token-hint` : undefined })
+    if (token === 'field') {
+      return [
+        input('token', texts.token, emptied ? texts.tokenEmptied : texts.tokenHint, { type: 'password', autocomplete: 'new-password', onpaste: pasted }),
+        server?.hasToken && el('div', { class: 'choices', 'data-key': 'choices' }, set('saved', texts.keepSaved), set('removed', texts.removeSaved))
+      ]
+    }
+    return el('div', { class: 'field', 'data-key': 'saved', role: 'group', 'aria-label': texts.token },
+      el('span', { class: 'label' }, texts.token),
+      el('div', { class: 'saved' }, icon('key'), el('span', {}, token === 'saved' ? texts.tokenSaved : texts.tokenRemoved),
+        token === 'saved' ? [set('field', TEXT.replace), set('removed', TEXT.remove)] : set('saved', TEXT.keep)),
+      errors.token && el('p', { id: `${id}-token-hint`, class: 'hint error' }, errors.token))
+  }
+
+  const draw = () => el('form', { class: 'form', novalidate: true, onsubmit: save },
+    input('address', texts.address, texts.addressHint, { value: server?.address, required: true, inputmode: 'url' }),
+    input('name', texts.name, texts.nameHint, { value: server?.name }),
+    tokenPart(),
+    el('div', { class: 'result', role: 'status' }, result && el('p', { class: result.ok ? 'good' : 'bad' }, icon(result.ok ? 'check' : 'alert'), el('span', {}, result.text))),
+    el('footer', { class: 'form-foot' },
+      button(busy === 'test' ? texts.testing : texts.test, test, { icon: 'plug', busy }),
+      button(busy === 'save' ? texts.saving : texts.save, undefined, { icon: 'check', tone: 'primary', busy, type: 'submit' })))
+
+  // A test that is still running was about another input.
+  function outdated() {
+    attempt++
+    busy = result = undefined
+  }
+
+  function changed(name) {
+    outdated()
+    delete errors[name]
+    const typed = field('token')
+    if (name === 'token') {
+      typedFor = typed.value ? destination(field('address').value) : undefined
+      emptied = false
+    } else if (name === 'address' && typed?.value && destination(field('address').value) !== typedFor) {
+      typed.value = ''
+      typedFor = undefined
+      emptied = true
+    }
+    if (name === 'address') {
+      delete errors.token
+      if (!field('name').value.trim()) delete errors.name // the name was made from the address
+    }
+    redraw()
+  }
+
+  async function send(kind) {
+    if (busy) return
+    const typed = field('token')?.value
+    const form = {
+      id: server?.id ?? null, dest: server?.dest ?? null,
+      input: { kind: 'address', address: field('address').value, name: field('name').value },
+      ...token === 'removed' && { token: null }, ...token === 'field' && (typed || server?.hasToken) && { token: typed }
+    }
+    errors = {}
+    if (new Blob([JSON.stringify(form)]).size > MOST_INPUT) {
+      result = { ok: false, text: texts.tooLong }
+      return redraw()
+    }
+    const mine = ++attempt
+    busy = kind
+    result = undefined
+    redraw()
+    const answer = kind === 'save' ? await act('server.save', form)
+      : await ask('server.test', form).catch(() => ({ ok: false, error: { field: null, message: TEXT.noAnswer } }))
+    if (mine !== attempt && kind === 'test') return
+    busy = undefined
+    if (!answer.ok) {
+      const { field: name, message } = answer.error
+      if (['address', 'name', 'token'].includes(name)) errors[name] = message
+      else result = { ok: false, text: message }
+    }
+    return answer
+  }
+
+  function showErrors() {
+    redraw()
+    form.querySelector('[aria-invalid], .field:has(.error) button')?.focus()
+  }
+
+  async function test() {
+    const answer = await send('test')
+    if (!answer) return
+    if (answer.ok) result = { ok: true, text: texts.works(answer.version) }
+    showErrors()
+  }
+
+  async function save(event) {
+    event.preventDefault()
+    const answer = await send('save')
+    if (!answer) return
+    if (!answer.ok && !dialog.open) return toast(answer.error.message, 'bad')
+    if (answer.ok) {
+      dialog.close()
+      return toast(TEXT.saved(field('name').value.trim() || field('address').value.trim()))
+    }
+    showErrors()
+  }
+
+  const form = el('form')
+  morph(form, draw())
+  const dialog = openDialog({ title: server ? TEXT.editServer : TEXT.addServer, body: form })
+  if (focus === 'token') form.querySelector('[data-key="token"] input, [data-key="saved"] button').focus()
+  else field('address').focus()
+}
+
+const root = document.querySelector('#app')
+
+function render() {
+  morph(root, el('div', { id: 'app' },
+    pageHead(),
+    el('main', {},
+      app.offline && notice(TEXT.offline),
+      app.state?.problem && notice(app.state.problem),
+      app.state ? [serverSection(), serverContent()] : skeleton(3))))
+  updateMenu()
+}
+
+app.on(render)
+render()
+const page = `${Date.now()} ${Math.random()}` // crypto.randomUUID is missing where Orca is served over plain http
+stayPresent(page)
+stayPresent(page)
+followState()
+</script>
+</body>
+</html>
