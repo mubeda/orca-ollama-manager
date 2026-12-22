@@ -561,3 +561,49 @@ Antigravity:
 | 6: as Codex 11 and 12 | fixed | |
 
 A separate automatic look at the change found that a proxy's password could still be shown when its address had no scheme. Nothing before an at sign is shown any more.
+
+## Task 4.2, its code, and the fixes of task 4.1
+
+Date: 2026-12-22. Reviewers: Codex `gpt-6.3-astra` high and Antigravity `gemini-4-neon-high`, read only, on the same frozen copy. Each review was processed on its own. The fixes in `worker/` and `panel/` have tests that fail without them. What is seen in the real Orca is not part of this.
+
+Codex:
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| 1: the check copy can reach the person's Ollama | fixed | Port 11434 is out of its reach, also over the test's SSH server, which passes connections on to the stand-in only. Tried for all three ways |
+| 2: the suggested stop commands can still pick another server | fixed in part | On macOS the name has to be exact, as on the others. The address is not looked at: an Ollama that listens on every address would then be missed, and that is the usual one |
+| 3: the form for an SSH server reads the person's SSH configuration in the check copy | fixed | The copy has a home folder of its own for it |
+| 4: the script for the pictures can write into another repository when Git's variables name one | fixed | They are removed first |
+| 5: the first question of a start outlives the last panel | fixed | |
+| 6: an SSH server can show Connecting while an operation runs there (R4-S9) | rejected | Load and Pull are offered only for a server that has answered, and that one stays Running. The state is left for a server that never answered, for example a pull resumed after a restart, and there it is true |
+| 7: a test result stays when the list with the change arrives after it | rejected | The result is about what stands in the form, and Save is refused. An answer that comes after the change is replaced |
+| 8: hiding what stands before an at sign takes too long for long output without a space | fixed | Each word is read once. 300,000 characters are part of the test |
+| 9: the check copy reads the login shell | rejected | That this works from within Orca is part of the check. It is only read, as the plugin does it at every Start |
+| 10: the script for the pictures can lose Git and the browser | fixed | It puts programs without an account before the real ones instead of leaving folders out |
+| 11: the test of the workflow accepts a step that is switched off | fixed | |
+| 12: loading is not announced when details are opened | fixed | |
+
+Antigravity:
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| 1: as Codex 3, and other hosts are asked with the person's keys | fixed | |
+| 2: as Codex 9 | rejected | As there |
+| 3: on Windows the folder of the output cannot be deleted while Ollama runs | rejected | The test that says so passes on Windows 11 while the program still runs |
+| 4: as Codex 2, the exact name | fixed | |
+| 5: the words of a loading list stand in a part that is marked as busy | fixed | The mark is gone, and every loading list has its words |
+| 6: as Codex 10 | fixed | |
+| 7: an error at a field stays beside the message that the server was changed | fixed | |
+| 8: the check copy leaves its SSH server when it is ended by another signal | fixed | |
+
+## The look beside Git Control (R25-S4)
+
+Date: 2026-12-22. The same two reviewers got the 20 pictures and this scenario as the only question.
+
+| Round | Codex | Antigravity |
+|---|---|---|
+| 1 | did not run, because its input was left open | not met: bare loading blocks, a dialog of two surfaces, no blur behind it, hard borders of the two controls above the models, another blue |
+| 2 | not met: the confirmation stood in the middle, not at the bottom | not met: the dark theme a little too dark, narrow loading rows, another spinner, a Cancel as heavy as Delete |
+| 3 | met, no findings | met, no findings |
+
+Two differences stay on purpose. The label on the primary button of the dark theme is dark, because white on that blue has a contrast of 2.45 to 1 and small text needs 4.5 to 1. The fields of a form keep a strong border, because an empty one has nothing else that shows it.
