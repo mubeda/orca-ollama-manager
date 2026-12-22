@@ -338,3 +338,39 @@ Antigravity:
 | 8: as Codex 13 | fixed | |
 
 Automated security review of the commits of 2.1 and 2.2: a server could fill the memory with parts of a pull. Fixed, at most 1,000 are kept.
+
+## Task 2.4 (round 1), and the fixes of 2.3
+
+Date: 2026-12-22. Reviewers: Codex `gpt-6.3-astra` high and Antigravity `gemini-4-neon-high`, read only, on the same frozen copy. Each review was processed on its own.
+
+Codex:
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| 1: lists are read after the last operation while no panel is open | fixed | Read again only while a panel is open. A panel that opens later reads everything itself |
+| 2: a status bar that fails at once leaves a pull running for good | fixed | No failure of the status bar reaches what called it. It is logged, and the item is sent again later |
+| 3: the notification after a restart can be lost, or come twice | fixed in part | What nobody was told yet is saved with the pull, so a worker that ends within the 3 s leaves it to the next one. It can still come twice when Orca saves nothing at all, because then nothing can be remembered |
+| 4: a deleted model stays under another of its names | fixed | |
+| 5: a deletion from more than 2,000 models leaves 1,999 and an old note | fixed | A list that is not whole is read again |
+| 6: an open menu keeps Load after the model moved to another host | fixed | It looks at the model as it is in the list now |
+| 7: notifications and updates after the worker was closed, or with a panel that has just opened | fixed | Both are looked at directly before sending |
+| 8: an older update of the item can come last | fixed | One after another |
+| 9: the notification after a restart has the server's old name | fixed | |
+| 10: a long model name leaves no room for the result | fixed | |
+| 11: Orca's program is looked for in every folder above the app | fixed | Only in the app's own folder |
+| 12: a name of 2,000 characters is two models | fixed | |
+| 13: two first clicks look for the installation twice | fixed | |
+| 14: the test of progress does not count the time of the list | fixed | |
+
+Antigravity:
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| 1: as Codex 7 | fixed | The command and the listeners are not taken back one by one, because Orca ends the worker with them |
+| 2: a second request for the models after a pull whose own reading failed, and as Codex 1 | fixed in part | None without a panel. With one open, the list is read again on purpose, so that it does not stay out of date. Task 3.2 adds the exception for SSH |
+| 3: a deletion that waits takes its number too early, and what it finds is thrown away | fixed | Its turn has to come first |
+| 4: as Codex 9, also for a server that is gone | fixed | |
+| 5: as Codex 10, also for long names of servers | fixed | |
+| 6: the test of the number uses one server only | fixed | |
+
+Found while fixing: when the plugin could not start, the timer of the status bar went on. It is started last now.
