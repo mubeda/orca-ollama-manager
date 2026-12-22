@@ -52,8 +52,11 @@ function check(options, config, name) {
 // For the shell that `ssh` gives a proxy command to, or nothing where a shell would read something in it. `ssh` itself reads the %.
 function quoted(value, platform) {
   const text = value.replaceAll('%', '%%')
-  if (!(platform === 'win32' ? /["\0-\x1f]|\\$/ : /["$`\\!\0-\x1f]/).test(value)) return `"${text}"`
-  if (platform !== 'win32' && !/['\\!\0-\x1f]/.test(value)) return `'${text}'`
+  if (platform === 'win32') {
+    // After a quote within the text cmd.exe reads what follows as if it stood outside.
+    if (!(value.includes('"') ? /[&|<>^\0-\x1f]|\\$/ : /[\0-\x1f]|\\$/).test(value)) return `"${text.replace(/(\\*)"/g, '$1$1\\"')}"`
+  } else if (!/["$`\\!\0-\x1f]/.test(value)) return `"${text}"`
+  else if (!/[\\!\0-\x1f]/.test(value)) return `'${text.replaceAll("'", `'"'"'`)}'`
 }
 
 // The arguments of the one connection to the Ollama port of an SSH server. `ssh -G` tells first what they
@@ -98,8 +101,8 @@ export async function sshArguments({ server, program = sshProgram(), configFile,
     check(strict, config, hop.host)
     // `ssh` would start the jump host's process without these options, so the plugin writes that command itself.
     const target = '[%h]:%p'
-    // A proxy command of its own that no quotes can hold stays in the configuration.
-    const known = (await way(hop, strict, there, config)).filter(option => quoted(option, platform))
+    const known = await way(hop, strict, there, config)
+    if (!known.every(option => quoted(option, platform))) refuse(`The proxy command of the jump host ${hop.host} has a character that cannot be passed on, so no connection was started.`)
     const command = [program, ...line(hop, [...strict, ...known], target)]
       .map(part => part === target ? `"${part}"` : quoted(part, platform) ?? refuse(`“${part}” has a character that cannot be used with a jump host.`)).join(' ')
     own.push(`ProxyCommand=${command}`, 'ProxyUseFdpass=no')

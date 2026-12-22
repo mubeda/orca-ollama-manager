@@ -12,21 +12,28 @@ const TEXT = {
     'not-connected': 'Not connected', 'sign-in': 'Sign-in needed', 'not-ollama': 'Not Ollama', 'too-old': 'Too old', 'not-checked': 'Not checked'
   },
   checking: name => `Checking ${name}…`, connect: 'Connect', connecting: 'Connecting…', copy: 'Copy', copied: 'Copied',
-  copyByHand: 'The command is selected. Copy it with the keyboard.',
+  copyByHand: 'The text is selected. Copy it with the keyboard.',
   asOf: time => `as of ${time}`,
   models: count => `${number(count)} ${count === 1 ? 'model' : 'models'}`,
   loaded: count => `${number(count)} in memory`,
   next: {
     token: 'Enter the access token of this server.',
     address: 'Check the address of this server.',
-    addressLocal: 'Another program may be using the address of Ollama. End it, start Ollama and try again.',
     update: 'Update Ollama on that computer, then try again.',
     certificate: 'The server needs a certificate that this computer trusts. A private authority has to be added to the trusted certificates of this computer.',
     retry: 'Check that the server is switched on and can be reached from this computer.',
-    start: 'Start Ollama on this computer, then try again.'
+    install: 'Install Ollama, then try again.'
   },
+  nextHere: { address: 'Another program may be using the address of Ollama. End it, start Ollama and try again.', retry: 'Wait a moment, then try again.' },
   nextOverSsh: { address: 'Check the Ollama port of this server.', retry: 'Check that Ollama runs on that computer and uses this port, then try again.' },
   enterToken: 'Enter token',
+  here: {
+    start: 'Start Ollama', starting: 'Starting…', stop: 'Stop Ollama', stopping: 'Stopping…', howToStop: 'How to stop Ollama',
+    download: 'Open download page', notOpened: 'The page could not be opened. Copy its address instead.', output: 'What Ollama printed last',
+    stopTitle: 'Stop Ollama on this computer?',
+    stopBody: running => `Programs that use it lose their connection, and the models leave the memory.${running.length ? ` This also ends ${running.join(', ')}.` : ''}`,
+    stopped: 'Ollama is stopped.'
+  },
   modelsTitle: 'Models', inMemory: 'In memory', noneInMemory: 'No model is in memory.',
   remote: 'Remote', details: 'Details', pull: 'Pull a model',
   filter: 'Filter models', sortBy: 'Sort by', sorts: { name: 'Name', size: 'Size', modified: 'Modified' },
@@ -127,7 +134,8 @@ const ICONS = {
   download: ['M12 4v11', 'm7 11 5 5 5-5', 'M5 20h14'],
   memory: ['M7 7h10v10H7z', 'M10 3v4', 'M14 3v4', 'M10 17v4', 'M14 17v4', 'M3 10h4', 'M3 14h4', 'M17 10h4', 'M17 14h4'],
   copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'],
-  power: ['M12 3v9', 'M6.500 7a8 8 0 1 0 11 0']
+  power: ['M12 3v9', 'M6.500 7a8 8 0 1 0 11 0'],
+  stop: ['M7 7h10v10H7z']
 }
 
 function icon(name) {
@@ -156,7 +164,7 @@ function commandLine(command) {
       const shown = event.currentTarget.parentElement
       const mark = value => {
         copied = value
-        morph(shown, commandLine(command))
+        for (const line of document.querySelectorAll('.command')) if (line.dataset.key === command) morph(line, commandLine(command))
       }
       getSelection().selectAllChildren(shown.querySelector('code'))
       if (!document.execCommand('copy')) return say(TEXT.copyByHand)
@@ -231,9 +239,11 @@ function openDialog({ title, body, actions, kind = 'dialog', message, holds }) {
   const dialog = el('dialog', { class: kind, 'aria-labelledby': `${id}-title`, role: message && 'alertdialog', 'aria-describedby': message && `${id}-text`, onkeydown: keepFocus },
     el('header', { class: 'dialog-head' }, el('h2', { id: `${id}-title` }, title), iconButton('close', TEXT.close, () => dialog.close())),
     el('div', { class: 'dialog-body' }, message && el('p', { id: `${id}-text`, 'aria-live': 'polite' }, message), body),
-    actions && el('footer', { class: 'dialog-foot' }, actions))
+    actions && el('footer', { class: 'dialog-foot' }, actions), el('p', { class: 'unseen', role: 'status' }))
   dialog.addEventListener('close', () => {
     dialog.remove()
+    const words = dialog.lastChild.textContent
+    if (words && Date.now() - saidAt < 1000) say(words) // nobody may have heard them before it closed
     // The browser gives the focus back to what had it, if that is still there.
     if (document.activeElement === document.body) (document.querySelector(`#app section[data-key="${part}"] button`) ?? document.querySelector('#app button')).focus()
   })
@@ -307,15 +317,19 @@ function toast(text, tone = 'good') {
   setTimeout(() => node.remove(), tone === 'good' ? 4000 : 10_000)
 }
 
-// For screen readers, when something changes elsewhere on the page.
+let saidAt = 0
+
+// For screen readers, when something changes elsewhere on the page. Behind a dialog they hear nothing.
 function say(text) {
-  const said = document.querySelector('#said')
+  saidAt = Date.now()
+  const said = [...document.querySelectorAll('p.unseen')].at(-1)
   said.textContent = said.textContent === text ? `${text}\u00a0` : text // the same text again would not be read out
 }
 
-const emptyState = ({ icon: name, tone = '', title, text, command, hint, actions }) => el('div', { class: `empty ${tone}` },
+const emptyState = ({ icon: name, tone = '', title, text, command, hint, output, actions }) => el('div', { class: `empty ${tone}` },
   el('span', { class: 'empty-icon' }, icon(name)), el('h3', {}, title),
   text && el('p', { class: 'reason' }, text), command && commandLine(command), hint && el('p', { class: 'hint' }, hint),
+  output && [el('h4', {}, TEXT.here.output), el('pre', { tabindex: '0', role: 'region', 'aria-label': TEXT.here.output }, output)],
   actions && el('div', { class: 'empty-actions' }, actions))
 
 // The worker

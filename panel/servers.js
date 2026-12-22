@@ -3,7 +3,7 @@ const isLocal = server => server.kind === 'local'
 const overSsh = server => server.kind === 'ssh'
 // An SSH server is only unchecked while it connects.
 const connecting = server => overSsh(server) && server.state === 'not-checked'
-const stateOf = server => connecting(server) ? TEXT.connecting : TEXT.states[server.state]
+const stateOf = server => connecting(server) ? TEXT.connecting : server.starting && server.state !== 'running' ? TEXT.here.starting : TEXT.states[server.state]
 const at = server => ({ serverId: server.id, dest: server.dest })
 // The list can be older than the state, which already names the server's new destination.
 const selectedServer = () => app.items('servers')?.find(({ id, dest }) => id === app.state.selected && dest === app.state.lists.models.dest)
@@ -41,7 +41,8 @@ function serverMenu(server) {
   // What comes of it is shown for the selected server only, and selecting one connects it.
   const items = connecting(server) ? [] : [server.next === 'connect' ? { label: TEXT.connect, icon: 'plug', run: () => run(server.id === app.state.selected ? 'connect' : 'select', at(server)) }
     : { label: TEXT.checkAgain, icon: 'refresh', run: () => refresh(server) }]
-  if (!isLocal(server)) {
+  if (isLocal(server)) items.push(...localMenu(server))
+  else {
     items.push(
       { label: TEXT.edit, icon: 'edit', run: () => openServerForm(latest(server)) },
       { label: TEXT.remove, icon: 'trash', danger: true, run: () => confirmRemove(latest(server)) }
@@ -81,20 +82,34 @@ function serverSection() {
 
 const skeleton = rows => el('div', { class: 'skeleton', 'aria-hidden': 'true' }, Array.from({ length: rows }, () => el('div', {})))
 
+let seen // what was last seen of the selected server
+
+// After every redraw: gives what became of the selected server.
+function serverNews() {
+  const server = selectedServer()
+  if (!server) return
+  const { id, name, state, starting, reason, note } = server
+  const words = [`${name}: ${stateOf(server)}.`, state === 'running' ? note : !starting && reason].filter(Boolean).join(' ')
+  const news = seen?.id === id && seen.words !== words ? words : undefined
+  seen = { id, words }
+  return news
+}
+
 // What the panel says about a server that cannot be used, and what to do next.
 function serverProblem(server) {
-  const { state, reason, command, next, name } = server
+  const { state, reason, command, next, name, starting, output } = server
   const actions = []
   const connects = connecting(server)
+  if (isLocal(server)) actions.push(...localActions(server))
   if (connects || next === 'connect') {
     actions.push(button(TEXT.connect, () => run('connect', at(server)), { icon: connects ? 'refresh' : 'plug', tone: 'primary', busy: connects, 'aria-busy': connects ? 'true' : undefined, 'data-key': 'connect' }))
   } else if (next === 'token') actions.push(button(TEXT.enterToken, () => openServerForm(server, 'token'), { icon: 'key', tone: 'primary', 'data-key': 'token' }))
   else if (['address', 'certificate'].includes(next) && !isLocal(server)) actions.push(button(TEXT.editServer, () => openServerForm(server), { icon: 'edit', 'data-key': 'edit' }))
-  if (!connects && next !== 'connect') actions.push(button(TEXT.tryAgain, () => refresh(server), { icon: 'refresh', busy: refreshing, 'data-key': 'again' }))
+  if (!connects && !starting && next !== 'connect') actions.push(button(TEXT.tryAgain, () => refresh(server), { icon: 'refresh', busy: refreshing, 'data-key': 'again' }))
   return emptyState({
     icon: { 'sign-in': 'key', 'not-running': 'power', 'not-installed': 'power' }[state] ?? 'plug', tone: TONES[state],
-    title: `${name}: ${stateOf(server)}`, text: reason, command,
-    hint: (overSsh(server) && TEXT.nextOverSsh[next]) || (next === 'address' && isLocal(server) ? TEXT.next.addressLocal : TEXT.next[next]), actions
+    title: `${name}: ${stateOf(server)}`, actions,
+    ...!starting && { text: reason, command, output, hint: (overSsh(server) && TEXT.nextOverSsh[next]) || (isLocal(server) && TEXT.nextHere[next]) || TEXT.next[next] }
   })
 }
 
@@ -103,7 +118,7 @@ function serverContent() {
   if (!server) return skeleton(3)
   return el('section', { class: 'section', tabindex: '-1', 'data-key': `content ${server.id} ${server.dest}`, 'aria-label': server.name },
     server.state === 'not-checked' && !connecting(server) ? [el('p', { class: 'hint pad' }, TEXT.checking(server.name)), skeleton(3)]
-      : server.state === 'running' ? runningContent(server) : [serverProblem(server), app.items('memory') && app.head('memory').total > 0 && memorySection()])
+      : server.state === 'running' ? [server.note && notice(server.note), runningContent(server)] : [serverProblem(server), app.items('memory') && app.head('memory').total > 0 && memorySection()])
 }
 
 function confirmRemove(server) {

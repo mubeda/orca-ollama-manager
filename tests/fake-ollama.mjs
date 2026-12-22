@@ -18,7 +18,7 @@ export const model = (name, more = {}) => ({
   ...more
 })
 
-export async function startOllama({ version = '0.40.25', models = [], tls, token, behavior = {} } = {}) {
+export async function startOllama({ port: wanted = 0, version = '0.40.25', models = [], tls, token, behavior = {} } = {}) {
   const requests = []
   const sockets = new Set()
   const loaded = []
@@ -119,7 +119,7 @@ export async function startOllama({ version = '0.40.25', models = [], tls, token
   })
   server.on('tlsClientError', () => {})
   server.keepAliveTimeout = 0 // Ollama closes no idle connection
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  await new Promise(resolve => server.listen(wanted, '127.0.0.1', resolve))
   const { port } = server.address()
   return {
     url: `${tls ? 'https' : 'http'}://127.0.0.1:${port}`, port, requests, models, loaded, behavior, stats, sockets,

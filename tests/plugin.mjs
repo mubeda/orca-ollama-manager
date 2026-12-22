@@ -12,6 +12,7 @@ import { createTlsAgent } from '../worker/trust.mjs'
 import { makeAuthority } from './certificates.mjs'
 import { startOllama } from './fake-ollama.mjs'
 import { fakeOrca } from './fake-orca.mjs'
+import { NO_START } from './fake-ollama-command.mjs'
 import { NO_SSH } from './fake-ssh.mjs'
 
 export const TOKEN = 'Secret-Token-123'
@@ -86,7 +87,7 @@ export function openPage(orca, name = randomUUID()) {
 
 export async function setup(t, { local = {}, orca = fakeOrca(), page = true, ...deps } = {}) {
   const ollama = await startOllama(local)
-  const worker = await start(orca, { ssh: NO_SSH, timings: FAST, localUrl: ollama.url, tlsAgent, runOrca: async () => { throw new Error('no Orca here') }, ...deps }).catch(async error => {
+  const worker = await start(orca, { ssh: NO_SSH, computer: NO_START, timings: FAST, localUrl: ollama.url, tlsAgent, runOrca: async () => { throw new Error('no Orca here') }, ...deps }).catch(async error => {
     await ollama.close()
     throw error
   })

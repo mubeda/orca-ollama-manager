@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -122,8 +122,9 @@ test('a path that a shell would read differently is refused', async () => {
   const { run } = client({ 'gpu-box': { config: { proxyjump: 'hop' } } })
   const start = (program, platform) => sshArguments({ server: server('gpu-box'), program, platform, run })
   for (const program of ['/a"b', '/a$b', '/a`b']) assert.ok(option((await start(program, 'darwin')).args, 'ProxyCommand').startsWith(`'${program}' `))
-  for (const program of [`/a"b'`, `/a$b'`, '/a\\b', '/a!b', '/a\nb']) await assert.rejects(start(program, 'darwin'), { kind: 'ssh', message: /cannot be used with a jump host/ })
-  for (const program of ['C:\\a"b', 'C:\\a\\', 'C:\\a\nb']) await assert.rejects(start(program, 'win32'), { kind: 'ssh', message: /cannot be used with a jump host/ })
+  assert.ok(option((await start(`/a$b'c`, 'darwin')).args, 'ProxyCommand').startsWith(`'/a$b'"'"'c' `))
+  for (const program of ['/a\\b', '/a!b', '/a\nb']) await assert.rejects(start(program, 'darwin'), { kind: 'ssh', message: /cannot be used with a jump host/ })
+  for (const program of ['C:\\a"&b', 'C:\\a\\', 'C:\\a\nb']) await assert.rejects(start(program, 'win32'), { kind: 'ssh', message: /cannot be used with a jump host/ })
   await start('C:\\a$b!', 'win32')
 })
 
@@ -146,14 +147,18 @@ test("a person's own proxy command stays, and no jump host can take its place", 
   assert.doesNotMatch(option(jump, 'ProxyCommand'), /ProxyJump/)
 })
 
-test('a proxy command of the jump host is named where quotes can hold it', async () => {
+test('a proxy command of the jump host is named with its quotes, or nothing starts', async () => {
   const jump = async (proxycommand, platform) => {
     const { run } = client({ 'gpu-box': { config: { proxyjump: 'hop' } }, hop: { config: { proxycommand } } })
     return option((await sshArguments({ server: server('gpu-box'), program: 'ssh', platform, run })).args, 'ProxyCommand')
   }
   assert.match(await jump('sh -c "nc $X %h %p"', 'linux'), / "-o" 'ProxyCommand=sh -c "nc \$X %%h %%p"' /)
   assert.match(await jump("sh -c 'nc %h %p'", 'linux'), / "-o" "ProxyCommand=sh -c 'nc %%h %%p'" /)
-  for (const [command, platform] of [[`sh -c "nc '%h' %p"`, 'linux'], ['"C:\\my tools\\nc.exe" %h %p', 'win32']]) assert.doesNotMatch(await jump(command, platform), /nc|ProxyJump/)
+  const both = `sh -c "nc '%h' $X %p"`
+  const command = await jump(both, 'linux')
+  if (process.platform !== 'win32') assert.ok(execFileSync('/bin/sh', ['-c', command.replace(/^"ssh"/, '/bin/echo').replaceAll('%%', '%')], { encoding: 'utf8' }).includes(` ProxyCommand=${both} `))
+  assert.ok((await jump('"C:\\my tools\\nc.exe" %h %p', 'win32')).includes(' "ProxyCommand=\\"C:\\my tools\\nc.exe\\" %%h %%p" '))
+  for (const [command, platform] of [['nc %h %p \\', 'linux'], ['"C:\\nc.exe" %h %p & more', 'win32']]) await assert.rejects(jump(command, platform), /proxy command of the jump host hop .*no connection was started/)
 })
 
 test('a configuration that changes while the way there is found out starts nothing', async () => {
@@ -240,13 +245,16 @@ withClient("a proxy command is named, and the host's name is still completed as 
   }
 })
 
-withClient('a proxy command with quotes comes to the jump host as it is', { skip: process.platform === 'win32' && 'left to the configuration there' }, async t => {
-  const own = 'sh -c "nc $HOME %h %p"'
-  const configFile = configuration(join(folder(t), 'config'), { 'Host gpu-box': { ProxyJump: 'hop' }, 'Host hop': { ProxyCommand: own } })
+withClient('a proxy command of the jump host with quotes is started as it is written', async t => {
+  const windows = process.platform === 'win32'
+  const at = folder(t), show = join(at, 'show it.cjs'), told = join(at, 'told')
+  writeFileSync(show, `require('fs').writeFileSync(${JSON.stringify(told)}, JSON.stringify(process.argv.slice(2)))`)
+  const own = `"${process.execPath}" "${show}" ${windows ? '"a b"' : `"a 'b' c" '$HOME'`} %h %p`
+  const configFile = configuration(join(at, 'config'), { 'Host gpu-box': { ProxyJump: 'hop' }, 'Host hop': { HostName: '10.0.0.5', ProxyCommand: own } })
   const { args } = await sshArguments({ server: server('gpu-box'), configFile })
-  const command = option(args, 'ProxyCommand').replace('" ', '" -G ').replace(/%(.)/g, (_, sign) => ({ h: '10.0.0.5', p: '22' })[sign] ?? sign)
-  assert.match(command, /'ProxyCommand=/)
-  assert.ok(execFileSync(command, { shell: true, encoding: 'utf8' }).includes(`\nproxycommand ${own}\n`))
+  const { stderr } = spawnSync(sshProgram(), args, { env: sshEnvironment(), encoding: 'utf8', stdio: ['ignore', 'ignore', 'pipe'], timeout: 20_000, windowsHide: true })
+  assert.ok(existsSync(told), stderr)
+  assert.deepEqual(JSON.parse(readFileSync(told, 'utf8')), [...windows ? ['a b'] : ["a 'b' c", '$HOME'], '10.0.0.5', '22'])
 })
 
 withClient('several jump hosts are found where the configuration hides them', async t => {

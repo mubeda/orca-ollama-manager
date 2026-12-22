@@ -59,17 +59,18 @@ async function begin(name, input) {
   return answer
 }
 
-// After every redraw: says what started and ended, and brings what was asked for into view.
-function followOperations() {
+// After every redraw: gives what started and ended, and brings what was asked for into view.
+function operationNews() {
   const all = app.items('operations') ?? []
   const asked = all.filter(op => started.some(({ id, startedAt }) => id === op.id && startedAt === op.startedAt))
   started = started.filter(({ id, startedAt }) => !all.some(op => op.id === id && op.startedAt >= startedAt))
   const run = ({ id, startedAt }) => `${id} ${startedAt}`
   const news = all.filter(op => op.state === 'running' ? asked.includes(op) : !told.has(run(op)) && (asked.includes(op) || lastStates.get(op.id) === 'running'))
   for (const op of news) if (op.state !== 'running') told.add(run(op))
-  if (news.length) say(news.map(op => op.state === 'running' ? TEXT.started(operationName(op)) : TEXT.ended(operationName(op), operationState(op))).join(' '))
+  const words = news.map(op => op.state === 'running' ? TEXT.started(operationName(op)) : TEXT.ended(operationName(op), operationState(op))).join(' ')
   for (const { id, state } of all) lastStates.set(id, state)
   if (asked.length) document.querySelector(`[data-key="${asked[0].id}"]`)?.scrollIntoView({ block: 'nearest' })
+  return words
 }
 
 // A form that starts an operation on the selected server. `ask` draws what it asks for, `input` reads it.

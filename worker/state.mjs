@@ -45,7 +45,7 @@ export function unless(signal, promise, reason = cancelled) {
 
 // What the page shows: the servers with their states, the models of the selected one, and the lists
 // that other parts hand in with `show`. Servers are asked only while a page is open.
-export function createState({ servers, connect, now = Date.now, timings = TIMINGS, problem = servers.problem, onError = () => {} }) {
+export function createState({ servers, connect, local, now = Date.now, timings = TIMINGS, problem = servers.problem, onError = () => {} }) {
   const worker = randomUUID()
   const pages = new Map()
   const entries = new Map() // what is known about a server, for one destination and token
@@ -245,7 +245,7 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
   function failure(server, { kind, message, command = null }) {
     const reason = message.slice(0, MOST_TEXT)
     if (kind === 'ssh') return { state: 'not-connected', reason, command, version: null, next: 'connect' }
-    if (server.kind === LOCAL_ID && kind === 'unreachable') return { state: 'not-running', reason, version: null, next: 'start' }
+    if (server.kind === LOCAL_ID && kind === 'unreachable') return { version: null, ...local.away(reason) }
     if (kind === 'signin' && !server.url?.startsWith('https:')) {
       return { state: 'sign-in', reason: `${reason} A token can only be used with an address that starts with https://.`, version: null, next: 'address' }
     }
@@ -255,6 +255,7 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
   function setStatus(entry, status) {
     entry.status = { command: null, ...status, checkedAt: now(), stale: false }
     entry.rests = status.state !== 'running' || entry.lost !== undefined
+    if (entry.id === LOCAL_ID && status.state === 'running') local.runs()
     if (status.state !== 'running') {
       for (const kind of ['models', 'memory']) entry[kind] = { ...entry[kind], stale: true }
     }
@@ -335,7 +336,12 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
 
   // What every opening of the panel does, in whichever window.
   function checkAll() {
-    followSelected()
+    const server = selected()
+    if (follow?.id !== server.id) followSelected()
+    else {
+      wanted(entryOf(server))
+      background(examine(server))
+    }
     for (const server of others(follow.id)) background(examine(server))
   }
 
@@ -425,7 +431,8 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
     return {
       id: server.id, kind: server.kind, name: server.name, address: server.url ?? sshAddress(server), port: server.port, dest: server.dest,
       ...status, stale: old.length > 0, checkedAt: old.length ? Math.min(...old.map(({ readAt }) => readAt)) : status.checkedAt,
-      installed: models.readAt === null ? null : models.total, loaded: memory.readAt === null ? null : memory.total, hasToken: server.hasToken
+      installed: models.readAt === null ? null : models.total, loaded: memory.readAt === null ? null : memory.total, hasToken: server.hasToken,
+      ...server.id === LOCAL_ID && local.about(status.state === 'running')
     }
   }
 

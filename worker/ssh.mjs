@@ -10,10 +10,10 @@ const MOST_SAID = 16 * 1024
 const GRACE_MS = 500 // for the last words of a process, whose pipes a jump host's process can hold open
 
 // Ends a process, which runs since `start`, and what it started.
-function endTree(child, start) {
+export function endTree(child, start, signal) {
   const { pid, exitCode, signalCode } = child
   if (!pid) return
-  if (!WINDOWS) try { process.kill(-pid) } catch {} // nothing is left of the group
+  if (!WINDOWS) try { process.kill(-pid, signal) } catch {} // nothing is left of the group
   else if (exitCode === null && signalCode === null) {
     execFile(`${process.env.SystemRoot}\\System32\\taskkill.exe`, ['/pid', String(pid), '/t', '/f'], { windowsHide: true }, error => { if (error) endLeft(child, start) }) // it ended in this moment
   }

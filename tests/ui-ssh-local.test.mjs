@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 import { model } from './fake-ollama.mjs'
+import { computer, stopped } from './fake-ollama-command.mjs'
 import { fakeSsh } from './fake-ssh.mjs'
 import { TOKEN, another, named, open, picture, readable, tabThrough, wide } from './panel.mjs'
 
@@ -199,18 +200,26 @@ test('Copied stays for its time while the page changes, and never brings an old 
   await box.worker.servers.save({ id: null, dest: null, input: { kind: 'address', name: 'Other', address: '127.0.0.1:1' } })
   await until(() => page.$$eval('.server', rows => rows.length === 3))
   assert.match(await text('.command button'), /Copied/)
-  ssh.set({ hosts: { 'gpu-box': { refuse: 'denied' } } })
+  ssh.set({ hosts: { 'gpu-box': { config: { proxyjump: 'hop' }, refuse: 'unknown', there: 'hop' } } })
   const over = Promise.withResolvers()
   box.hold = name => name === 'state' && over.promise // the page misses that it connects
   await click('Connect')
-  await until(() => /accepted no SSH key/.test(box.worker.state.selected().reason))
+  await until(() => /host key of hop/.test(box.worker.state.selected().reason))
   box.hold = undefined
   over.resolve('lost')
-  await waitFor('.empty', /accepted no SSH key/)
+  await waitFor('.empty', /host key of hop/)
   const shown = await text('.empty code')
   assert.notEqual(shown, 'ssh gpu-box')
   await wait(2100)
   assert.equal(await text('.empty code'), shown)
+  assert.match(await text('.command button'), /Copy$/)
+
+  // It is drawn anew before the 2 seconds are over.
+  await click('Copy')
+  await choose('This computer')
+  await choose('gpu-box')
+  await waitFor('.command button', /Copied/)
+  await wait(2100)
   assert.match(await text('.command button'), /Copy$/)
 
   await page.evaluate(() => { document.execCommand = () => false })
@@ -271,4 +280,124 @@ test('the SSH parts fit every width, can be read in both themes, and have names 
   const seen = await tabThrough(page)
   assert.deepEqual(seen.map(({ name }) => name), ['Save server', 'Close', 'kind', 'host', 'port', 'name', 'Copy', 'Test connection']) // from the button that was pressed
   assert.ok(seen.every(({ ring, inside }) => ring && inside), JSON.stringify(seen))
+})
+
+// This computer
+
+async function onComputer(t, about, more) {
+  const { options, ...pc } = await stopped(t, about)
+  const panel = await open(t, { ...options, ...more })
+  const buttons = () => panel.page.$$eval('.empty-actions button', all => all.map(node => node.innerText))
+  return { ...panel, ...pc, buttons }
+}
+
+test('Start brings Ollama up, and Stop asks first and names what runs there', async t => {
+  const settings = Promise.withResolvers()
+  const { page, box, menu, click, waitFor, text, started, buttons, until, row, sent } = await onComputer(t, { env: { FAKE_PULL: 'slow' }, run: () => settings.promise })
+  await waitFor('.empty', /This computer: Not running/)
+  assert.deepEqual(await buttons(), ['Start Ollama', 'Try again'])
+  assert.deepEqual(await menu('This computer'), ['Check again', 'Start Ollama'])
+  await page.keyboard.press('Escape')
+  await page.focus('[data-key="start"]')
+  await page.keyboard.press('Enter')
+  await waitFor('.empty', /This computer: Starting…/)
+  assert.match(await row('This computer'), /Starting…/)
+  assert.equal(await page.$('.empty .reason'), null)
+  await page.keyboard.press('Enter') // does nothing
+  settings.resolve('ollama-manager-settings\nOLLAMA_HOST=0.0.0.0\n')
+  await until(async () => /Running/.test(await row('This computer')))
+  assert.deepEqual([started.length, sent('local.start')], [1, 1])
+  await waitFor('.notice', /OLLAMA_HOST is not used/)
+  assert.match(await text('#said'), /This computer: Running\. Your setting OLLAMA_HOST is not used/)
+
+  assert.deepEqual(await menu('This computer'), ['Check again', 'Stop Ollama'])
+  await click('Stop Ollama')
+  await waitFor('dialog', /Stop Ollama on this computer\?[^]*models leave the memory\.\s/)
+  assert.equal(await page.evaluate(() => document.activeElement.innerText), 'Cancel')
+  await box.worker.operations.pull({ serverId: 'local', dest: 'local', model: 'new' })
+  await waitFor('dialog', /This also ends the pull of new on This computer\./)
+  await click('Cancel', 'dialog')
+  assert.match(await row('This computer'), /Running/)
+  await menu('This computer')
+  await click('Stop Ollama', '[role="menu"]')
+  await waitFor('dialog', /This also ends the pull of new/)
+  await click('Stop Ollama', 'dialog')
+  await waitFor('.empty', /This computer: Not running[^]*Start Ollama/)
+  await waitFor('#toasts', /Ollama is stopped/)
+  assert.equal(await page.$('dialog'), null)
+  assert.deepEqual([started.length, sent('local.stop')], [1, 1])
+})
+
+test('what Ollama printed is shown when it did not start, and it can be tried again', async t => {
+  const { page, click, waitFor, text, buttons } = await onComputer(t, { acts: 'exit' })
+  await click('Start Ollama')
+  await waitFor('.empty', /Ollama did not start\. It ended with code 1\.[^]*What Ollama printed last[^]*address already in use/)
+  assert.deepEqual(await buttons(), ['Start Ollama', 'Try again'])
+  assert.match(await text('.empty pre'), /Error: listen tcp/)
+  assert.match(await text('#said'), /This computer: Not running\. Ollama did not start\. It ended with code 1\./)
+  await picture(page, 'local-not-started')
+  assert.deepEqual(await wide(page), [])
+  const seen = await tabThrough(page)
+  assert.ok(seen.every(({ ring }) => ring), JSON.stringify(seen))
+  await named(page, 'not started')
+  await readable(page, 'not started')
+})
+
+test('an Ollama that is slow to answer can be stopped', async t => {
+  const { page, click, waitFor, buttons } = await onComputer(t, { acts: 'mute', timings: { upMs: 1500, askMs: 20, shellMs: 5000, stopMs: 5000 } })
+  await click('Start Ollama')
+  await waitFor('.empty', /did not answer within 2 seconds\. It still runs[^]*Wait a moment, then try again/)
+  assert.deepEqual(await buttons(), ['Stop Ollama', 'Try again'])
+  await click('Stop Ollama')
+  await click('Stop Ollama', 'dialog')
+  await waitFor('.empty', /Start Ollama/)
+  assert.equal(await page.$('.empty pre'), null)
+})
+
+test('a stopped service shows the command that starts it, to be copied, and no Start', async t => {
+  const { page, waitFor, text, buttons, menu, click } = await onComputer(t, { platform: 'linux', found: ['/etc/systemd/system/ollama.service', '/usr/local/bin/ollama'] })
+  await waitFor('.empty', /This computer: Not running[^]*service/)
+  assert.deepEqual([await text('.empty code'), await buttons()], ['sudo systemctl start ollama', ['Try again']])
+  await page.evaluate(() => addEventListener('copy', () => { window.copied = getSelection().toString() }))
+  await click('Copy')
+  assert.equal(await page.evaluate(() => window.copied), 'sudo systemctl start ollama')
+  assert.deepEqual(await menu('This computer'), ['Check again'])
+})
+
+test('without Ollama the panel gives the address of the download page, and no Start', async t => {
+  const { page, waitFor, text, buttons, menu, click } = await onComputer(t, { found: [] })
+  await waitFor('.empty', /This computer: Not installed[^]*Install Ollama, then try again/)
+  assert.deepEqual([await text('.empty code'), await buttons()], ['https://ollama.com/download', ['Open download page', 'Try again']])
+  await click('Open download page')
+  assert.deepEqual(await page.evaluate(() => window.opened), ['https://ollama.com/download'])
+  assert.equal(await text('#toasts'), '')
+  await page.evaluate(() => { window.opens = { opened: false, reason: 'consent-unavailable' } })
+  await click('Open download page')
+  await waitFor('#toasts', /could not be opened\. Copy its address/)
+  assert.deepEqual(await menu('This computer'), ['Check again'])
+})
+
+test('a server that something else started says where to stop it', async t => {
+  const { page, box, ollama, menu, click, waitFor, text, until } = await open(t, { computer: computer({ platform: 'linux', found: ['/etc/systemd/system/ollama.service'] }) })
+  await waitFor('.server', /Running/)
+  assert.deepEqual(await menu('This computer'), ['Check again', 'How to stop Ollama'])
+  await click('How to stop Ollama')
+  await waitFor('dialog', /runs as a service/)
+  assert.equal(await text('dialog code'), 'sudo systemctl stop ollama')
+  // A dialog makes everything behind it silent.
+  await click('Copy', 'dialog')
+  assert.equal(await text('dialog > .unseen'), 'Copied')
+  await page.evaluate(() => { document.execCommand = () => false })
+  await click('Copied', 'dialog')
+  assert.match(await text('dialog > .unseen'), /selected\. Copy it with the keyboard/)
+  await page.evaluate(() => { for (const name of ['.command button', '[aria-label="Close"]']) document.querySelector(`dialog ${name}`).click() })
+  await waitFor('#said', /selected\. Copy it with the keyboard/) // it closed before that was read out
+  await menu('This computer')
+  await click('How to stop Ollama', '[role="menu"]')
+  await picture(page, 'local-how-to-stop')
+  await readable(page, 'how to stop')
+  await named(page, 'how to stop')
+  await ollama.close()
+  await box.worker.state.refresh('local')
+  await until(async () => !await page.$('dialog'))
 })

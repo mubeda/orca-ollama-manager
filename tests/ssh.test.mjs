@@ -124,6 +124,20 @@ each('an Ollama that listens on its own machine only gives its models, and ten r
   assert.equal(far.stats.connections, 1)
 })
 
+test('a second window leaves the reading that goes on and its connection alone', async t => {
+  const { far, open, runs } = await behind(t, { timings: { ...FAST, checkMs: 60_000 } })
+  const answer = Promise.withResolvers()
+  far.behavior['/api/ps'] = { until: answer.promise }
+  const before = paths(far, '/api/ps')
+  await soon(() => paths(far, '/api/ps') > before)
+  const checks = paths(far, '/api/version')
+  open()
+  await wait(100)
+  answer.resolve()
+  await soon(() => paths(far, '/api/version') > checks)
+  assert.equal(runs().length, 1)
+})
+
 each('a pull and a load have a connection each, and all end with the worker within 2 s', async (t, client) => {
   const { worker, far, ask, alive } = await behind(t, { client, far: { models: [model('one')], behavior: { pull: RUNS, '/api/generate': SILENT } } })
   await ask('model.pull', { model: 'new' })
@@ -213,7 +227,7 @@ test('what was still in the pipe of an ended connection says nothing', async t =
   const request = get('/api/ps')
   await soon(() => paths(far, '/api/ps'))
   held.resolve()
-  await new Promise(setImmediate)
+  for (let i = 0; i < 20; i++) await new Promise(process.nextTick) // it is sent, and nothing is read yet
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300) // the answer arrives while nobody looks
   request.destroy()
   await wait(200)

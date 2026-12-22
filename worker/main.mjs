@@ -1,6 +1,7 @@
 import { LIMITS, OllamaError, cancelled, createClient, cutText } from './ollama.mjs'
+import { createLocal } from './local.mjs'
 import { openOperations } from './operations.mjs'
-import { InputError, openServers } from './servers.mjs'
+import { InputError, LOCAL_ID, openServers } from './servers.mjs'
 import { hostSuggestions } from './ssh-command.mjs'
 import { createSshConnection } from './ssh.mjs'
 import { TIMINGS, createState, unless } from './state.mjs'
@@ -32,7 +33,7 @@ function cutDetails({ capabilities, ...details }) {
   return { details: shown, cut: [...cut] }
 }
 
-export async function start(orca, { now, connect, tlsAgent = createTlsAgent, timings = TIMINGS, limits = LIMITS, localUrl, runOrca, ssh: { home, ...ssh } = {} } = {}) {
+export async function start(orca, { now, connect, tlsAgent = createTlsAgent, timings = TIMINGS, limits = LIMITS, localUrl, runOrca, computer, ssh: { home, ...ssh } = {} } = {}) {
   const report = error => {
     try { orca.log(error.stack) } catch {}
   }
@@ -74,7 +75,14 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
   }
   const noKeyStore = () => new OllamaError('timeout', 'This computer’s key store did not answer in time.')
   connect ??= async (server, link) => open(server, server.url && await unless(AbortSignal.timeout(limits.checkMs), servers.tokenFor(server.id, server.url), noKeyStore), link)
-  const state = createState({ servers, connect, now, timings, problem: () => [servers.problem(), operations.problem()].filter(Boolean).join(' ') || null, onError: report })
+  const [{ url, dest }] = servers.list()
+  const local = createLocal({
+    ...computer, localUrl: url, onChange: () => state.changed(), watched: () => state.pages() > 0,
+    async answers(signal) {
+      try { await (await state.clientFor(LOCAL_ID, dest)).version({ signal }) } catch (error) { return error.kind }
+    }
+  })
+  const state = createState({ servers, connect, local, now, timings, problem: () => [servers.problem(), operations.problem()].filter(Boolean).join(' ') || null, onError: report })
   const operations = await openOperations({ storage: orca.storage, servers, state, now, onError: report })
 
   // Nothing is sent to a destination that was changed meanwhile, and an answer from it is none.
@@ -92,6 +100,12 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
     state.connect(serverId) // also when it was selected already
   })
   handle('connect', at => during(at, () => state.check(at.serverId)))
+  for (const act of ['start', 'stop']) {
+    handle(`local.${act}`, async ({ which }) => {
+      await local[act](which)
+      await state.refresh(LOCAL_ID)
+    })
+  }
   handle('ssh.hosts', async () => ({ hosts: await hostSuggestions({ home }) }))
   handle('refresh', at => during(at, () => state.refresh(at.serverId, at.dest)))
   handle('server.test', (form, { signal }) => {
@@ -145,7 +159,7 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
       ended = true
       status.close()
       servers.close()
-      await Promise.all([operations.close(), state.close()])
+      await Promise.all([local.close(), operations.close(), state.close()])
     }
   }
 }

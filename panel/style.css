@@ -175,6 +175,7 @@ pre { max-height: 260px; margin: 0; padding: 9px 11px; overflow: auto; border: 1
 .hint { color: var(--quiet); font-size: 11.5px; overflow-wrap: anywhere; }
 .pad { padding: 4px 0 8px; }
 .notice { display: flex; gap: 8px; margin: 12px 12px 0; padding: 8px 10px; border-radius: var(--small); overflow-wrap: anywhere; }
+.section > .notice { margin: 0 0 12px; }
 .notice .icon { margin-top: 1px; }
 .notice.warn { background: color-mix(in srgb, var(--warn) 12%, var(--bg)); }
 .notice.bad { background: color-mix(in srgb, var(--bad) 12%, var(--bg)); }
@@ -182,6 +183,8 @@ pre { max-height: 260px; margin: 0; padding: 9px 11px; overflow: auto; border: 1
 .empty h3 { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
 .empty-icon { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 4px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); color: var(--quiet); }
 .empty-icon .icon { width: 19px; height: 19px; }
+.empty h4 { margin: 6px 0 0; font-size: 12px; font-weight: 600; }
+.empty pre { justify-self: stretch; max-height: 170px; text-align: left; }
 .empty.warn .empty-icon { color: var(--warn); }
 .empty.bad .empty-icon { color: var(--bad); }
 .reason { overflow-wrap: anywhere; max-height: 12em; overflow-y: auto; }
@@ -200,7 +203,7 @@ dialog::backdrop { background: var(--shade); }
 .dialog-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 10px 8px 10px 14px; border-bottom: 1px solid var(--line); background: var(--raised); }
 .dialog-head h2 { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 650; overflow-wrap: anywhere; }
 .dialog-body { padding: 14px; overflow-wrap: anywhere; }
-.dialog-body > p + .hint:not(:empty) { margin-top: 10px; }
+.dialog-body > p + :is(.hint:not(:empty), .command) { margin-top: 10px; }
 .dialog-foot, .form-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .dialog-foot { padding: 0 14px 14px; }
 .form { display: grid; gap: 14px; }

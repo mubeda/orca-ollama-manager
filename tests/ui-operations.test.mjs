@@ -250,17 +250,14 @@ async function interrupted(box) {
 test('Resume and two starts at once are each announced as started, once their rows are there', async t => {
   const box = await open(t, { local: { models: [model('one'), model('two')], behavior: { pull: HALF } } })
   await interrupted(box)
-  await box.page.evaluate(() => {
-    window.heard = []
-    new MutationObserver(() => window.heard.push(document.querySelector('#said').textContent.trim())).observe(document.querySelector('#said'), { subtree: true, childList: true, characterData: true })
-  })
+  await hear(box.page)
   const held = Promise.withResolvers()
   box.box.hold = (name, input) => name === 'list' && input.kind === 'operations' ? held.promise : undefined
   await box.click('Resume the pull of model-4 on This computer')
   for (const name of ['one', 'two']) await choose(box, name, 'Update')
   await box.until(() => pulls(box.ollama).length === 3)
   await wait(100)
-  assert.deepEqual(await box.page.evaluate(() => window.heard), [])
+  assert.deepEqual(await heard(box.page), [])
   box.box.hold = undefined
   held.resolve()
   await box.until(() => box.page.evaluate(() => ['the pull of model-4', 'the update of one', 'the update of two'].every(name => window.heard.join().includes(`Started: ${name} on This computer.`))))
@@ -712,10 +709,13 @@ test('the time that was sent stays chosen until the answer is there', async t =>
 
 const hear = page => page.evaluate(() => {
   window.heard = []
-  const node = document.querySelector('dialog [aria-live="polite"].hint') ?? document.querySelector('#said')
-  new MutationObserver(() => window.heard.push(node.textContent.trim())).observe(node, { subtree: true, childList: true, characterData: true })
+  const hint = document.querySelector('dialog [aria-live="polite"].hint')
+  new MutationObserver(changes => {
+    const node = hint ?? changes.map(({ target }) => target).find(node => node.matches?.('p.unseen:not([data-key])'))
+    if (node) window.heard.push(node.textContent.trim())
+  }).observe(hint ?? document.body, { subtree: true, childList: true, characterData: true })
 })
-const heard = page => page.evaluate(() => window.heard.filter(Boolean))
+const heard = page => page.evaluate(() => window.heard.filter(text => text && text !== 'This computer: Running.')) // the panel was only just opened
 
 test('the same refusal again is read out again', async t => {
   const box = await open(t)
@@ -735,6 +735,7 @@ test('an end is announced once, also when the answer to its start comes after it
   box.box.hold = name => name === 'model.pull' ? held.promise : undefined
   await pull(box, 'one')
   await box.until(async () => (await heard(box.page)).length)
+  await wait(1000) // what is said just before a dialog closes is said again
   held.resolve()
   await box.until(async () => await box.dialog() === '')
   await wait(100)

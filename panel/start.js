@@ -19,7 +19,10 @@ function render() {
 }
 
 app.on(render)
-app.on(followOperations)
+app.on(() => {
+  const news = [serverNews(), operationNews()].filter(Boolean).join(' ')
+  if (news) say(news)
+})
 render()
 const page = `${Date.now()} ${Math.random()}` // crypto.randomUUID is missing where Orca is served over plain http
 stayPresent(page)

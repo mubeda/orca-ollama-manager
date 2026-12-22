@@ -10,7 +10,7 @@ test('on first use This computer is listed and selected, and cannot be changed',
   await waitFor('.server', /This computer\s+Running\s*0\.40\.25\s*1 model/)
   assert.equal(await page.$$eval('.server', rows => rows.length), 1)
   assert.match(await text('.server:has([aria-current="true"])'), /This computer/)
-  assert.deepEqual(await menu('This computer'), ['Check again'])
+  assert.deepEqual(await menu('This computer'), ['Check again', 'How to stop Ollama'])
 })
 
 test('a server is added, changed, selected and removed', async t => {

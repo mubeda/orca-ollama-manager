@@ -182,6 +182,7 @@ pre { max-height: 260px; margin: 0; padding: 9px 11px; overflow: auto; border: 1
 .hint { color: var(--quiet); font-size: 11.5px; overflow-wrap: anywhere; }
 .pad { padding: 4px 0 8px; }
 .notice { display: flex; gap: 8px; margin: 12px 12px 0; padding: 8px 10px; border-radius: var(--small); overflow-wrap: anywhere; }
+.section > .notice { margin: 0 0 12px; }
 .notice .icon { margin-top: 1px; }
 .notice.warn { background: color-mix(in srgb, var(--warn) 12%, var(--bg)); }
 .notice.bad { background: color-mix(in srgb, var(--bad) 12%, var(--bg)); }
@@ -189,6 +190,8 @@ pre { max-height: 260px; margin: 0; padding: 9px 11px; overflow: auto; border: 1
 .empty h3 { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
 .empty-icon { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 4px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); color: var(--quiet); }
 .empty-icon .icon { width: 19px; height: 19px; }
+.empty h4 { margin: 6px 0 0; font-size: 12px; font-weight: 600; }
+.empty pre { justify-self: stretch; max-height: 170px; text-align: left; }
 .empty.warn .empty-icon { color: var(--warn); }
 .empty.bad .empty-icon { color: var(--bad); }
 .reason { overflow-wrap: anywhere; max-height: 12em; overflow-y: auto; }
@@ -207,7 +210,7 @@ dialog::backdrop { background: var(--shade); }
 .dialog-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 10px 8px 10px 14px; border-bottom: 1px solid var(--line); background: var(--raised); }
 .dialog-head h2 { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 650; overflow-wrap: anywhere; }
 .dialog-body { padding: 14px; overflow-wrap: anywhere; }
-.dialog-body > p + .hint:not(:empty) { margin-top: 10px; }
+.dialog-body > p + :is(.hint:not(:empty), .command) { margin-top: 10px; }
 .dialog-foot, .form-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .dialog-foot { padding: 0 14px 14px; }
 .form { display: grid; gap: 14px; }
@@ -282,21 +285,28 @@ const TEXT = {
     'not-connected': 'Not connected', 'sign-in': 'Sign-in needed', 'not-ollama': 'Not Ollama', 'too-old': 'Too old', 'not-checked': 'Not checked'
   },
   checking: name => `Checking ${name}…`, connect: 'Connect', connecting: 'Connecting…', copy: 'Copy', copied: 'Copied',
-  copyByHand: 'The command is selected. Copy it with the keyboard.',
+  copyByHand: 'The text is selected. Copy it with the keyboard.',
   asOf: time => `as of ${time}`,
   models: count => `${number(count)} ${count === 1 ? 'model' : 'models'}`,
   loaded: count => `${number(count)} in memory`,
   next: {
     token: 'Enter the access token of this server.',
     address: 'Check the address of this server.',
-    addressLocal: 'Another program may be using the address of Ollama. End it, start Ollama and try again.',
     update: 'Update Ollama on that computer, then try again.',
     certificate: 'The server needs a certificate that this computer trusts. A private authority has to be added to the trusted certificates of this computer.',
     retry: 'Check that the server is switched on and can be reached from this computer.',
-    start: 'Start Ollama on this computer, then try again.'
+    install: 'Install Ollama, then try again.'
   },
+  nextHere: { address: 'Another program may be using the address of Ollama. End it, start Ollama and try again.', retry: 'Wait a moment, then try again.' },
   nextOverSsh: { address: 'Check the Ollama port of this server.', retry: 'Check that Ollama runs on that computer and uses this port, then try again.' },
   enterToken: 'Enter token',
+  here: {
+    start: 'Start Ollama', starting: 'Starting…', stop: 'Stop Ollama', stopping: 'Stopping…', howToStop: 'How to stop Ollama',
+    download: 'Open download page', notOpened: 'The page could not be opened. Copy its address instead.', output: 'What Ollama printed last',
+    stopTitle: 'Stop Ollama on this computer?',
+    stopBody: running => `Programs that use it lose their connection, and the models leave the memory.${running.length ? ` This also ends ${running.join(', ')}.` : ''}`,
+    stopped: 'Ollama is stopped.'
+  },
   modelsTitle: 'Models', inMemory: 'In memory', noneInMemory: 'No model is in memory.',
   remote: 'Remote', details: 'Details', pull: 'Pull a model',
   filter: 'Filter models', sortBy: 'Sort by', sorts: { name: 'Name', size: 'Size', modified: 'Modified' },
@@ -397,7 +407,8 @@ const ICONS = {
   download: ['M12 4v11', 'm7 11 5 5 5-5', 'M5 20h14'],
   memory: ['M7 7h10v10H7z', 'M10 3v4', 'M14 3v4', 'M10 17v4', 'M14 17v4', 'M3 10h4', 'M3 14h4', 'M17 10h4', 'M17 14h4'],
   copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'],
-  power: ['M12 3v9', 'M6.500 7a8 8 0 1 0 11 0']
+  power: ['M12 3v9', 'M6.500 7a8 8 0 1 0 11 0'],
+  stop: ['M7 7h10v10H7z']
 }
 
 function icon(name) {
@@ -426,7 +437,7 @@ function commandLine(command) {
       const shown = event.currentTarget.parentElement
       const mark = value => {
         copied = value
-        morph(shown, commandLine(command))
+        for (const line of document.querySelectorAll('.command')) if (line.dataset.key === command) morph(line, commandLine(command))
       }
       getSelection().selectAllChildren(shown.querySelector('code'))
       if (!document.execCommand('copy')) return say(TEXT.copyByHand)
@@ -501,9 +512,11 @@ function openDialog({ title, body, actions, kind = 'dialog', message, holds }) {
   const dialog = el('dialog', { class: kind, 'aria-labelledby': `${id}-title`, role: message && 'alertdialog', 'aria-describedby': message && `${id}-text`, onkeydown: keepFocus },
     el('header', { class: 'dialog-head' }, el('h2', { id: `${id}-title` }, title), iconButton('close', TEXT.close, () => dialog.close())),
     el('div', { class: 'dialog-body' }, message && el('p', { id: `${id}-text`, 'aria-live': 'polite' }, message), body),
-    actions && el('footer', { class: 'dialog-foot' }, actions))
+    actions && el('footer', { class: 'dialog-foot' }, actions), el('p', { class: 'unseen', role: 'status' }))
   dialog.addEventListener('close', () => {
     dialog.remove()
+    const words = dialog.lastChild.textContent
+    if (words && Date.now() - saidAt < 1000) say(words) // nobody may have heard them before it closed
     // The browser gives the focus back to what had it, if that is still there.
     if (document.activeElement === document.body) (document.querySelector(`#app section[data-key="${part}"] button`) ?? document.querySelector('#app button')).focus()
   })
@@ -577,15 +590,19 @@ function toast(text, tone = 'good') {
   setTimeout(() => node.remove(), tone === 'good' ? 4000 : 10_000)
 }
 
-// For screen readers, when something changes elsewhere on the page.
+let saidAt = 0
+
+// For screen readers, when something changes elsewhere on the page. Behind a dialog they hear nothing.
 function say(text) {
-  const said = document.querySelector('#said')
+  saidAt = Date.now()
+  const said = [...document.querySelectorAll('p.unseen')].at(-1)
   said.textContent = said.textContent === text ? `${text}\u00a0` : text // the same text again would not be read out
 }
 
-const emptyState = ({ icon: name, tone = '', title, text, command, hint, actions }) => el('div', { class: `empty ${tone}` },
+const emptyState = ({ icon: name, tone = '', title, text, command, hint, output, actions }) => el('div', { class: `empty ${tone}` },
   el('span', { class: 'empty-icon' }, icon(name)), el('h3', {}, title),
   text && el('p', { class: 'reason' }, text), command && commandLine(command), hint && el('p', { class: 'hint' }, hint),
+  output && [el('h4', {}, TEXT.here.output), el('pre', { tabindex: '0', role: 'region', 'aria-label': TEXT.here.output }, output)],
   actions && el('div', { class: 'empty-actions' }, actions))
 
 // The worker
@@ -721,7 +738,7 @@ const isLocal = server => server.kind === 'local'
 const overSsh = server => server.kind === 'ssh'
 // An SSH server is only unchecked while it connects.
 const connecting = server => overSsh(server) && server.state === 'not-checked'
-const stateOf = server => connecting(server) ? TEXT.connecting : TEXT.states[server.state]
+const stateOf = server => connecting(server) ? TEXT.connecting : server.starting && server.state !== 'running' ? TEXT.here.starting : TEXT.states[server.state]
 const at = server => ({ serverId: server.id, dest: server.dest })
 // The list can be older than the state, which already names the server's new destination.
 const selectedServer = () => app.items('servers')?.find(({ id, dest }) => id === app.state.selected && dest === app.state.lists.models.dest)
@@ -759,7 +776,8 @@ function serverMenu(server) {
   // What comes of it is shown for the selected server only, and selecting one connects it.
   const items = connecting(server) ? [] : [server.next === 'connect' ? { label: TEXT.connect, icon: 'plug', run: () => run(server.id === app.state.selected ? 'connect' : 'select', at(server)) }
     : { label: TEXT.checkAgain, icon: 'refresh', run: () => refresh(server) }]
-  if (!isLocal(server)) {
+  if (isLocal(server)) items.push(...localMenu(server))
+  else {
     items.push(
       { label: TEXT.edit, icon: 'edit', run: () => openServerForm(latest(server)) },
       { label: TEXT.remove, icon: 'trash', danger: true, run: () => confirmRemove(latest(server)) }
@@ -799,20 +817,34 @@ function serverSection() {
 
 const skeleton = rows => el('div', { class: 'skeleton', 'aria-hidden': 'true' }, Array.from({ length: rows }, () => el('div', {})))
 
+let seen // what was last seen of the selected server
+
+// After every redraw: gives what became of the selected server.
+function serverNews() {
+  const server = selectedServer()
+  if (!server) return
+  const { id, name, state, starting, reason, note } = server
+  const words = [`${name}: ${stateOf(server)}.`, state === 'running' ? note : !starting && reason].filter(Boolean).join(' ')
+  const news = seen?.id === id && seen.words !== words ? words : undefined
+  seen = { id, words }
+  return news
+}
+
 // What the panel says about a server that cannot be used, and what to do next.
 function serverProblem(server) {
-  const { state, reason, command, next, name } = server
+  const { state, reason, command, next, name, starting, output } = server
   const actions = []
   const connects = connecting(server)
+  if (isLocal(server)) actions.push(...localActions(server))
   if (connects || next === 'connect') {
     actions.push(button(TEXT.connect, () => run('connect', at(server)), { icon: connects ? 'refresh' : 'plug', tone: 'primary', busy: connects, 'aria-busy': connects ? 'true' : undefined, 'data-key': 'connect' }))
   } else if (next === 'token') actions.push(button(TEXT.enterToken, () => openServerForm(server, 'token'), { icon: 'key', tone: 'primary', 'data-key': 'token' }))
   else if (['address', 'certificate'].includes(next) && !isLocal(server)) actions.push(button(TEXT.editServer, () => openServerForm(server), { icon: 'edit', 'data-key': 'edit' }))
-  if (!connects && next !== 'connect') actions.push(button(TEXT.tryAgain, () => refresh(server), { icon: 'refresh', busy: refreshing, 'data-key': 'again' }))
+  if (!connects && !starting && next !== 'connect') actions.push(button(TEXT.tryAgain, () => refresh(server), { icon: 'refresh', busy: refreshing, 'data-key': 'again' }))
   return emptyState({
     icon: { 'sign-in': 'key', 'not-running': 'power', 'not-installed': 'power' }[state] ?? 'plug', tone: TONES[state],
-    title: `${name}: ${stateOf(server)}`, text: reason, command,
-    hint: (overSsh(server) && TEXT.nextOverSsh[next]) || (next === 'address' && isLocal(server) ? TEXT.next.addressLocal : TEXT.next[next]), actions
+    title: `${name}: ${stateOf(server)}`, actions,
+    ...!starting && { text: reason, command, output, hint: (overSsh(server) && TEXT.nextOverSsh[next]) || (isLocal(server) && TEXT.nextHere[next]) || TEXT.next[next] }
   })
 }
 
@@ -821,7 +853,7 @@ function serverContent() {
   if (!server) return skeleton(3)
   return el('section', { class: 'section', tabindex: '-1', 'data-key': `content ${server.id} ${server.dest}`, 'aria-label': server.name },
     server.state === 'not-checked' && !connecting(server) ? [el('p', { class: 'hint pad' }, TEXT.checking(server.name)), skeleton(3)]
-      : server.state === 'running' ? runningContent(server) : [serverProblem(server), app.items('memory') && app.head('memory').total > 0 && memorySection()])
+      : server.state === 'running' ? [server.note && notice(server.note), runningContent(server)] : [serverProblem(server), app.items('memory') && app.head('memory').total > 0 && memorySection()])
 }
 
 function confirmRemove(server) {
@@ -1241,17 +1273,18 @@ async function begin(name, input) {
   return answer
 }
 
-// After every redraw: says what started and ended, and brings what was asked for into view.
-function followOperations() {
+// After every redraw: gives what started and ended, and brings what was asked for into view.
+function operationNews() {
   const all = app.items('operations') ?? []
   const asked = all.filter(op => started.some(({ id, startedAt }) => id === op.id && startedAt === op.startedAt))
   started = started.filter(({ id, startedAt }) => !all.some(op => op.id === id && op.startedAt >= startedAt))
   const run = ({ id, startedAt }) => `${id} ${startedAt}`
   const news = all.filter(op => op.state === 'running' ? asked.includes(op) : !told.has(run(op)) && (asked.includes(op) || lastStates.get(op.id) === 'running'))
   for (const op of news) if (op.state !== 'running') told.add(run(op))
-  if (news.length) say(news.map(op => op.state === 'running' ? TEXT.started(operationName(op)) : TEXT.ended(operationName(op), operationState(op))).join(' '))
+  const words = news.map(op => op.state === 'running' ? TEXT.started(operationName(op)) : TEXT.ended(operationName(op), operationState(op))).join(' ')
   for (const { id, state } of all) lastStates.set(id, state)
   if (asked.length) document.querySelector(`[data-key="${asked[0].id}"]`)?.scrollIntoView({ block: 'nearest' })
+  return words
 }
 
 // A form that starts an operation on the selected server. `ask` draws what it asks for, `input` reads it.
@@ -1368,6 +1401,57 @@ modelActions.add(model => [
   { label: TEXT.delete, icon: 'trash', danger: true, run: () => askDelete(model) }
 ])
 
+// Starting and stopping Ollama on this computer.
+
+const start = { label: TEXT.here.start, icon: 'power', run: () => run('local.start', {}) }
+
+const localMenu = ({ next, starting, stop, stopHint }) => [
+  next === 'start' && !starting && start,
+  stop && { label: TEXT.here.stop, icon: 'stop', danger: true, run: confirmStop },
+  stopHint && { label: TEXT.here.howToStop, icon: 'info', run: () => showStopHint(stopHint) }
+].filter(Boolean)
+
+const localActions = ({ next, starting, stop, command }) => [
+  (starting || next === 'start') && button(starting ? TEXT.here.starting : start.label, start.run, { icon: starting ? 'refresh' : start.icon, tone: 'primary', busy: starting, 'aria-busy': starting ? 'true' : undefined, 'data-key': 'start' }),
+  next === 'install' && button(TEXT.here.download, () => openPage(command), { icon: 'download', tone: 'primary', 'data-key': 'install' }),
+  stop && button(TEXT.here.stop, confirmStop, { icon: 'stop', 'data-key': 'stop' })
+].filter(Boolean)
+
+// Orca asks the person first, and does this in its desktop app only.
+async function openPage(url) {
+  const { opened, reason } = await orca.shell.openExternal(url).catch(() => ({ opened: false }))
+  if (!opened && reason !== 'cancelled') toast(TEXT.here.notOpened, 'bad')
+}
+
+const here = () => app.items('servers')?.find(isLocal)
+
+function confirmStop() {
+  const which = here().stop
+  let busy = false
+  const words = () => TEXT.here.stopBody((app.items('operations') ?? []).filter(op => op.state === 'running' && op.serverId === here()?.id).map(operationName))
+  const message = document.createTextNode(words())
+  const cancel = button(TEXT.cancel, () => dialog.close())
+  const stop = button(TEXT.here.stop, async () => {
+    if (busy) return
+    busy = true
+    stop.setAttribute('aria-disabled', 'true')
+    stop.querySelector('span').textContent = TEXT.here.stopping
+    const answer = await act('local.stop', { which })
+    dialog.close()
+    toast(answer.ok ? TEXT.here.stopped : answer.error.message, answer.ok ? 'good' : 'bad')
+  }, { icon: 'stop', tone: 'danger' })
+  const dialog = openDialog({
+    title: TEXT.here.stopTitle, message, actions: [cancel, stop],
+    holds() {
+      if (!busy && message.data !== words()) message.data = words() // an operation can start or end meanwhile
+      return busy || here()?.stop === which
+    }
+  })
+  cancel.focus()
+}
+
+const showStopHint = ({ text, command }) => openDialog({ title: TEXT.here.howToStop, body: [el('p', {}, text), command && commandLine(command)], holds: () => Boolean(here()?.stopHint) })
+
 const root = document.querySelector('#app')
 
 function render() {
@@ -1389,7 +1473,10 @@ function render() {
 }
 
 app.on(render)
-app.on(followOperations)
+app.on(() => {
+  const news = [serverNews(), operationNews()].filter(Boolean).join(' ')
+  if (news) say(news)
+})
 render()
 const page = `${Date.now()} ${Math.random()}` // crypto.randomUUID is missing where Orca is served over plain http
 stayPresent(page)

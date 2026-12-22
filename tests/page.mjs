@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import puppeteer from 'puppeteer-core'
 import { start } from '../worker/main.mjs'
 import { fakeOrca } from './fake-orca.mjs'
+import { NO_START } from './fake-ollama-command.mjs'
 import { NO_SSH } from './fake-ssh.mjs'
 
 const SHOW = process.argv.includes('--show')
@@ -48,7 +49,7 @@ export async function openPage({ width = 320, height = 720, theme = 'dark', orca
   await page.setViewport({ width, height })
   await page.emulateTimezone('UTC')
   await (await page.createCDPSession()).send('Emulation.setLocaleOverride', { locale: 'en-US' })
-  const box = { page, orca, worker: await start(orca, { ssh: NO_SSH, ...deps }), requests: [], outside: [], errors: [], hold: undefined }
+  const box = { page, orca, worker: await start(orca, { ssh: NO_SSH, computer: NO_START, ...deps }), requests: [], outside: [], errors: [], hold: undefined }
   let life = new AbortController()
 
   page.on('pageerror', error => box.errors.push(error.message))
@@ -70,7 +71,8 @@ export async function openPage({ width = 320, height = 720, theme = 'dark', orca
           if (code) throw Object.assign(new Error(code), { code })
           return value
         }
-      }
+      },
+      shell: { openExternal: async url => { (window.opened ??= []).push(url); return window.opens ?? { opened: true } } }
     }
     window.setTheme = name => {
       const { classList, style } = document.documentElement
