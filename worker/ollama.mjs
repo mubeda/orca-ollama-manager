@@ -122,7 +122,7 @@ export function createClient({ base, agent, token, limits = LIMITS }) {
   function connection(role) {
     const pool = agent(role)
     const running = new Set()
-    let free = Promise.resolve()
+    const queue = { free: Promise.resolve() }
     let closed = false
 
     function send(options, released) {
@@ -239,18 +239,26 @@ export function createClient({ base, agent, token, limits = LIMITS }) {
       })
     }
 
-    function request(options) {
+    function request({ line = queue, ...options }) {
       const { signal } = options
       return new Promise((resolve, reject) => {
         const give = () => reject(cancelled())
         if (closed || signal?.aborted) return give()
         signal?.addEventListener('abort', give, { once: true })
-        free = free.then(() => new Promise(released => {
+        line.free = line.free.then(() => new Promise(released => {
           signal?.removeEventListener('abort', give)
           if (closed || signal?.aborted) { give(); return released() }
           send(options, released).then(resolve, reject)
         }))
       })
+    }
+
+    // Gives `work` one turn for several requests, so that no other comes between them. They pass its `line` on.
+    async function together(work) {
+      const line = { free: queue.free }
+      const { promise, resolve } = Promise.withResolvers()
+      queue.free = promise
+      try { return await work(line) } finally { line.free.then(resolve) }
     }
 
     async function json(options) {
@@ -275,8 +283,9 @@ export function createClient({ base, agent, token, limits = LIMITS }) {
       post,
       generate,
       request,
-      async tags({ signal } = {}) {
-        const { models } = await json({ method: 'GET', path: '/api/tags', signal })
+      together,
+      async tags({ signal, line } = {}) {
+        const { models } = await json({ method: 'GET', path: '/api/tags', signal, line })
         return usable(models, m => {
           const details = object(m.details)
           return {
@@ -317,6 +326,10 @@ export function createClient({ base, agent, token, limits = LIMITS }) {
       return version
     },
     tags: shared.tags,
+    together: shared.together,
+    async remove(model, { signal, line } = {}) {
+      await shared.json({ method: 'DELETE', path: '/api/delete', body: { model }, ms: limits.requestMs, signal, line })
+    },
     async ps({ signal } = {}) {
       const { models } = await shared.json({ method: 'GET', path: '/api/ps', signal })
       return usable(models, m => {
@@ -343,16 +356,13 @@ export function createClient({ base, agent, token, limits = LIMITS }) {
       await shared.generate({ model, keep_alive: 0 }, { signal })
     },
     own() {
-      const { tags, json, post, generate, request, seal, close } = connection('own')
+      const { tags, post, generate, request, seal, close } = connection('own')
       return {
         tags,
         seal,
         close,
         pull: (model, { signal, onEvent, silenceMs = limits.longMs } = {}) =>
           request({ method: 'POST', path: '/api/pull', body: { model, stream: true }, silenceMs, onLine: event => onEvent?.(event), signal }),
-        async remove(model, { signal } = {}) {
-          await json({ method: 'DELETE', path: '/api/delete', body: { model }, ms: limits.requestMs, signal })
-        },
         async load(model, { signal, keepAlive } = {}) {
           const end = Date.now() + limits.longMs
           const body = { model, ...keepAlive != null && { keep_alive: keepAlive } }

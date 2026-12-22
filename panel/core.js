@@ -33,15 +33,20 @@ const TEXT = {
   modelsFailed: 'The models cannot be read', detailsFailed: 'The details cannot be read', modelGone: 'This model is no longer installed',
   detailsShown: 'The details are shown.',
   operations: 'Operations', clearEnded: 'Clear ended', resume: 'Resume', dismiss: 'Dismiss',
-  update: 'Update', delete: 'Delete',
-  operation: { pull: (model, server) => `the pull of ${model} on ${server}`, update: (model, server) => `the update of ${model} on ${server}` },
-  runs: { pull: 'Pulling', update: 'Updating' },
+  update: 'Update', delete: 'Delete', load: 'Load', unload: 'Unload', loading: 'Loading…',
+  operation: { pull: (model, server) => `the pull of ${model} on ${server}`, update: (model, server) => `the update of ${model} on ${server}`, load: (model, server) => `the loading of ${model} on ${server}` },
+  runs: { pull: 'Pulling', update: 'Updating', load: 'Loading' },
   ends: { done: 'Done', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted' },
-  results: { current: 'Already up to date', updated: 'Updated', unknown: 'Download complete, change could not be verified' },
+  results: { current: 'Already up to date', updated: 'Updated', unknown: 'Download complete, change could not be verified', loaded: 'Loaded' },
   started: name => `Started: ${name}.`, ended: (name, state) => `${state}: ${name}.`,
   bytesOf: (completed, total) => `${completed} of ${total}`,
   showMore: count => `Show ${number(count)} more`, showFewer: 'Show fewer',
   pullForm: { title: server => `Pull a model to ${server}`, model: 'Model', hint: 'A name from ollama.com/library, for example gemma3:4b.', start: 'Pull', starting: 'Starting…' },
+  loadForm: {
+    title: name => `Load ${name}`, legend: 'Keep it in memory', start: 'Load', starting: 'Starting…', hint: 'The time starts again each time the model is used.',
+    times: [[null, 'For the server’s own time'], ['5m', 'For 5 minutes'], ['30m', 'For 30 minutes'], ['1h', 'For 1 hour'], [-1, 'Until it is unloaded']]
+  },
+  unloading: name => `${name} is being unloaded.`,
   deleteForm: {
     title: name => `Delete ${name}?`,
     body: (name, size, server) => `${name}${size ? ` (${size})` : ''} is deleted from ${server}. To use it again, it has to be pulled again.`,
@@ -115,6 +120,7 @@ const ICONS = {
   sort: ['M7 5v14', 'm4 16 3 3 3-3', 'M13 6h7', 'M13 11h5', 'M13 16h3'],
   box: ['m12 3 8 4.500v9L12 21l-8-4.500v-9z', 'm4 7.500 8 4.500 8-4.500', 'M12 12v9'],
   download: ['M12 4v11', 'm7 11 5 5 5-5', 'M5 20h14'],
+  memory: ['M7 7h10v10H7z', 'M10 3v4', 'M14 3v4', 'M10 17v4', 'M14 17v4', 'M3 10h4', 'M3 14h4', 'M17 10h4', 'M17 14h4'],
   power: ['M12 3v9', 'M6.500 7a8 8 0 1 0 11 0']
 }
 

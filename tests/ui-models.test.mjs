@@ -324,10 +324,10 @@ test('models in memory, one without a time limit', async t => {
   loaded('only-gpu', { size: 0, expires_at: '2318-01-01T00:00:00Z' })
   await waitFor('[data-key="memory"]', /In memory\s+4/)
   const rows = await texts(box, 'memory')
-  assert.match(rows[0], /^gemma3:4b 6 GB .*3 GB in GPU memory \(50%\).*8,192 tokens.*Until unloaded$/)
-  assert.match(rows[1], /Unloads in 5 min$/)
+  assert.match(rows[0], /^gemma3:4b 6 GB .*3 GB in GPU memory \(50%\).*8,192 tokens.*Until unloaded Unload$/)
+  assert.match(rows[1], /Unloads in 5 min Unload$/)
   assert.match(rows[3], /^only-gpu 3 GB in GPU memory 8,192 tokens/)
-  assert.match(rows[2], /0 B in GPU memory \(0%\).*Unloads in under a minute$/)
+  assert.match(rows[2], /0 B in GPU memory \(0%\).*Unloads in under a minute Unload$/)
   await waitFor('.server', /4 in memory/)
   ollama.behavior['/api/ps'] = { status: 500, body: { error: 'no memory' } }
   await waitFor('[data-key="memory"]', /In memory\s+4\s+Out of date, read at \d.* no memory\s+gemma3:4b/)

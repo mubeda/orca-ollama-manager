@@ -129,6 +129,7 @@ main { flex: 1; min-height: 0; overflow: hidden auto; padding-bottom: 16px; }
 .select option { background: var(--card); color: var(--text); }
 .model { display: flex; align-items: center; gap: 2px; padding-right: 4px; border-radius: var(--radius); content-visibility: auto; contain-intrinsic-height: auto 44px; }
 .model-main { flex: 1; min-width: 0; display: grid; gap: 1px; padding: 6px 4px 6px 9px; border: 0; border-radius: var(--radius); background: none; text-align: left; }
+.model > .button { margin-right: 4px; }
 button.model-main { cursor: pointer; touch-action: manipulation; }
 .model-main:focus-visible { outline-offset: -2px; }
 .model-name { font-weight: 600; overflow-wrap: anywhere; }
@@ -211,6 +212,11 @@ dialog::backdrop { background: var(--shade); }
 }
 .field input:focus-visible { outline-offset: -1px; }
 .field input[aria-invalid] { border-color: var(--bad); }
+fieldset.field { margin: 0; padding: 0; border: 0; }
+.field legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+.field .choice { display: flex; align-items: center; gap: 8px; min-height: 26px; font-weight: 400; cursor: pointer; }
+.field .choice input { width: 15px; height: 15px; margin: 0; accent-color: var(--blue); cursor: pointer; }
+.field .choice input:focus-visible { outline-offset: 2px; }
 .hint.warn { color: var(--warn); }
 .hint.error { color: var(--bad); font-weight: 550; }
 .saved { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 5px 5px 9px; border: 1px solid var(--line); border-radius: var(--small); background: var(--raised); }
@@ -284,15 +290,20 @@ const TEXT = {
   modelsFailed: 'The models cannot be read', detailsFailed: 'The details cannot be read', modelGone: 'This model is no longer installed',
   detailsShown: 'The details are shown.',
   operations: 'Operations', clearEnded: 'Clear ended', resume: 'Resume', dismiss: 'Dismiss',
-  update: 'Update', delete: 'Delete',
-  operation: { pull: (model, server) => `the pull of ${model} on ${server}`, update: (model, server) => `the update of ${model} on ${server}` },
-  runs: { pull: 'Pulling', update: 'Updating' },
+  update: 'Update', delete: 'Delete', load: 'Load', unload: 'Unload', loading: 'Loading…',
+  operation: { pull: (model, server) => `the pull of ${model} on ${server}`, update: (model, server) => `the update of ${model} on ${server}`, load: (model, server) => `the loading of ${model} on ${server}` },
+  runs: { pull: 'Pulling', update: 'Updating', load: 'Loading' },
   ends: { done: 'Done', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted' },
-  results: { current: 'Already up to date', updated: 'Updated', unknown: 'Download complete, change could not be verified' },
+  results: { current: 'Already up to date', updated: 'Updated', unknown: 'Download complete, change could not be verified', loaded: 'Loaded' },
   started: name => `Started: ${name}.`, ended: (name, state) => `${state}: ${name}.`,
   bytesOf: (completed, total) => `${completed} of ${total}`,
   showMore: count => `Show ${number(count)} more`, showFewer: 'Show fewer',
   pullForm: { title: server => `Pull a model to ${server}`, model: 'Model', hint: 'A name from ollama.com/library, for example gemma3:4b.', start: 'Pull', starting: 'Starting…' },
+  loadForm: {
+    title: name => `Load ${name}`, legend: 'Keep it in memory', start: 'Load', starting: 'Starting…', hint: 'The time starts again each time the model is used.',
+    times: [[null, 'For the server’s own time'], ['5m', 'For 5 minutes'], ['30m', 'For 30 minutes'], ['1h', 'For 1 hour'], [-1, 'Until it is unloaded']]
+  },
+  unloading: name => `${name} is being unloaded.`,
   deleteForm: {
     title: name => `Delete ${name}?`,
     body: (name, size, server) => `${name}${size ? ` (${size})` : ''} is deleted from ${server}. To use it again, it has to be pulled again.`,
@@ -366,6 +377,7 @@ const ICONS = {
   sort: ['M7 5v14', 'm4 16 3 3 3-3', 'M13 6h7', 'M13 11h5', 'M13 16h3'],
   box: ['m12 3 8 4.500v9L12 21l-8-4.500v-9z', 'm4 7.500 8 4.500 8-4.500', 'M12 12v9'],
   download: ['M12 4v11', 'm7 11 5 5 5-5', 'M5 20h14'],
+  memory: ['M7 7h10v10H7z', 'M10 3v4', 'M14 3v4', 'M10 17v4', 'M14 17v4', 'M3 10h4', 'M3 14h4', 'M17 10h4', 'M17 14h4'],
   power: ['M12 3v9', 'M6.500 7a8 8 0 1 0 11 0']
 }
 
@@ -955,11 +967,18 @@ const meta = facts => el('span', { class: 'meta' }, facts.filter(Boolean).map(fa
 function modelRow(model) {
   const { name, size, parameters, quantization, family, modified, remote } = model
   const date = Date.parse(modified) // the year 1 when the server does not know
+  const loading = loadingOn(model)
+  const labels = () => modelActions(model).map(({ label }) => label).join()
+  const open = ({ currentTarget }) => {
+    const offered = labels()
+    openMenu(currentTarget, modelActions(model), () => labels() === offered)
+  }
   return el('li', { class: 'model', 'data-key': name },
     el('button', { type: 'button', class: 'model-main', onclick: () => openDetails(model) },
       el('span', { class: 'model-name' }, name, remote && el('span', { class: 'badge' }, TEXT.remote)),
-      meta([size && !remote && bytes(size), parameters, quantization, family, date >= 0 && new Date(date).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })])),
-    iconButton('more', TEXT.actionsOf(name), event => openMenu(event.currentTarget, modelActions(model)), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }))
+      meta([loading && TEXT.loading, size && !remote && bytes(size), parameters, quantization, family, date >= 0 && new Date(date).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })])),
+    loading && cancelLoading(loading),
+    iconButton('more', TEXT.actionsOf(name), open, { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }))
 }
 
 function untilUnload(expires) {
@@ -969,10 +988,15 @@ function untilUnload(expires) {
   return minutes < 1 ? TEXT.unloadsSoon : TEXT.unloadsIn(Math.ceil(minutes))
 }
 
-const memoryRow = ({ name, size, vram, context, expires }) => el('li', { class: 'model', 'data-key': name },
-  el('div', { class: 'model-main' },
-    el('span', { class: 'model-name' }, name),
-    meta([size && bytes(size), vram !== undefined && TEXT.onGpu(bytes(vram), size > 0 ? Math.round(vram / size * 100) : undefined), context && TEXT.context(context), untilUnload(expires)])))
+function memoryRow(model) {
+  const { name, size, vram, context, expires } = model
+  const loading = loadingOn(model)
+  return el('li', { class: 'model', 'data-key': name },
+    el('div', { class: 'model-main' },
+      el('span', { class: 'model-name' }, name),
+      meta([loading && TEXT.loading, size && bytes(size), vram !== undefined && TEXT.onGpu(bytes(vram), size > 0 ? Math.round(vram / size * 100) : undefined), context && TEXT.context(context), !loading && untilUnload(expires)])),
+    loading ? cancelLoading(loading) : selectedServer().state === 'running' && button(TEXT.unload, () => unload(name), { tone: 'small', 'data-key': 'unload', 'aria-label': `${TEXT.unload} ${name}` }))
+}
 
 // When a list was read, if that is no longer now, and what is wrong with it.
 function listNote({ stale, readAt, note }) {
@@ -992,9 +1016,10 @@ function memorySection() {
 let made = {} // what the rows on the page were made from, because 2,000 of them take a while
 
 function modelRows(items) {
-  const same = made.items === items && made.filter === filter && made.sort === sort && document.querySelector(`[data-made="${made.id}"]`)
+  const loads = app.items('operations')?.filter(({ kind, state }) => kind === 'load' && state === 'running').map(({ id }) => id).join()
+  const same = made.items === items && made.filter === filter && made.sort === sort && made.loads === loads && document.querySelector(`[data-made="${made.id}"]`)
   if (same) return el('div', { 'data-key': 'rows', 'data-made': made.id })
-  made = { items, filter, sort, id: ++ids }
+  made = { items, filter, sort, loads, id: ++ids }
   const wanted = filter.trim().toLowerCase()
   const shown = items.filter(({ name }) => name.toLowerCase().includes(wanted)).sort(SORTS[sort])
   return el('div', { 'data-key': 'rows', 'data-made': made.id },
@@ -1067,15 +1092,19 @@ const FEW = 4
 let showAll = false
 let started = [] // what was asked for and is not in the list yet. Resume keeps the id, so the time tells the runs apart.
 const lastStates = new Map()
+const told = new Set() // the runs whose end was said
+
+// What answers there is no Ollama that can be used, so nothing is offered for its models.
+const unusable = id => ['not-ollama', 'too-old'].includes(app.items('servers')?.find(server => server.id === id)?.state)
 
 const operationName = ({ kind, model, serverName }) => TEXT.operation[kind](model, serverName)
 const operationState = ({ kind, state, result }) => state === 'running' ? TEXT.runs[kind] : TEXT.results[result] ?? TEXT.ends[state]
 
 function operationRow(op) {
-  const { id, model, serverName, state, reason, resumable, endedAt } = op
+  const { id, kind, model, serverId, serverName, state, reason, resumable, endedAt } = op
   const { status, completed, total, percent } = app.items('running')?.find(one => one.id === id) ?? {}
   const running = state === 'running'
-  const [mark, tone] = MARKS[state]
+  const [mark, tone] = running && kind === 'load' ? ['memory', ''] : MARKS[state]
   const name = operationName(op)
   const does = (request, label, how) => ({ 'data-key': label, 'aria-label': `${label} ${name}`, onclick: () => run(`operation.${request}`, { id }, how) })
   return el('li', { class: 'operation', 'data-key': id },
@@ -1084,7 +1113,7 @@ function operationRow(op) {
       el('div', { class: 'operation-head' },
         el('span', { class: 'model-name' }, model),
         running && button(TEXT.cancel, undefined, { tone: 'small', ...does('cancel', TEXT.cancel) }),
-        resumable && button(TEXT.resume, undefined, { tone: 'small', ...does('resume', TEXT.resume, begin) }),
+        resumable && !unusable(serverId) && button(TEXT.resume, undefined, { tone: 'small', ...does('resume', TEXT.resume, begin) }),
         !running && iconButton('close', TEXT.dismiss, undefined, { ...does('dismiss', TEXT.dismiss), title: TEXT.dismiss })),
       meta([
         el('span', { class: tone }, operationState(op)), serverName, !running && time(endedAt),
@@ -1122,48 +1151,59 @@ async function begin(name, input) {
 function followOperations() {
   const all = app.items('operations') ?? []
   const asked = all.filter(op => started.some(({ id, startedAt }) => id === op.id && startedAt === op.startedAt))
-  started = started.filter(({ id }) => !asked.some(op => op.id === id))
-  const news = all.filter(op => asked.includes(op) || (op.state !== 'running' && lastStates.get(op.id) === 'running'))
+  started = started.filter(({ id, startedAt }) => !all.some(op => op.id === id && op.startedAt >= startedAt))
+  const run = ({ id, startedAt }) => `${id} ${startedAt}`
+  const news = all.filter(op => op.state === 'running' ? asked.includes(op) : !told.has(run(op)) && (asked.includes(op) || lastStates.get(op.id) === 'running'))
+  for (const op of news) if (op.state !== 'running') told.add(run(op))
   if (news.length) say(news.map(op => op.state === 'running' ? TEXT.started(operationName(op)) : TEXT.ended(operationName(op), operationState(op))).join(' '))
   for (const { id, state } of all) lastStates.set(id, state)
   if (asked.length) document.querySelector(`[data-key="${asked[0].id}"]`)?.scrollIntoView({ block: 'nearest' })
 }
 
-function openPull() {
+// A form that starts an operation on the selected server. `ask` draws what it asks for, `input` reads it.
+function openStart(request, texts, { title, symbol, ask, input }) {
   const server = selectedServer()
-  const texts = TEXT.pullForm
-  const id = `pull-${++ids}`
+  const id = `start-${++ids}`
   let busy = false
   let error
 
-  const draw = () => el('form', { class: 'form', novalidate: true, onsubmit: send },
-    el('div', { class: 'field' },
-      el('label', { for: id }, texts.model),
-      el('input', {
-        id, name: 'model', type: 'text', maxlength: 1000, required: true, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', readonly: busy,
-        'aria-describedby': `${id}-hint`, 'aria-invalid': error ? 'true' : undefined, oninput() { error = undefined; morph(form, draw()) }
-      }),
-      el('p', { id: `${id}-hint`, class: error ? 'hint error' : 'hint', 'aria-live': 'polite' }, error ?? texts.hint)),
-    el('footer', { class: 'form-foot' }, button(busy ? texts.starting : texts.start, undefined, { icon: 'download', tone: 'primary', busy, type: 'submit' })))
+  const draw = () => el('form', { class: 'form', novalidate: true, onsubmit: send, oninput() { error = undefined; morph(form, draw()) } },
+    ask(el('p', { id, class: error ? 'hint error' : 'hint', 'aria-live': 'polite' }, error ?? texts.hint),
+      { 'aria-describedby': id, 'aria-invalid': error ? 'true' : undefined, readonly: busy }, busy),
+    el('footer', { class: 'form-foot' }, button(busy ? texts.starting : texts.start, undefined, { icon: symbol, tone: 'primary', busy, type: 'submit' })))
 
   async function send(event) {
     event.preventDefault()
     if (busy) return
     busy = true
+    error &&= '\u00a0' // the same words again would not be read out
     morph(form, draw())
-    const answer = await begin('model.pull', { ...at(server), model: form.elements.model.value })
+    const answer = await begin(request, { ...at(server), ...input(form.elements) })
     busy = false
     if (answer.ok) return dialog.close()
     if (!dialog.open) return toast(answer.error.message, 'bad')
     error = answer.error.message
     morph(form, draw())
-    form.elements.model.focus()
+    focus()
   }
 
   const form = draw()
-  const dialog = openDialog({ title: texts.title(server.name), body: form, holds: () => !app.items('servers') || Boolean(latest(server)) })
-  form.elements.model.focus()
+  const focus = () => form.querySelector('input:checked, input:not([type="radio"])').focus()
+  const dialog = openDialog({ title, body: form, holds: () => !app.items('servers') || (Boolean(latest(server)) && !unusable(server.id)) })
+  focus()
 }
+
+const openPull = (texts = TEXT.pullForm) => openStart('model.pull', texts, {
+  title: texts.title(selectedServer().name), symbol: 'download', input: ({ model }) => ({ model: model.value }),
+  ask: (hint, props) => el('div', { class: 'field' }, el('label', { for: 'pull-model' }, texts.model),
+    el('input', { id: 'pull-model', name: 'model', type: 'text', maxlength: 1000, required: true, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', ...props }), hint)
+})
+
+const openLoad = (model, texts = TEXT.loadForm) => openStart('model.load', texts, {
+  title: texts.title(model.name), symbol: 'memory', input: ({ time }) => ({ model: model.name, keepAlive: texts.times[time.value][0] }),
+  ask: (hint, _, busy) => el('fieldset', { class: 'field', 'aria-describedby': hint.id, 'aria-disabled': busy ? 'true' : undefined, onclick: event => { if (busy) event.preventDefault() } }, el('legend', {}, texts.legend),
+    texts.times.map(([, label], i) => el('label', { class: 'choice' }, el('input', { type: 'radio', name: 'time', value: i, checked: i === 0 }), label)), hint)
+})
 
 // Asks before a model is deleted, and asks again when the model or its server is no longer what it asked about.
 function openDelete({ name, size, digest, remote }) {
@@ -1200,14 +1240,31 @@ function openDelete({ name, size, digest, remote }) {
   const ask = () => button(TEXT.delete, send, { icon: 'trash', tone: 'danger' })
   const cancel = button(TEXT.cancel, () => dialog.close())
   let confirm = ask()
-  const dialog = openDialog({ title: texts.title(name), message, body: note, actions: [cancel, confirm] })
+  const dialog = openDialog({ title: texts.title(name), message, body: note, actions: [cancel, confirm], holds: () => !unusable(serverId) })
   cancel.focus()
 }
 
-const runningOn = name => app.items('operations')?.find(({ state, model, serverId }) => state === 'running' && model === name && serverId === app.state.selected)
+const cancelLoading = op => button(TEXT.cancel, () => run('operation.cancel', { id: op.id }), { tone: 'small', 'data-key': 'cancel', 'aria-label': `${TEXT.cancel} ${operationName(op)}` })
+
+async function unload(name) {
+  const { ok, error } = await act('model.unload', { ...at(selectedServer()), model: name })
+  toast(ok ? TEXT.unloading(name) : error.message, ok ? 'good' : 'bad')
+}
+
+modelActions.add(model => model.remote || loadingOn(model) ? [] : [
+  { label: TEXT.load, icon: 'memory', run: () => openLoad(model) },
+  ...app.items('memory')?.some(({ is }) => is === model.is) ? [{ label: TEXT.unload, icon: 'close', run: () => unload(model.name) }] : []
+])
+// `is` is the same for all names of a model.
+const runningOn = model => app.items('operations')?.find(({ state, is, serverId }) => state === 'running' && is === model.is && serverId === app.state.selected)
+
+function loadingOn(model) {
+  const running = runningOn(model)
+  return running?.kind === 'load' ? running : undefined
+}
 
 function askDelete(model) {
-  const running = runningOn(model.name)
+  const running = runningOn(model)
   if (running) toast(TEXT.deleteForm.waits(operationName(running)), 'bad')
   else openDelete(model)
 }

@@ -653,8 +653,9 @@ test('the manifest asks for nothing of a project', () => {
 test('Refresh reads everything again and checks the other servers', async t => {
   const { page, ollama } = await setup(t, { timings: { ...FAST, memoryMs: 60_000, checkMs: 60_000 } })
   const other = await another(t)
-  await add(page, { address: other.url })
-  await until(() => paths(other, '/api/ps') === 1 && paths(ollama, '/api/ps') === 1)
+  const { id } = await add(page, { address: other.url })
+  for (const each of [id, LOCAL_ID]) await page.server(({ installed }) => installed !== null, each) // the first checks are over
+  await wait(20)
   ollama.models.push(model('new'))
   assert.ok((await page.ask('refresh', { serverId: LOCAL_ID, dest: LOCAL_ID })).ok)
   assert.deepEqual((await page.list('models')).map(m => m.name), ['new'])

@@ -24,11 +24,18 @@ const meta = facts => el('span', { class: 'meta' }, facts.filter(Boolean).map(fa
 function modelRow(model) {
   const { name, size, parameters, quantization, family, modified, remote } = model
   const date = Date.parse(modified) // the year 1 when the server does not know
+  const loading = loadingOn(model)
+  const labels = () => modelActions(model).map(({ label }) => label).join()
+  const open = ({ currentTarget }) => {
+    const offered = labels()
+    openMenu(currentTarget, modelActions(model), () => labels() === offered)
+  }
   return el('li', { class: 'model', 'data-key': name },
     el('button', { type: 'button', class: 'model-main', onclick: () => openDetails(model) },
       el('span', { class: 'model-name' }, name, remote && el('span', { class: 'badge' }, TEXT.remote)),
-      meta([size && !remote && bytes(size), parameters, quantization, family, date >= 0 && new Date(date).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })])),
-    iconButton('more', TEXT.actionsOf(name), event => openMenu(event.currentTarget, modelActions(model)), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }))
+      meta([loading && TEXT.loading, size && !remote && bytes(size), parameters, quantization, family, date >= 0 && new Date(date).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })])),
+    loading && cancelLoading(loading),
+    iconButton('more', TEXT.actionsOf(name), open, { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }))
 }
 
 function untilUnload(expires) {
@@ -38,10 +45,15 @@ function untilUnload(expires) {
   return minutes < 1 ? TEXT.unloadsSoon : TEXT.unloadsIn(Math.ceil(minutes))
 }
 
-const memoryRow = ({ name, size, vram, context, expires }) => el('li', { class: 'model', 'data-key': name },
-  el('div', { class: 'model-main' },
-    el('span', { class: 'model-name' }, name),
-    meta([size && bytes(size), vram !== undefined && TEXT.onGpu(bytes(vram), size > 0 ? Math.round(vram / size * 100) : undefined), context && TEXT.context(context), untilUnload(expires)])))
+function memoryRow(model) {
+  const { name, size, vram, context, expires } = model
+  const loading = loadingOn(model)
+  return el('li', { class: 'model', 'data-key': name },
+    el('div', { class: 'model-main' },
+      el('span', { class: 'model-name' }, name),
+      meta([loading && TEXT.loading, size && bytes(size), vram !== undefined && TEXT.onGpu(bytes(vram), size > 0 ? Math.round(vram / size * 100) : undefined), context && TEXT.context(context), !loading && untilUnload(expires)])),
+    loading ? cancelLoading(loading) : selectedServer().state === 'running' && button(TEXT.unload, () => unload(name), { tone: 'small', 'data-key': 'unload', 'aria-label': `${TEXT.unload} ${name}` }))
+}
 
 // When a list was read, if that is no longer now, and what is wrong with it.
 function listNote({ stale, readAt, note }) {
@@ -61,9 +73,10 @@ function memorySection() {
 let made = {} // what the rows on the page were made from, because 2,000 of them take a while
 
 function modelRows(items) {
-  const same = made.items === items && made.filter === filter && made.sort === sort && document.querySelector(`[data-made="${made.id}"]`)
+  const loads = app.items('operations')?.filter(({ kind, state }) => kind === 'load' && state === 'running').map(({ id }) => id).join()
+  const same = made.items === items && made.filter === filter && made.sort === sort && made.loads === loads && document.querySelector(`[data-made="${made.id}"]`)
   if (same) return el('div', { 'data-key': 'rows', 'data-made': made.id })
-  made = { items, filter, sort, id: ++ids }
+  made = { items, filter, sort, loads, id: ++ids }
   const wanted = filter.trim().toLowerCase()
   const shown = items.filter(({ name }) => name.toLowerCase().includes(wanted)).sort(SORTS[sort])
   return el('div', { 'data-key': 'rows', 'data-made': made.id },

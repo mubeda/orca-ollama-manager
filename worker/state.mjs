@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { cancelled } from './ollama.mjs'
+import { cancelled, canonicalName } from './ollama.mjs'
 import { InputError, LOCAL_ID, sshAddress } from './servers.mjs'
 
 export const TIMINGS = {
@@ -115,7 +115,7 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
     ].filter(Boolean).join(' ') || null
     const local = items.filter(item => !item.remote)
     const size = items.hidden || local.some(item => item.size === undefined) ? null : local.reduce((sum, item) => sum + item.size, 0)
-    entry[kind] = { items: named.slice(0, MOST_MODELS).map(cut), total: items.length + (items.hidden ?? 0), size, readAt: now(), stale: false, note, read: number }
+    entry[kind] = { items: named.slice(0, MOST_MODELS).map(item => ({ ...cut(item), is: canonicalName(item.name) })), total: items.length + (items.hidden ?? 0), size, readAt: now(), stale: false, note, read: number }
     changed()
     return true
   }
@@ -129,14 +129,25 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
     changed()
   }
 
+  // A model was deleted. The rest of the list is as current as it was.
+  function removedModel(id, name) {
+    const entry = entries.get(id)
+    if (!entry) return
+    entry.changed = ++entry.reads
+    const { items, total, size, ...rest } = entry.models
+    const gone = items.find(item => item.name === name)
+    if (gone) entry.models = { ...rest, items: items.filter(item => item !== gone), total: total - 1, size: size === null || gone.remote ? size : size - gone.size }
+    changed()
+  }
+
   // Gives the error when it failed.
-  async function read(kind, server, signal, own) {
+  async function read(kind, server, signal) {
     const entry = entryOf(server)
     for (;;) {
       const turn = beginRead(server.id)
       const asked = Date.now()
       try {
-        const client = own ?? await clientFor(server.id, server.dest)
+        const client = await clientFor(server.id, server.dest)
         if (!counts(entry, signal)) return
         const items = await (kind === 'models' ? client.tags({ signal }) : client.ps({ signal }))
         if (!counts(entry, signal) || publish(turn, kind, items) || turn.number > entry.changed) return
@@ -364,9 +375,10 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
   }
 
   return {
-    enter, wait, list, clientFor, beginRead, publish, changedModels, check, sync, changed,
-    // Reads the models over the connection of an operation, also while no panel is open.
-    readModels: (id, dest, own) => read('models', servers.get(id, dest), undefined, own),
+    enter, wait, list, clientFor, beginRead, publish, changedModels, removedModel, check, sync, changed,
+    // After an operation, also while no panel is open. It does not wait for this.
+    readAgain(kind, id, dest) { background(read(kind, servers.get(id, dest))) },
+    models: id => entries.get(id)?.models.items ?? [],
     signal: ended.signal,
     // Aborts when the server is removed or gets another destination or token, and when the worker ends.
     gone: (id, dest) => ended.signal.aborted ? ended.signal : entryOf(servers.get(id, dest)).gone.signal,

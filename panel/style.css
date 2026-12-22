@@ -122,6 +122,7 @@ main { flex: 1; min-height: 0; overflow: hidden auto; padding-bottom: 16px; }
 .select option { background: var(--card); color: var(--text); }
 .model { display: flex; align-items: center; gap: 2px; padding-right: 4px; border-radius: var(--radius); content-visibility: auto; contain-intrinsic-height: auto 44px; }
 .model-main { flex: 1; min-width: 0; display: grid; gap: 1px; padding: 6px 4px 6px 9px; border: 0; border-radius: var(--radius); background: none; text-align: left; }
+.model > .button { margin-right: 4px; }
 button.model-main { cursor: pointer; touch-action: manipulation; }
 .model-main:focus-visible { outline-offset: -2px; }
 .model-name { font-weight: 600; overflow-wrap: anywhere; }
@@ -204,6 +205,11 @@ dialog::backdrop { background: var(--shade); }
 }
 .field input:focus-visible { outline-offset: -1px; }
 .field input[aria-invalid] { border-color: var(--bad); }
+fieldset.field { margin: 0; padding: 0; border: 0; }
+.field legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+.field .choice { display: flex; align-items: center; gap: 8px; min-height: 26px; font-weight: 400; cursor: pointer; }
+.field .choice input { width: 15px; height: 15px; margin: 0; accent-color: var(--blue); cursor: pointer; }
+.field .choice input:focus-visible { outline-offset: 2px; }
 .hint.warn { color: var(--warn); }
 .hint.error { color: var(--bad); font-weight: 550; }
 .saved { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 5px 5px 9px; border: 1px solid var(--line); border-radius: var(--small); background: var(--raised); }

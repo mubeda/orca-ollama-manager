@@ -308,7 +308,7 @@ test('an answer that is not what was asked for is no success', async t => {
   t.after(() => own.close())
   const calls = {
     '/api/tags': () => client.tags(), '/api/ps': () => client.ps(), '/api/show': () => client.show('gemma3'),
-    '/api/delete': () => own.remove('gemma3'), '/api/generate': () => own.load('gemma3', {})
+    '/api/delete': () => client.remove('gemma3'), '/api/generate': () => own.load('gemma3', {})
   }
   for (const [path, call] of Object.entries(calls)) {
     server.behavior[path] = { text: '<html>Sign in</html>' }
@@ -422,9 +422,9 @@ test('models, memory, details, loading and deleting', async t => {
   assert.equal(details.context, 131072)
   assert.equal(details.format, 'gguf')
   assert.ok(!('capabilities' in details) && !('license' in details))
-  await own.remove('gemma3:4b')
+  await client.remove('gemma3:4b')
   await assert.rejects(client.show('gemma3:4b'), error => kind('server')(error) && error.status === 404)
-  await assert.rejects(own.remove('gemma3:4b'), error => kind('server')(error) && error.message.includes('not found'))
+  await assert.rejects(client.remove('gemma3:4b'), error => kind('server')(error) && error.message.includes('not found'))
 })
 
 test('a path in the address is kept', async t => {

@@ -6,10 +6,14 @@ import { unless } from './state.mjs'
 const LIST = 'operations'
 const UNREADABLE = 'The saved downloads could not be read.'
 const MOST_ENDED = 50
+// Of one pull. Models have some dozens, and a server must not fill the memory with them.
+const MOST_PARTS = 1000
+const MOST_DIGEST = 100
 const ENDED = ['done', 'failed', 'cancelled']
 const STATES = ['running', 'interrupted', ...ENDED]
 const PULLS = ['pull', 'update']
-const NAMES = { pull: 'the pull', update: 'the update', delete: 'the deletion', load: 'the loading' }
+const TIMES = [null, '5m', '30m', '1h', -1] // how long a loaded model stays in memory; null is the server's own time
+const NAMES = { pull: 'the pull', update: 'the update', delete: 'the deletion', load: 'the loading', unload: 'the unloading' }
 
 function readList(value) {
   if (value === null) return []
@@ -22,10 +26,11 @@ function readList(value) {
 const key = ({ serverId, model }) => `${serverId} ${canonicalName(model)}`
 const find = (models, model) => models.find(({ name }) => canonicalName(name) === canonicalName(model))
 const named = ({ kind, model }) => `${NAMES[kind]} of ${model}`
+const saved = list => list.filter(({ kind }) => PULLS.includes(kind))
 const put = op => list => [op, ...list.filter(({ id }) => id !== op.id)]
 
 // What runs on the servers. An operation is a record that is replaced when it starts and when it ends.
-// It is saved before its request is sent; its progress is only in memory.
+// A pull is saved before its request is sent; its progress is only in memory. A load is never saved, because it ends with the worker.
 export async function openOperations({ storage, servers, state, now = Date.now, onError = () => {} }) {
   const claims = new Map() // who works on a model of a server; `next` is a pull that waits for a deletion
   const progress = new Map() // of the running operations
@@ -46,14 +51,14 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
 
   const wait = held => new InputError('busy', `This has to wait for ${named(held)}.`)
 
-  function claim({ serverId, dest, model, kind }) {
-    look({ serverId, dest })
-    const mine = { kind, serverId, model }
+  function take(mine) {
+    look(mine)
     const held = claims.get(key(mine))
     if (held) throw wait(held)
     claims.set(key(mine), mine)
     return () => release(mine)
   }
+  const claim = ({ serverId, dest, model, kind }) => take({ serverId, dest, model, kind })
 
   function release(mine) {
     const held = claims.get(key(mine))
@@ -72,17 +77,17 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
 
   function view(op) {
     const server = servers.list().find(({ id }) => id === op.serverId)
-    const open = op.state === 'interrupted' || op.state === 'cancelled'
+    const open = PULLS.includes(op.kind) && (op.state === 'interrupted' || op.state === 'cancelled')
     const moved = open && server?.dest !== op.dest
     return {
-      ...op, serverName: server?.name ?? op.serverName, resumable: open && !moved,
+      ...op, is: canonicalName(op.model), serverName: server?.name ?? op.serverName, resumable: open && !moved,
       reason: moved ? ['The address of this server was changed since.', op.reason].filter(Boolean).join(' ') : op.reason
     }
   }
 
   function showProgress() {
-    state.show('running', [...progress].map(([id, { status, parts }]) => {
-      const sum = field => [...parts.values()].reduce((sum, part) => sum + part[field], 0)
+    state.show('running', [...progress].map(([id, { status, parts, uncounted }]) => {
+      const sum = field => uncounted ? 0 : [...parts.values()].reduce((sum, part) => sum + part[field], 0)
       const [completed, total] = [sum('completed'), sum('total')]
       return { id, status, completed, total: total || null, percent: total ? Math.min(99, Math.floor(completed / total * 100)) : null }
     }))
@@ -95,7 +100,7 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
       if (locked) throw new Error(UNREADABLE)
       if (aside !== undefined) await storage.set(keptKey(LIST, aside), aside)
       if (ended) throw cancelled()
-      await storage.set(LIST, { v: 1, operations: change(list) })
+      await storage.set(LIST, { v: 1, operations: saved(change(list)) })
       aside = undefined
       unsaved = null
       list = change(list)
@@ -107,11 +112,14 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
 
   // What has happened is shown in any case, and saved now or with the next write.
   function settle(change) {
+    const before = saved(list)
     list = change(list)
     const ends = list.filter(op => ENDED.includes(op.state)).sort((a, b) => b.endedAt - a.endedAt)
     const old = ends.slice(MOST_ENDED)
     list = list.filter(op => !old.includes(op))
     show()
+    const after = saved(list)
+    if (after.length === before.length && after.every((op, i) => op === before[i])) return
     write().catch(error => {
       if (closing) return
       unsaved = `The list of downloads could not be saved: ${error.message}`
@@ -121,10 +129,32 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
 
   // Pulls
 
-  function end({ stop, own }, error) {
+  function failure({ op, stop, own }, error) {
     if (stop.signal.aborted) return { state: 'cancelled', reason: null }
+    if (op.kind === 'load') return { state: 'failed', reason: own && error.kind === 'timeout' ? 'The server did not load the model within 10 minutes.' : error.message }
     if (error.kind === 'server') return { state: 'failed', reason: error.message }
     return { state: 'interrupted', reason: own && error.kind === 'timeout' ? 'The server sent nothing for 10 minutes.' : error.message }
+  }
+
+  // Gives what became of the model, by what the server reports directly before and after.
+  async function pullModel({ op, stop, own }, onEvent) {
+    const digest = models => models && find(models, op.model)?.digest
+    const tags = () => own.tags({ signal: stop.signal }).catch(() => {})
+    const before = op.kind === 'update' ? digest(await tags()) : undefined
+    await own.pull(op.model, { signal: stop.signal, onEvent })
+    state.changedModels(op.serverId)
+    const turn = state.beginRead(op.serverId)
+    const models = await tags()
+    if (!models || !state.publish(turn, 'models', models)) state.readAgain('models', op.serverId, op.dest)
+    // Only this answer counts, because a later one can know of other changes.
+    const after = digest(models)
+    if (op.kind === 'update') return !before || !after ? 'unknown' : before === after ? 'current' : 'updated'
+  }
+
+  async function loadModel({ op, stop, own, keepAlive }) {
+    await own.load(op.model, { signal: stop.signal, keepAlive })
+    state.readAgain('memory', op.serverId, op.dest)
+    return 'loaded'
   }
 
   async function run(mine) {
@@ -132,12 +162,15 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
     const seen = { status: turn ? `Waiting for ${named(claims.get(key(mine)))} to end.` : null, parts: new Map() }
     const onEvent = ({ status, digest, total, completed = 0 }) => {
       if (status) seen.status = status
-      if (digest && total) seen.parts.set(digest, { total, completed })
+      if (digest && total) {
+        if (digest.length <= MOST_DIGEST && (seen.parts.has(digest) || seen.parts.size < MOST_PARTS)) seen.parts.set(digest, { total, completed })
+        else seen.uncounted = true
+      }
       showProgress()
     }
     progress.set(op.id, seen)
     showProgress()
-    let result = { state: 'done', reason: null }
+    let end
     try {
       if (turn) {
         await unless(stop.signal, turn)
@@ -147,30 +180,17 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
       const client = await unless(stop.signal, state.clientFor(op.serverId, op.dest))
       servers.get(op.serverId, op.dest)
       mine.own = client.own()
-      const { tags } = mine.own
-      const digest = async () => find(await tags({ signal: stop.signal }), op.model)?.digest
-      const before = op.kind === 'update' ? await digest().catch(() => {}) : undefined
-      await mine.own.pull(op.model, { signal: stop.signal, onEvent })
-      state.changedModels(op.serverId)
-      let after
-      await state.readModels(op.serverId, op.dest, {
-        async tags(options) {
-          const models = await tags(options)
-          after = find(models, op.model)?.digest
-          return models
-        }
-      })
-      if (op.kind === 'update') result.result = !before || !after ? 'unknown' : before === after ? 'current' : 'updated'
+      end = { state: 'done', reason: null, result: await (op.kind === 'load' ? loadModel : pullModel)(mine, onEvent) }
     } catch (error) {
       if (!error.kind && !(error instanceof InputError)) onError(error)
-      result = end(mine, error)
+      end = failure(mine, error)
     }
     mine.own?.close()
     release(mine)
     progress.delete(op.id)
     showProgress()
-    if (closing && result.state === 'cancelled' && stop.signal.reason === closing) return // the next start finds it as interrupted
-    settle(list => list.map(one => one.id === op.id ? { ...one, ...result, endedAt: now() } : one))
+    if (closing && end.state === 'cancelled' && stop.signal.reason === closing) return // the next start finds it as interrupted
+    settle(list => list.map(one => one.id === op.id ? { ...one, ...end, endedAt: now() } : one))
   }
 
   async function start(op) {
@@ -202,38 +222,62 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
     return { id: op.id, startedAt: op.startedAt }
   }
 
-  async function begin(kind, { serverId, dest, model }) {
+  function record(kind, { serverId, dest, model }) {
     const name = typeof model === 'string' ? model.trim() : ''
     if (!name) throw new InputError('model', 'Enter the name of a model.')
     const { name: serverName } = servers.get(serverId, dest)
-    return start({ id: randomUUID(), kind, serverId, serverName, dest, model: name, state: 'running', reason: null, startedAt: now(), endedAt: null })
+    return { id: randomUUID(), kind, serverId, serverName, dest, model: name, state: 'running', reason: null, startedAt: now(), endedAt: null }
+  }
+
+  async function load({ keepAlive, ...input }) {
+    if (!TIMES.includes(keepAlive)) throw new InputError('keepAlive', 'Choose how long the model stays in memory.')
+    const op = record('load', input)
+    const mine = { ...op, op, keepAlive, stop: new AbortController() }
+    take(mine)
+    settle(put(op))
+    mine.ran = run(mine)
+    return { id: op.id, startedAt: op.startedAt }
+  }
+
+  async function unload({ serverId, dest, model }) {
+    const free = claim({ serverId, dest, model, kind: 'unload' })
+    try {
+      await (await state.clientFor(serverId, dest)).unload(model)
+      state.readAgain('memory', serverId, dest)
+    } finally { free() }
   }
 
   // Deletes a model if the server is where it was and the name still stands for `digest`.
-  // Otherwise it gives what there is to confirm now. Both requests go over a connection that nobody else uses.
+  // Otherwise it gives what there is to confirm now.
   async function remove({ serverId, dest: asked, model, digest }) {
     const { dest, name: server } = servers.list().find(({ id }) => id === serverId) ?? servers.get(serverId, asked)
-    const free = claim({ serverId, dest, model, kind: 'delete' })
-    let own
-    try {
-      own = (await state.clientFor(serverId, dest)).own()
-      const signal = state.gone(serverId, dest)
-      const turn = state.beginRead(serverId)
-      const models = await own.tags({ signal })
-      state.publish(turn, 'models', models)
-      const found = find(models, model)
-      if (!found) throw new InputError('model', 'This model is no longer installed.')
-      if (!found.digest) throw new InputError('model', 'Nothing was deleted, because the server does not say which model this name stands for.')
-      const moved = dest !== asked
-      if (moved || found.digest !== digest) return { changed: { dest, server, moved, digest: found.digest, size: found.size, remote: found.remote } }
-      try { await own.remove(found.name, { signal }) } finally { state.changedModels(serverId) }
-      models.splice(models.indexOf(found), 1)
-      state.publish(state.beginRead(serverId), 'models', models)
-      return { changed: null }
-    } finally {
-      own?.close()
-      free()
+    const moved = dest !== asked
+    const changed = ({ digest, size, remote }) => ({ changed: { dest, server, moved, digest, size, remote } })
+    if (moved) { // the new place hears nothing before the person has confirmed it
+      const known = find(state.models(serverId), model)
+      if (!known?.digest) throw new InputError('dest', 'The address of this server was changed, so nothing was deleted.')
+      return changed(known)
     }
+    const free = claim({ serverId, dest, model, kind: 'delete' })
+    try {
+      const client = await state.clientFor(serverId, dest)
+      const signal = state.gone(serverId, dest)
+      return await client.together(async line => {
+        const turn = state.beginRead(serverId)
+        const models = await client.tags({ signal, line })
+        state.publish(turn, 'models', models)
+        const found = find(models, model)
+        if (!found) throw new InputError('model', 'This model is no longer installed.')
+        if (!found.digest) throw new InputError('model', 'Nothing was deleted, because the server does not say which model this name stands for.')
+        if (found.digest !== digest) return changed(found)
+        try { await client.remove(found.name, { signal, line }) } catch (error) {
+          state.changedModels(serverId) // it can have been deleted all the same
+          throw error
+        }
+        state.removedModel(serverId, found.name)
+        return { changed: null }
+      })
+    } finally { free() }
   }
 
   // The claims of operations, also of those that wait or are still being saved.
@@ -278,9 +322,11 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
       const held = [...claims.values()].find(held => held.serverId === serverId)
       return held && `${named(held)}${held.stop ? ', or cancel it first' : ''}`
     },
-    pull: input => begin('pull', input),
-    update: input => begin('update', input),
+    pull: async input => start(record('pull', input)),
+    update: async input => start(record('update', input)),
     remove,
+    load,
+    unload,
     async resume(id) {
       const op = view(known(id))
       if (!op.resumable) throw new InputError('operation', op.reason ?? 'This cannot be resumed.')

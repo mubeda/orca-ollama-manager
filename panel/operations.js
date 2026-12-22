@@ -4,15 +4,19 @@ const FEW = 4
 let showAll = false
 let started = [] // what was asked for and is not in the list yet. Resume keeps the id, so the time tells the runs apart.
 const lastStates = new Map()
+const told = new Set() // the runs whose end was said
+
+// What answers there is no Ollama that can be used, so nothing is offered for its models.
+const unusable = id => ['not-ollama', 'too-old'].includes(app.items('servers')?.find(server => server.id === id)?.state)
 
 const operationName = ({ kind, model, serverName }) => TEXT.operation[kind](model, serverName)
 const operationState = ({ kind, state, result }) => state === 'running' ? TEXT.runs[kind] : TEXT.results[result] ?? TEXT.ends[state]
 
 function operationRow(op) {
-  const { id, model, serverName, state, reason, resumable, endedAt } = op
+  const { id, kind, model, serverId, serverName, state, reason, resumable, endedAt } = op
   const { status, completed, total, percent } = app.items('running')?.find(one => one.id === id) ?? {}
   const running = state === 'running'
-  const [mark, tone] = MARKS[state]
+  const [mark, tone] = running && kind === 'load' ? ['memory', ''] : MARKS[state]
   const name = operationName(op)
   const does = (request, label, how) => ({ 'data-key': label, 'aria-label': `${label} ${name}`, onclick: () => run(`operation.${request}`, { id }, how) })
   return el('li', { class: 'operation', 'data-key': id },
@@ -21,7 +25,7 @@ function operationRow(op) {
       el('div', { class: 'operation-head' },
         el('span', { class: 'model-name' }, model),
         running && button(TEXT.cancel, undefined, { tone: 'small', ...does('cancel', TEXT.cancel) }),
-        resumable && button(TEXT.resume, undefined, { tone: 'small', ...does('resume', TEXT.resume, begin) }),
+        resumable && !unusable(serverId) && button(TEXT.resume, undefined, { tone: 'small', ...does('resume', TEXT.resume, begin) }),
         !running && iconButton('close', TEXT.dismiss, undefined, { ...does('dismiss', TEXT.dismiss), title: TEXT.dismiss })),
       meta([
         el('span', { class: tone }, operationState(op)), serverName, !running && time(endedAt),
@@ -59,48 +63,59 @@ async function begin(name, input) {
 function followOperations() {
   const all = app.items('operations') ?? []
   const asked = all.filter(op => started.some(({ id, startedAt }) => id === op.id && startedAt === op.startedAt))
-  started = started.filter(({ id }) => !asked.some(op => op.id === id))
-  const news = all.filter(op => asked.includes(op) || (op.state !== 'running' && lastStates.get(op.id) === 'running'))
+  started = started.filter(({ id, startedAt }) => !all.some(op => op.id === id && op.startedAt >= startedAt))
+  const run = ({ id, startedAt }) => `${id} ${startedAt}`
+  const news = all.filter(op => op.state === 'running' ? asked.includes(op) : !told.has(run(op)) && (asked.includes(op) || lastStates.get(op.id) === 'running'))
+  for (const op of news) if (op.state !== 'running') told.add(run(op))
   if (news.length) say(news.map(op => op.state === 'running' ? TEXT.started(operationName(op)) : TEXT.ended(operationName(op), operationState(op))).join(' '))
   for (const { id, state } of all) lastStates.set(id, state)
   if (asked.length) document.querySelector(`[data-key="${asked[0].id}"]`)?.scrollIntoView({ block: 'nearest' })
 }
 
-function openPull() {
+// A form that starts an operation on the selected server. `ask` draws what it asks for, `input` reads it.
+function openStart(request, texts, { title, symbol, ask, input }) {
   const server = selectedServer()
-  const texts = TEXT.pullForm
-  const id = `pull-${++ids}`
+  const id = `start-${++ids}`
   let busy = false
   let error
 
-  const draw = () => el('form', { class: 'form', novalidate: true, onsubmit: send },
-    el('div', { class: 'field' },
-      el('label', { for: id }, texts.model),
-      el('input', {
-        id, name: 'model', type: 'text', maxlength: 1000, required: true, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', readonly: busy,
-        'aria-describedby': `${id}-hint`, 'aria-invalid': error ? 'true' : undefined, oninput() { error = undefined; morph(form, draw()) }
-      }),
-      el('p', { id: `${id}-hint`, class: error ? 'hint error' : 'hint', 'aria-live': 'polite' }, error ?? texts.hint)),
-    el('footer', { class: 'form-foot' }, button(busy ? texts.starting : texts.start, undefined, { icon: 'download', tone: 'primary', busy, type: 'submit' })))
+  const draw = () => el('form', { class: 'form', novalidate: true, onsubmit: send, oninput() { error = undefined; morph(form, draw()) } },
+    ask(el('p', { id, class: error ? 'hint error' : 'hint', 'aria-live': 'polite' }, error ?? texts.hint),
+      { 'aria-describedby': id, 'aria-invalid': error ? 'true' : undefined, readonly: busy }, busy),
+    el('footer', { class: 'form-foot' }, button(busy ? texts.starting : texts.start, undefined, { icon: symbol, tone: 'primary', busy, type: 'submit' })))
 
   async function send(event) {
     event.preventDefault()
     if (busy) return
     busy = true
+    error &&= '\u00a0' // the same words again would not be read out
     morph(form, draw())
-    const answer = await begin('model.pull', { ...at(server), model: form.elements.model.value })
+    const answer = await begin(request, { ...at(server), ...input(form.elements) })
     busy = false
     if (answer.ok) return dialog.close()
     if (!dialog.open) return toast(answer.error.message, 'bad')
     error = answer.error.message
     morph(form, draw())
-    form.elements.model.focus()
+    focus()
   }
 
   const form = draw()
-  const dialog = openDialog({ title: texts.title(server.name), body: form, holds: () => !app.items('servers') || Boolean(latest(server)) })
-  form.elements.model.focus()
+  const focus = () => form.querySelector('input:checked, input:not([type="radio"])').focus()
+  const dialog = openDialog({ title, body: form, holds: () => !app.items('servers') || (Boolean(latest(server)) && !unusable(server.id)) })
+  focus()
 }
+
+const openPull = (texts = TEXT.pullForm) => openStart('model.pull', texts, {
+  title: texts.title(selectedServer().name), symbol: 'download', input: ({ model }) => ({ model: model.value }),
+  ask: (hint, props) => el('div', { class: 'field' }, el('label', { for: 'pull-model' }, texts.model),
+    el('input', { id: 'pull-model', name: 'model', type: 'text', maxlength: 1000, required: true, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', ...props }), hint)
+})
+
+const openLoad = (model, texts = TEXT.loadForm) => openStart('model.load', texts, {
+  title: texts.title(model.name), symbol: 'memory', input: ({ time }) => ({ model: model.name, keepAlive: texts.times[time.value][0] }),
+  ask: (hint, _, busy) => el('fieldset', { class: 'field', 'aria-describedby': hint.id, 'aria-disabled': busy ? 'true' : undefined, onclick: event => { if (busy) event.preventDefault() } }, el('legend', {}, texts.legend),
+    texts.times.map(([, label], i) => el('label', { class: 'choice' }, el('input', { type: 'radio', name: 'time', value: i, checked: i === 0 }), label)), hint)
+})
 
 // Asks before a model is deleted, and asks again when the model or its server is no longer what it asked about.
 function openDelete({ name, size, digest, remote }) {
@@ -137,14 +152,31 @@ function openDelete({ name, size, digest, remote }) {
   const ask = () => button(TEXT.delete, send, { icon: 'trash', tone: 'danger' })
   const cancel = button(TEXT.cancel, () => dialog.close())
   let confirm = ask()
-  const dialog = openDialog({ title: texts.title(name), message, body: note, actions: [cancel, confirm] })
+  const dialog = openDialog({ title: texts.title(name), message, body: note, actions: [cancel, confirm], holds: () => !unusable(serverId) })
   cancel.focus()
 }
 
-const runningOn = name => app.items('operations')?.find(({ state, model, serverId }) => state === 'running' && model === name && serverId === app.state.selected)
+const cancelLoading = op => button(TEXT.cancel, () => run('operation.cancel', { id: op.id }), { tone: 'small', 'data-key': 'cancel', 'aria-label': `${TEXT.cancel} ${operationName(op)}` })
+
+async function unload(name) {
+  const { ok, error } = await act('model.unload', { ...at(selectedServer()), model: name })
+  toast(ok ? TEXT.unloading(name) : error.message, ok ? 'good' : 'bad')
+}
+
+modelActions.add(model => model.remote || loadingOn(model) ? [] : [
+  { label: TEXT.load, icon: 'memory', run: () => openLoad(model) },
+  ...app.items('memory')?.some(({ is }) => is === model.is) ? [{ label: TEXT.unload, icon: 'close', run: () => unload(model.name) }] : []
+])
+// `is` is the same for all names of a model.
+const runningOn = model => app.items('operations')?.find(({ state, is, serverId }) => state === 'running' && is === model.is && serverId === app.state.selected)
+
+function loadingOn(model) {
+  const running = runningOn(model)
+  return running?.kind === 'load' ? running : undefined
+}
 
 function askDelete(model) {
-  const running = runningOn(model.name)
+  const running = runningOn(model)
   if (running) toast(TEXT.deleteForm.waits(operationName(running)), 'bad')
   else openDelete(model)
 }

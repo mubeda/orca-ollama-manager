@@ -312,7 +312,7 @@ test('the form of a pull closes when its server moves, and reads its error out',
 
 // Update and Delete
 
-const SLOW = { ...FAST, memoryMs: LONG, checkMs: LONG } // the list stays as it was read first
+const SLOW = { ...FAST.timings, memoryMs: LONG, checkMs: LONG } // the list stays as it was read first
 const deletions = ollama => ollama.requests.filter(({ path }) => path === '/api/delete').map(({ body }) => body.model)
 const names = page => page.$$eval('[data-key="models"] .model', all => all.map(node => node.dataset.key))
 async function choose(box, name, action) {
@@ -451,6 +451,7 @@ test('a deletion that is refused says why, and names what runs', async t => {
   await box.waitFor('dialog', /This has to wait for the update of one\./)
   await box.page.keyboard.press('Escape')
   await box.waitFor('.operation', /one\s+Cancel/)
+  assert.ok(!/Loading/.test(await row(box.page, 'models', 'one')))
   await choose(box, 'one', 'Delete')
   await box.until(async () => /This has to wait for the update of one on This computer\./.test(await box.text('#toasts')))
   assert.equal(await box.dialog(), '')
@@ -498,4 +499,234 @@ test('a server is added, a model pulled and deleted with the keyboard alone', as
   await box.until(() => deletions(other).length)
   await box.waitFor('main', /No models are installed/)
   assert.equal(await focused(page), 'Pull a model')
+})
+
+// Load and Unload
+
+const row = (page, list, name) => page.$eval(`[data-key="${list}"] [data-key="${name}"]`, node => node.innerText.replace(/\s+/g, ' ').trim()).catch(() => null)
+const offered = async (box, name) => {
+  await box.click(`Actions for ${name}`)
+  const items = await box.page.$$eval('.menu [role="menuitem"]', all => all.map(node => node.innerText))
+  await box.page.keyboard.press('Escape')
+  await box.until(async () => !await box.page.$('.menu'))
+  return items
+}
+
+test('a model is loaded for one of five times, and unloaded again', async t => {
+  const box = await open(t, { timings: SLOW, local: { models: [model('one', { size: 2_000_000_000 }), model('big:cloud', { remote_host: 'https://ollama.example.com' })] } })
+  const { page, ollama } = box
+  await box.waitFor('[data-key="models"]', /one/)
+  assert.deepEqual(await offered(box, 'one'), ['Details', 'Load', 'Update', 'Delete'])
+  assert.deepEqual(await offered(box, 'big:cloud'), ['Details', 'Update', 'Delete'])
+  await choose(box, 'one', 'Load')
+  assert.deepEqual(await page.$$eval('dialog [type="radio"]', all => all.map(node => [node.closest('label').innerText.trim(), node.checked])), [
+    ['For the server’s own time', true], ['For 5 minutes', false], ['For 30 minutes', false], ['For 1 hour', false], ['Until it is unloaded', false]
+  ])
+  await named(page, 'load form')
+  assert.equal(await page.evaluate(() => document.activeElement.type), 'radio')
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await box.until(async () => await box.dialog() === '')
+  await box.until(async () => /^one 2 GB .*Unloads in 60 min Unload$/.test(await row(page, 'memory', 'one')))
+  assert.equal(ollama.requests.findLast(({ path }) => path === '/api/generate').body.keep_alive, '1h')
+  await box.until(async () => await said(page) === 'Loaded: the loading of one on This computer.')
+
+  assert.deepEqual(await offered(box, 'one'), ['Details', 'Load', 'Unload', 'Update', 'Delete'])
+  await box.click('Unload one')
+  await box.waitFor('[data-key="memory"]', /No model is in memory/)
+  assert.ok(await row(page, 'models', 'one'))
+  assert.match(await box.text('#toasts'), /one is being unloaded\./)
+  assert.ok(await page.evaluate(() => document.activeElement !== document.body))
+})
+
+test('while a model loads its row shows that, with Cancel in place of Load and Unload', async t => {
+  const box = await open(t, { timings: SLOW, local: { models: [model('one'), model('two')] } })
+  const { page, ollama } = box
+  await box.waitFor('[data-key="models"]', /one/)
+  await choose(box, 'one', 'Load')
+  await page.keyboard.press('Enter')
+  await box.waitFor('[data-key="memory"]', /one/)
+  ollama.behavior['/api/generate'] = { silent: true }
+  await choose(box, 'one', 'Load')
+  await page.keyboard.press('Enter')
+  for (const list of ['models', 'memory']) await box.until(async () => /^one Loading….* Cancel$/.test(await row(page, list, 'one')))
+  assert.ok(!/Unloads/.test(await row(page, 'memory', 'one')), 'the time starts again with this load')
+  assert.ok(!/Loading/.test(await row(page, 'models', 'two')))
+  assert.deepEqual(await offered(box, 'one'), ['Details', 'Update', 'Delete'])
+  await box.waitFor('.operation', /one\s+Cancel\s+Loading\s+This computer/)
+  await choose(box, 'one', 'Delete')
+  await box.until(async () => /This has to wait for the loading of one on This computer\./.test(await box.text('#toasts')))
+  for (const width of [400, 280]) {
+    await page.setViewport({ width, height: 720 })
+    assert.deepEqual(await wide(page), [])
+    await picture(page, `loading-${width}`)
+    await readable(page, `loading ${width}`)
+  }
+  await page.focus('[data-key="models"] [data-key="one"] .button')
+  await page.keyboard.press('Enter')
+  await box.until(async () => !/Loading/.test(await row(page, 'models', 'one')) && /Unload$/.test(await row(page, 'memory', 'one')))
+  assert.equal(await focused(page).then(name => name.startsWith('one')), true)
+  await choose(box, 'two', 'Load')
+  await picture(page, 'load-280')
+  await readable(page, 'load form')
+})
+
+test('a load that does not fit shows the words of the server', async t => {
+  const error = 'model requires more system memory (8.0 GiB) than is available (4.0 GiB)'
+  const box = await open(t, { timings: SLOW, local: { models: [model('one')], behavior: { '/api/generate': { status: 500, body: { error } } } } })
+  await box.waitFor('[data-key="models"]', /one/)
+  await choose(box, 'one', 'Load')
+  await box.page.keyboard.press('Enter')
+  await box.until(async () => (await operations(box.page))[0]?.includes(`Failed This computer`) && (await operations(box.page))[0].endsWith(error))
+  assert.ok(!/Resume/.test(await box.text('.operation')))
+})
+
+test('a server on which a model is loaded or deleted keeps its address, and says what runs', async t => {
+  const other = await another(t, { models: [model('one')], behavior: { '/api/generate': { silent: true } } })
+  const box = await open(t, { timings: SLOW, local: { models: [model('one')] }, servers: [{ name: 'Box', address: other.url }] })
+  const at = { serverId: box.at[0].id, dest: box.at[0].dest }
+  const refused = async words => {
+    await choose(box, 'Box', 'Edit')
+    await box.type('address', '127.0.0.1:1')
+    await box.click('Save server')
+    await box.waitFor('dialog', words)
+    await box.page.keyboard.press('Escape')
+    await box.until(async () => await box.dialog() === '')
+  }
+  const { id } = await box.worker.operations.load({ ...at, model: 'one', keepAlive: null })
+  await box.waitFor('.operation', /one\s+Cancel\s+Loading\s+Box/)
+  assert.ok(!/Loading/.test(await row(box.page, 'models', 'one')), 'the one on this computer is not loaded')
+  await refused(/This has to wait for the loading of one, or cancel it first\./)
+  box.worker.operations.cancel(id)
+  await box.until(() => !box.worker.operations.busy(at.serverId))
+  const free = box.worker.operations.claim({ ...at, model: 'one', kind: 'delete' })
+  await refused(/This has to wait for the deletion of one\./)
+  free()
+})
+
+test('a load that is refused says why and keeps the choice', async t => {
+  const box = await open(t, { timings: SLOW, local: { models: [model('one')] } })
+  await box.waitFor('[data-key="models"]', /one/)
+  await choose(box, 'one', 'Load')
+  await box.page.keyboard.press('ArrowDown')
+  const free = box.worker.operations.claim({ ...HERE, model: 'one', kind: 'delete' })
+  await box.page.keyboard.press('Enter')
+  await box.waitFor('dialog .error', /This has to wait for the deletion of one\./)
+  assert.deepEqual(await box.page.evaluate(() => [document.activeElement.value, document.activeElement.checked]), ['1', true])
+  free()
+  await box.page.keyboard.press('Enter')
+  await box.until(async () => await box.dialog() === '')
+  assert.equal(box.ollama.requests.findLast(({ path }) => path === '/api/generate').body.keep_alive, '5m')
+})
+
+test('nothing is offered for the models of a server that is no Ollama, or too old', async t => {
+  const box = await open(t, { timings: SLOW, local: { models: [model('one')] } })
+  const { page, ollama } = box
+  await interrupted(box)
+  ollama.loaded.push({ ...model('one'), size_vram: 0 })
+  await box.click('Refresh')
+  await box.until(async () => /Unload$/.test(await row(page, 'memory', 'one')))
+  for (const [rule, words] of [[{ body: { version: '0.4.7' } }, /Too old/], [{ text: '<html>' }, /Not Ollama/]]) {
+    for (const [action, sent] of [['Load', '/api/generate'], ['Delete', '/api/delete']]) {
+      delete ollama.behavior['/api/version']
+      await box.click('Refresh')
+      await choose(box, 'one', action)
+      ollama.behavior['/api/version'] = rule
+      await box.box.worker.state.refresh('local')
+      await box.waitFor('.empty', words)
+      await box.until(async () => await box.dialog() === '')
+      assert.equal(ollama.requests.some(({ path }) => path === sent), false)
+    }
+    assert.match(await row(page, 'memory', 'one'), /^one/)
+    assert.deepEqual(await page.$$eval('main button', all => all.map(node => node.innerText).filter(text => ['Unload', 'Resume', 'Pull'].includes(text))), [])
+  }
+})
+
+test('one model is the same by all of its names', async t => {
+  const box = await open(t, { timings: SLOW, local: { models: [model('gemma3:latest')], behavior: { pull: HALF, '/api/generate': { silent: true } } } })
+  const { page, ollama } = box
+  await box.waitFor('[data-key="models"]', /gemma3/)
+  ollama.loaded.push({ ...model('gemma3'), size_vram: 0 })
+  await box.click('Refresh')
+  await box.waitFor('[data-key="memory"]', /gemma3/)
+  assert.deepEqual(await offered(box, 'gemma3:latest'), ['Details', 'Load', 'Unload', 'Update', 'Delete'])
+  await pull(box, 'Gemma3')
+  await box.waitFor('.operation', /45%/)
+  await choose(box, 'gemma3:latest', 'Delete')
+  await box.until(async () => /This has to wait for the pull of Gemma3 on This computer\./.test(await box.text('#toasts')))
+  assert.equal(await box.dialog(), '')
+  await box.click('Cancel the pull of Gemma3 on This computer')
+  await box.waitFor('.operation', /Cancelled/)
+  await choose(box, 'gemma3:latest', 'Load')
+  await page.keyboard.press('Enter')
+  await box.until(async () => /^gemma3 Loading….* Cancel$/.test(await row(page, 'memory', 'gemma3')))
+  assert.match(await row(page, 'models', 'gemma3:latest'), /Loading/)
+})
+
+test('an open menu closes when it no longer offers what can be done', async t => {
+  const box = await open(t, { timings: SLOW, local: { models: [model('one')], behavior: { '/api/generate': { silent: true } } } })
+  await box.waitFor('[data-key="models"]', /one/)
+  await box.click('Actions for one')
+  await box.page.waitForSelector('.menu')
+  await box.box.worker.state.refresh('local')
+  await wait(100)
+  assert.ok(await box.page.$('.menu'), 'it stays while nothing changed')
+  await box.box.worker.operations.load({ ...HERE, model: 'one', keepAlive: null })
+  await box.until(async () => !await box.page.$('.menu'))
+  assert.deepEqual(await offered(box, 'one'), ['Details', 'Update', 'Delete'])
+})
+
+test('the time that was sent stays chosen until the answer is there', async t => {
+  const box = await open(t, { timings: SLOW, local: { models: [model('one')] } })
+  const { page } = box
+  await box.waitFor('[data-key="models"]', /one/)
+  await choose(box, 'one', 'Load')
+  await page.keyboard.press('ArrowDown')
+  const held = Promise.withResolvers()
+  box.box.hold = name => name === 'model.load' ? held.promise : undefined
+  const free = box.worker.operations.claim({ ...HERE, model: 'one', kind: 'delete' })
+  await page.keyboard.press('Enter')
+  await box.waitFor('dialog', /Starting/)
+  await page.keyboard.press('ArrowDown')
+  await page.click('dialog label:last-of-type')
+  const chosen = () => page.$eval('dialog :checked', node => node.value)
+  assert.equal(await chosen(), '1')
+  box.box.hold = undefined
+  held.resolve()
+  await box.waitFor('dialog .error', /This has to wait/)
+  assert.deepEqual(await page.evaluate(() => [document.activeElement.value, document.activeElement.checked]), ['1', true])
+  await page.keyboard.press('ArrowDown')
+  assert.equal(await chosen(), '2')
+  free()
+})
+
+const hear = page => page.evaluate(() => {
+  window.heard = []
+  const node = document.querySelector('dialog [aria-live="polite"].hint') ?? document.querySelector('#said')
+  new MutationObserver(() => window.heard.push(node.textContent.trim())).observe(node, { subtree: true, childList: true, characterData: true })
+})
+const heard = page => page.evaluate(() => window.heard.filter(Boolean))
+
+test('the same refusal again is read out again', async t => {
+  const box = await open(t)
+  await box.click('Pull a model')
+  await box.page.keyboard.press('Enter')
+  await box.waitFor('dialog .error', /Enter the name of a model/)
+  await hear(box.page)
+  await box.page.keyboard.press('Enter')
+  await box.until(async () => (await heard(box.page)).length)
+  assert.deepEqual(await heard(box.page), ['Enter the name of a model.'])
+})
+
+test('an end is announced once, also when the answer to its start comes after it', async t => {
+  const box = await open(t, { local: { behavior: { pull: [{ status: 'pulling' }, 800, { error: 'no such model' }] } } })
+  await hear(box.page)
+  const held = Promise.withResolvers()
+  box.box.hold = name => name === 'model.pull' ? held.promise : undefined
+  await pull(box, 'one')
+  await box.until(async () => (await heard(box.page)).length)
+  held.resolve()
+  await box.until(async () => await box.dialog() === '')
+  await wait(100)
+  assert.deepEqual(await heard(box.page), ['Failed: the pull of one on This computer.'])
 })
