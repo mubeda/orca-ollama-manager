@@ -1,0 +1,91 @@
+// Plays `ssh`. As a module it makes a program of that name; run by that program, it is the program.
+import { execFileSync } from 'node:child_process'
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { connect } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const OWN = fileURLToPath(import.meta.url)
+
+// What OpenSSH writes. `@` stands for the host it is about.
+export const TEXTS = {
+  unknown: ['No ED25519 host key is known for @ and you have requested strict checking.', 'Host key verification failed.'],
+  changed: ['@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @'.replaceAll('@', '@@'), 'Host key for @ has changed and you have requested strict checking.', 'Host key verification failed.'],
+  denied: ['someone@@: Permission denied (publickey,password).'],
+  unreachable: ['ssh: connect to host @ port 22: Connection refused'],
+  forbidden: ['channel 0: open failed: administratively prohibited: open failed', 'stdio forwarding failed'],
+  refused: ['channel 0: open failed: connect failed: Connection refused', 'stdio forwarding failed']
+}
+const THROUGH_JUMP = 'Connection closed by UNKNOWN port 65535'
+export const says = (kind, host, jump) => [...TEXTS[kind], ...jump ? [THROUGH_JUMP] : []].join('\r\n').replace(/@@|@/g, sign => sign === '@@' ? '@' : host)
+
+// `settings.hosts[name]` holds what `-G` prints for that host (`config`), what no option can change
+// (`fixed`), how long that takes (`slow`), and with which text a connection is refused (`refuse`).
+export function fakeSsh(settings = {}) {
+  const folder = mkdtempSync(join(tmpdir(), 'ollama fake ssh '))
+  const set = next => writeFileSync(join(folder, 'settings.json'), JSON.stringify(next))
+  set(settings)
+  writeFileSync(join(folder, 'log'), '')
+  return {
+    folder, set, program: process.platform === 'win32' ? windowsProgram(folder) : shellProgram(folder),
+    runs: () => readFileSync(join(folder, 'log'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)),
+    remove: () => rmSync(folder, { recursive: true, force: true, maxRetries: 20 })
+  }
+}
+
+function shellProgram(folder) {
+  const program = join(folder, 'ssh')
+  writeFileSync(program, `#!/bin/sh\nexec "${process.execPath}" "${OWN}" "${folder}" "$@"\n`, { mode: 0o755 })
+  return program
+}
+
+// Windows starts no script without a shell, so a small program hands its command line on.
+function windowsProgram(folder) {
+  const program = join(folder, 'ssh.exe')
+  const source = `using System; using System.Diagnostics;
+    static class Fake { static int Main() {
+      var line = Environment.CommandLine;
+      var end = line[0] == '"' ? line.IndexOf('"', 1) + 1 : line.IndexOf(' ');
+      var start = new ProcessStartInfo(@"${process.execPath}", @"""${OWN}"" ""${folder}"" " + (end < 0 ? "" : line.Substring(end)));
+      start.UseShellExecute = false;
+      using (var child = Process.Start(start)) { child.WaitForExit(); return child.ExitCode; }
+    } }`
+  writeFileSync(join(folder, 'fake.cs'), source)
+  execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -Path '${join(folder, 'fake.cs')}' -OutputAssembly '${program}' -OutputType ConsoleApplication`])
+  return program
+}
+
+function play([folder, ...args]) {
+  const { hosts = {} } = JSON.parse(readFileSync(join(folder, 'settings.json'), 'utf8'))
+  const options = new Map()
+  let target, user, port, query = false
+  for (let i = 0; i < args.length - 1; i++) {
+    if (args[i] === '-G') query = true
+    if (args[i] === '-o') { const [, key, value] = /^([^=]+)=(.*)$/.exec(args[++i]); options.set(key.toLowerCase(), value) }
+    if (args[i] === '-W') target = args[++i]
+    if (args[i] === '-l') user = args[++i]
+    if (args[i] === '-p') port = args[++i]
+    if (args[i] === '-F') i++
+  }
+  const host = args.at(-1)
+  const { config, fixed, slow = 0, refuse } = hosts[host] ?? {}
+  // A process that leads its own group has no controlling terminal: only a new session gives it that here.
+  const group = process.platform === 'win32' ? undefined : Number(execFileSync('ps', ['-o', 'pgid=', '-p', String(process.pid)]))
+  appendFileSync(join(folder, 'log'), `${JSON.stringify({ args, pid: process.pid, ownSession: group === process.pid, askpass: process.env.SSH_ASKPASS_REQUIRE })}\n`)
+
+  if (query) {
+    const all = { hostname: host, port: port ?? '22', user: user ?? 'me', ...config, ...Object.fromEntries(options), ...fixed }
+    if (options.has('proxycommand')) delete all.proxyjump // the first of the two counts
+    setTimeout(() => { for (const [key, value] of Object.entries(all)) if (value !== 'none') console.log(`${key} ${value}`) }, slow)
+    return
+  }
+  const end = kind => { process.stderr.write(`${says(kind, host, false)}\r\n`); process.exitCode = 255 }
+  if (refuse) return end(refuse)
+  const socket = connect(Number(target.slice(target.lastIndexOf(':') + 1)), '127.0.0.1')
+  socket.on('error', () => { end('refused'); process.exit() })
+  socket.on('close', () => process.exit())
+  process.stdin.pipe(socket).pipe(process.stdout)
+}
+
+if (process.argv[1] === OWN) play(process.argv.slice(2))

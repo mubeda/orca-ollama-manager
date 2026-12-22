@@ -102,6 +102,23 @@ test('a panel that opens while Orca is asked for the setting shows the end itsel
   assert.deepEqual(orca.notifications, [])
 })
 
+test('an end that the panel showed is not told, also when the panel closes right after it', async t => {
+  const { orca, worker, page } = await setup(t, { local: { behavior: { pull: DONE } } })
+  await until(() => worker.state.pages())
+  const { get } = orca.settings
+  orca.settings.get = async key => {
+    page.close()
+    await until(() => !worker.state.pages())
+    return get(key)
+  }
+  await pull(worker)
+  await until(() => worker.operations.running() === 0)
+  await wait(30)
+  page.close()
+  await wait(50)
+  assert.deepEqual(orca.notifications, [])
+})
+
 test('nothing is sent to Orca once the worker is being closed', async t => {
   const { orca, worker, ollama } = await setup(t, { local: { behavior: { pull: DONE } } })
   await until(() => worker.state.pages())
@@ -157,6 +174,45 @@ test('a panel that is drawn again after the start shows them itself, and so does
   await setup(t, { orca: next, page: false })
   await until(() => next.notifications.length)
   assert.match(next.notifications[0].body, /^model-1 on This computer was interrupted/)
+})
+
+test('what Orca did not take is told after the next start', async t => {
+  const orca = kept(record(1))
+  let asked
+  orca.settings.get = () => new Promise(() => { asked = true })
+  const { worker } = await setup(t, { orca, page: false })
+  await until(() => asked)
+  await worker.close()
+
+  const failing = fakeOrca({ data: orca.data })
+  const { call } = failing.host
+  failing.host.call = async (method, params) => {
+    if (method === 'notifications.show') throw new Error('no notifications')
+    return call(method, params)
+  }
+  const second = await setup(t, { orca: failing, page: false })
+  await until(() => failing.log.lines.some(line => /no notifications/.test(line)))
+  await second.worker.close()
+
+  const last = fakeOrca({ data: orca.data })
+  await setup(t, { orca: last, page: false })
+  await until(() => last.notifications.length === 1)
+})
+
+test('with notifications off, what was interrupted counts as told', async t => {
+  const orca = kept(record(1))
+  orca.data.settings.set('notifyWhenPullEnds', false)
+  const { worker } = await setup(t, { orca, page: false })
+  await until(() => !worker.operations.untold().length)
+  assert.deepEqual(orca.notifications, [])
+})
+
+test('a download that was resumed is not told as interrupted', async t => {
+  const orca = kept(record(1))
+  const { worker } = await setup(t, { orca, page: false, local: { behavior: { pull: RUNS } } })
+  await worker.operations.resume(orca.data.storage.get('operations').operations[0].id)
+  await wait(2 * FAST.startMs)
+  assert.deepEqual(orca.notifications, [])
 })
 
 test('what was interrupted is told with the name that its server has now', async t => {
@@ -266,6 +322,43 @@ test('an Orca without a window has no status bar, and one that does not answer s
   await pull(second.worker)
   await until(() => second.worker.operations.running() === 0)
   assert.ok(throwing.log.lines.some(line => /no status bar/.test(line)))
+})
+
+test('an update that failed does not hold back what happened meanwhile', async t => {
+  const orca = fakeOrca()
+  const { call } = orca.host
+  let failed = 0
+  orca.host.call = async (method, params) => {
+    if (params?.text !== '1' || failed++) return call(method, params)
+    await wait(100)
+    throw new Error('no status bar')
+  }
+  const { worker } = await setup(t, { orca, page: false, timings: { ...FAST, barMs: 60_000 }, local: { behavior: { pull: RUNS } } })
+  await until(() => bar(orca))
+  worker.operations.cancel((await pull(worker)).id)
+  await until(() => orca.statusBar.length === 2)
+  assert.deepEqual([failed, bar(orca).text], [1, ''])
+  await pull(worker)
+  await until(() => bar(orca).text === '1')
+})
+
+test('an update that gets no answer is given up after a while', async t => {
+  const orca = fakeOrca()
+  const { call } = orca.host
+  let held = 0
+  orca.host.call = (method, params) => params?.text === '1' && !held++ ? new Promise(() => {}) : call(method, params)
+  const { worker } = await setup(t, { orca, page: false, timings: { ...FAST, barMs: 150 }, local: { behavior: { pull: RUNS } } })
+  await pull(worker)
+  await until(() => orca.statusBar.some(({ text }) => text === '1'))
+  assert.ok(orca.log.lines.some(line => /did not take the status bar item in time/.test(line)))
+})
+
+test('a start that fails leaves no timer behind', async t => {
+  const orca = kept(record(1))
+  orca.commands.register = () => { throw new Error('no commands') }
+  await assert.rejects(setup(t, { orca, page: false }), /no commands/)
+  await wait(2 * FAST.startMs)
+  assert.deepEqual([orca.notifications, orca.statusBar], [[], []])
 })
 
 // The command that opens the panel

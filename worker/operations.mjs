@@ -335,9 +335,10 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
     load,
     unload,
     async resume(id) {
-      const op = view(known(id))
-      if (!op.resumable) throw new InputError('operation', op.reason ?? 'This cannot be resumed.')
-      return start({ ...known(id), state: 'running', reason: null, startedAt: now(), endedAt: null })
+      const { untold, ...op } = known(id)
+      const { resumable, reason } = view(op)
+      if (!resumable) throw new InputError('operation', reason ?? 'This cannot be resumed.')
+      return start({ ...op, state: 'running', reason: null, startedAt: now(), endedAt: null })
     },
     cancel(id) {
       for (const { op, stop } of working()) if (op.id === id) stop.abort()

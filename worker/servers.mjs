@@ -45,7 +45,7 @@ function parseAddress(value) {
   return { url: `${url.origin}${url.pathname.replace(/\/+$/, '')}`, name: url.hostname }
 }
 
-function parseHost(value) {
+export function parseHost(value) {
   const refuse = message => { throw new InputError('host', message) }
   const given = text(value)
   if (!given) refuse('Enter an SSH host.')
@@ -58,6 +58,7 @@ function parseHost(value) {
   const host = plain ?? inner ?? place
   if (!host || user === '' || (plain === undefined && !isIPv6(host))) refuse('Enter the SSH host as host, user@host or user@host:port.')
   if (user?.includes(':')) refuse('A password cannot be part of the SSH host.')
+  if (user && /[[\]]/.test(user)) refuse('An SSH user cannot contain [ or ].')
   if (host.startsWith('-') || user?.startsWith('-')) refuse('An SSH host or user cannot start with “-”.')
   return { host, user, port: port === undefined ? undefined : parsePort(port, 'host', 'The SSH port') }
 }

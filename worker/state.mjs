@@ -23,7 +23,8 @@ const NEXT = { signin: 'token', 'not-ollama': 'address', 'too-old': 'update', re
 // These say something about the server, any other failure only about one answer.
 const AWAY = ['unreachable', 'timeout', 'lost', 'signin', 'redirect', 'certificate']
 
-const cut = item => Object.fromEntries(Object.entries(item).map(([key, value]) => [key, typeof value === 'string' ? value.slice(0, MOST_TEXT) : value]))
+// `is` is the full name of a model, a little longer than the name, and has to stay whole to tell two models apart.
+const cut = item => Object.fromEntries(Object.entries(item).map(([key, value]) => [key, typeof value === 'string' ? value.slice(0, key === 'is' ? MOST_TEXT + 100 : MOST_TEXT) : value]))
 const pause = (ms, signal) => delay(Math.max(0, ms), undefined, { signal }).catch(() => {})
 const nothing = () => ({ items: [], total: 0, size: null, readAt: null, stale: false, note: null, read: 0 })
 
@@ -135,15 +136,13 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
   function removedModel(id, name) {
     const entry = entries.get(id)
     if (!entry) return
-    const { items, total, size, ...rest } = entry.models
-    if (items.length < total) { // the next one of those that are left out takes its place
-      changedModels(id)
-      return readAgain('models', id, entry.dest)
-    }
+    const { items, total, size, stale } = entry.models
+    const whole = items.length === total
+    const gone = items.find(item => item.is === canonicalName(name))
     entry.changed = ++entry.reads
-    const gone = items.find(item => item.is === cut({ is: canonicalName(name) }).is)
-    if (gone) entry.models = { ...rest, items: items.filter(item => item !== gone), total: total - 1, size: size === null || gone.remote ? size : size - gone.size }
+    if (gone) entry.models = { ...entry.models, items: items.filter(item => item !== gone), total: total - 1, size: size === null || gone.remote ? size : size - gone.size, stale: stale || !whole }
     changed()
+    if (!whole) readAgain('models', id, entry.dest) // one of those that were left out takes its place
   }
 
   // Gives the error when it failed.

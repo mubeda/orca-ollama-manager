@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import manifest from '../orca-plugin.json' with { type: 'json' }
+import { unless } from './state.mjs'
 
 const PANEL = 'ollama'
 const STATES = {
@@ -51,57 +52,42 @@ export function createStatus({ orca, state, operations, timings, runOrca = orcaR
     }
   }
 
+  const NO_ANSWER = () => new Error('Orca did not take the status bar item in time.')
+
   // One after another, so that an older one never comes last. One that failed is sent again with the next change, or after a while.
   async function show() {
     if (sending) return
     sending = true
-    try {
-      while (!closed && orca.host.has('statusBar.update')) {
-        const next = item()
-        const text = JSON.stringify(next)
-        if (text === sent) break
+    while (!closed && orca.host.has('statusBar.update')) {
+      const next = item()
+      const text = JSON.stringify(next)
+      if (text === sent) break
+      try {
+        await unless(AbortSignal.timeout(timings.barMs), orca.host.call('statusBar.update', next), NO_ANSWER)
         sent = text
-        await orca.host.call('statusBar.update', next)
+      } catch (error) {
+        sent = undefined
+        onError(error)
+        if (JSON.stringify(item()) === text) break
       }
-    } catch (error) { onError(error) }
+    }
     sending = false
   }
 
-  // Orca can lose the item when its window is loaded again.
-  const again = setInterval(() => { sent = undefined; show() }, timings.barMs)
-
-  // For what no panel shows.
+  // For what no panel shows. Gives whether there is nothing left to tell.
   async function notify(title, body) {
+    const quiet = () => closed || state.pages() > 0
     try {
+      if (quiet()) return false
       const wanted = await orca.settings.get('notifyWhenPullEnds') !== false
-      if (wanted && !closed && !state.pages()) await orca.host.call('notifications.show', { title, body: body.slice(0, 500) })
-    } catch (error) { onError(error) }
+      if (quiet()) return false
+      if (wanted) await orca.host.call('notifications.show', { title, body: body.slice(0, 500) })
+      return true
+    } catch (error) {
+      onError(error)
+      return false
+    }
   }
-
-  operations.onEnded(({ model, serverName, state: end, result, reason }) => {
-    if (end !== 'cancelled') notify(`${model.slice(0, 150)}: ${RESULTS[result] ?? ENDS[end]}`, `On ${serverName.slice(0, 100)}. ${reason ?? ''}`.trim())
-  })
-
-  // Orca draws a panel that was open only after the worker runs.
-  const telling = setTimeout(() => {
-    const lost = operations.untold()
-    if (!lost.length) return
-    const [{ model, serverName }] = lost
-    operations.told()
-    notify(manifest.name, lost.length > 1
-      ? `${lost.length} downloads were interrupted. Open the panel to resume them.`
-      : `${model.slice(0, 150)} on ${serverName.slice(0, 100)} was interrupted. Open the panel to resume it.`)
-  }, timings.startMs)
-
-  state.onChange(show)
-  state.onPages(() => {
-    if (!state.pages()) return
-    clearTimeout(telling)
-    operations.told()
-    hint = null
-    show()
-  })
-  show()
 
   // The plugin can be installed twice, and Orca does not tell it which one it is. Each has a log of its own.
   async function findKey() {
@@ -130,6 +116,33 @@ export function createStatus({ orca, state, operations, timings, runOrca = orcaR
       throw error
     } finally { show() }
   })
+
+  // Orca can lose the item when its window is loaded again.
+  const again = setInterval(() => { sent = undefined; show() }, timings.barMs)
+
+  // Orca draws a panel that was open only after the worker runs.
+  const telling = setTimeout(async () => {
+    const lost = operations.untold()
+    if (!lost.length) return
+    const [{ model, serverName }] = lost
+    const told = await notify(manifest.name, lost.length > 1
+      ? `${lost.length} downloads were interrupted. Open the panel to resume them.`
+      : `${model.slice(0, 150)} on ${serverName.slice(0, 100)} was interrupted. Open the panel to resume it.`)
+    if (told) operations.told()
+  }, timings.startMs)
+
+  operations.onEnded(({ model, serverName, state: end, result, reason }) => {
+    if (end !== 'cancelled') notify(`${model.slice(0, 150)}: ${RESULTS[result] ?? ENDS[end]}`, `On ${serverName.slice(0, 100)}. ${reason ?? ''}`.trim())
+  })
+  state.onChange(show)
+  state.onPages(() => {
+    if (!state.pages()) return
+    clearTimeout(telling)
+    operations.told()
+    hint = null
+    show()
+  })
+  show()
 
   return {
     close() {

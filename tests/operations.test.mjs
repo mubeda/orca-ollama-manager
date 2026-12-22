@@ -875,6 +875,24 @@ test('after a deletion a list that is not whole is read again', async t => {
   assert.deepEqual([count, total, note], [2000, 2000, null])
 })
 
+test('a deleted model leaves a list that is not whole at once, also when the list cannot be read again', async t => {
+  const { page, ollama } = await setup(t, { local: { models: Array.from({ length: 2001 }, (_, i) => model(`m${i}`)) }, timings: SLOW })
+  await shown(page, 2000)
+  const held = Promise.withResolvers()
+  ollama.behavior['/api/delete'] = { until: held.promise }
+  const deleted = change(page, 'm0', 'delete', { digest: digest('m0') })
+  await until(() => deletions(ollama).length)
+  ollama.behavior['/api/tags'] = { status: 500 }
+  held.resolve()
+  assert.ok((await deleted).ok)
+  const { count, total, stale } = await until(async () => {
+    const { models } = (await page.state()).lists
+    return models.count === 1999 && models
+  })
+  assert.deepEqual([count, total, stale], [1999, 2000, true])
+  assert.ok(!(await page.list('models')).some(({ name }) => name === 'm0'))
+})
+
 test('a deletion that had to wait shows what it found, also when it refuses', async t => {
   const { page, ollama } = await setup(t, { local: { models: [model('one'), model('two')] }, timings: SLOW })
   await shown(page, 2)
@@ -914,6 +932,15 @@ test('a name as long as names can be is the same model in both lists', async t =
   await shown(page, 1)
   assert.ok((await change(page, name, 'load', { keepAlive: null })).ok)
   assert.equal((await page.list('models'))[0].is, (await page.list('operations'))[0].is)
+})
+
+test('two long names that differ only at the end are two models', async t => {
+  const [one, two] = ['1', '2'].map(tag => `${'a'.repeat(1990)}:${tag}`)
+  const { page } = await setup(t, { local: { models: [model(one), model(two)].map((m, i) => ({ ...m, digest: digest(String(i)) })) }, timings: SLOW })
+  await shown(page, 2)
+  assert.equal(new Set((await page.list('models')).map(({ is }) => is)).size, 2)
+  assert.ok((await change(page, two, 'delete', { digest: digest('1') })).ok)
+  assert.deepEqual((await page.list('models')).map(({ name }) => name), [one])
 })
 
 test('a list that was read while a model was deleted does not bring it back', async t => {

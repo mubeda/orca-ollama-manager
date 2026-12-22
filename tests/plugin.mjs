@@ -82,7 +82,10 @@ function openPage(orca, name = randomUUID()) {
 
 export async function setup(t, { local = {}, orca = fakeOrca(), page = true, ...deps } = {}) {
   const ollama = await startOllama(local)
-  const worker = await start(orca, { timings: FAST, localUrl: ollama.url, tlsAgent, runOrca: async () => { throw new Error('no Orca here') }, ...deps })
+  const worker = await start(orca, { timings: FAST, localUrl: ollama.url, tlsAgent, runOrca: async () => { throw new Error('no Orca here') }, ...deps }).catch(async error => {
+    await ollama.close()
+    throw error
+  })
   const pages = []
   const open = name => { const made = openPage(orca, name); pages.push(made); return made }
   t.after(async () => { for (const each of pages) each.close(); await worker.close(); await ollama.close() })
