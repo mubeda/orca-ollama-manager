@@ -27,8 +27,10 @@ export function tlsAgent() {
 }
 
 // The times of the plugin, a hundred times faster: a second takes 10 ms here.
-export const FAST = { presentMs: 500, stateMs: 250, gapMs: 3, memoryMs: 50, checkMs: 300, startMs: 100, barMs: 600 }
+export const FAST = { presentMs: 100, hereMs: 30, sureMs: 0, stateMs: 250, gapMs: 3, memoryMs: 50, checkMs: 300, startMs: 100, barMs: 600 }
 const PRESENT_LIMIT = 1200
+// With these a closed panel is noticed only when something asks for it.
+export const LATE = { ...FAST, presentMs: 60_000, memoryMs: 60_000, checkMs: 60_000 }
 
 export async function until(check, what = 'waited in vain') {
   for (const end = Date.now() + 15_000; Date.now() < end;) {
@@ -39,24 +41,44 @@ export async function until(check, what = 'waited in vain') {
   assert.fail(what)
 }
 
-// A page as the panel is one: two requests say that it is there, and it has no timer.
-export function openPage(orca, name = randomUUID()) {
+// A pull ends while `path`, which a refresh asked, has no answer. With `late` that times out before the pull has read its list.
+export async function pullBeside({ far, path, late, refresh, pull }) {
+  const asked = async (path, act) => {
+    const count = paths(far, path)
+    const done = act()
+    await until(() => paths(far, path) > count)
+    return { done }
+  }
+  far.behavior[path] = { silent: true }
+  const refreshed = await asked(path, refresh)
+  const held = Promise.withResolvers()
+  delete far.behavior[path]
+  if (late) far.behavior['/api/tags'] = { until: held.promise }
+  await asked('/api/tags', pull)
+  if (late) delete far.behavior['/api/tags'] // what is asked from now on is answered
+  await refreshed.done
+  held.resolve()
+}
+
+// A page as the panel is one: a request that is always pending says that it is there, and it has no timer.
+export function openPage(orca, name = randomUUID(), panel = randomUUID(), presentLimit = PRESENT_LIMIT) {
   const stop = new AbortController()
+  let hidden = false
   const errors = []
   const keep = async () => {
-    while (!stop.signal.aborted) {
-      const start = Date.now()
-      await orca.request('present', { page: name }, { signal: stop.signal, timeoutMs: PRESENT_LIMIT })
-        .catch(error => { if (!stop.signal.aborted) errors.push(error.message) })
-      if (Date.now() - start < 5) await wait(5) // the worker is ending
+    while (!hidden && !stop.signal.aborted) {
+      const { again, retryAfterMs } = await orca.request('present', { page: name }, { signal: stop.signal, timeoutMs: presentLimit, panel })
+        .catch(error => { if (!hidden && !stop.signal.aborted && !error.retryAfterMs) errors.push(error.message); return error })
+      if (!again) await wait(retryAfterMs ?? 5) // the worker is ending, or Orca took no more
     }
   }
   keep()
-  keep()
-  const ask = (request, input) => orca.request(request, input, { signal: stop.signal, timeoutMs: 60_000 })
+  const ask = (request, input) => orca.request(request, input, { signal: stop.signal, timeoutMs: 60_000, panel })
   const state = () => ask('state', { worker: null, since: 0 })
   return {
-    errors, ask, state, close: () => stop.abort(),
+    errors, ask, state, panel,
+    close: () => { hidden = true }, // Orca 1.4.317 ends nothing that a closed panel asked
+    closeWindow: () => stop.abort(),
     async list(kind, between = () => {}) {
       const { [kind]: head } = (await state()).lists
       const items = []
@@ -85,16 +107,16 @@ export function openPage(orca, name = randomUUID()) {
   }
 }
 
-export async function setup(t, { local = {}, orca = fakeOrca(), page = true, ...deps } = {}) {
+export async function setup(t, { local = {}, orca = fakeOrca(), page = true, presentLimit, ...deps } = {}) {
   const ollama = await startOllama(local)
   const worker = await start(orca, { ssh: NO_SSH, computer: NO_START, timings: FAST, localUrl: ollama.url, tlsAgent, runOrca: async () => { throw new Error('no Orca here') }, ...deps }).catch(async error => {
     await ollama.close()
     throw error
   })
   const pages = []
-  const open = name => { const made = openPage(orca, name); pages.push(made); return made }
+  const open = (...about) => { const made = openPage(orca, ...about); pages.push(made); return made }
   t.after(async () => { for (const each of pages) each.close(); await worker.close(); await ollama.close() })
-  return { orca, ollama, worker, open, page: page ? open() : undefined }
+  return { orca, ollama, worker, open, page: page ? open(undefined, undefined, presentLimit) : undefined }
 }
 export async function another(t, options) {
   const ollama = await startOllama(options)

@@ -10,7 +10,7 @@ import { TIMINGS } from '../worker/state.mjs'
 import { createTlsAgent } from '../worker/trust.mjs'
 import { model, startOllama } from './fake-ollama.mjs'
 import { fakeOrca } from './fake-orca.mjs'
-import { FAST, TOKEN, add, another, authority, paths, running, setup, tlsAgent, until } from './plugin.mjs'
+import { FAST, LATE, TOKEN, add, another, authority, paths, running, setup, tlsAgent, until } from './plugin.mjs'
 
 // Presence
 
@@ -63,45 +63,277 @@ test('a page stays open for 10 minutes without a gap, a timeout or a second chec
   assert.ok(paths(ollama, '/api/ps') - before > 40)
 })
 
-test('the only request of a page is never answered', async t => {
-  const { orca, worker } = await setup(t, { page: false })
-  const stop = new AbortController()
-  let answered = false
-  orca.request('present', { page: 'one' }, { signal: stop.signal }).then(() => { answered = true }, () => {})
-  await wait(1200)
-  assert.deepEqual([answered, worker.state.pages()], [false, 1])
-  stop.abort()
+test('a closed panel is noticed when its page is asked, a closed window at once', async t => {
+  const { worker, open } = await setup(t, { page: false, timings: { ...FAST, memoryMs: 60_000, checkMs: 60_000 } })
+  const [hidden, gone] = [open(), open()]
+  await until(() => worker.state.pages() === 2)
+  gone.closeWindow()
+  assert.equal(worker.state.pages(), 1)
+  hidden.close()
+  assert.equal(await worker.state.stillOpen(), false)
   assert.equal(worker.state.pages(), 0)
+
+  // It is asked from time to time also when nobody needs to know it, long before its time limit.
+  await wait(20)
+  const start = Date.now()
+  open().close()
+  await until(() => worker.state.pages() === 0)
+  assert.ok(Date.now() - start < 1000, `${Date.now() - start} ms`)
 })
 
-test('a page whose requests all ran out is opened again with its next one', async t => {
-  const { orca, ollama, worker } = await setup(t, { page: false })
+test('once the panel is closed, a check that runs asks nothing more', async t => {
+  for (const some of [['/api/version'], ['/api/version', '/api/ps']]) {
+    const held = Promise.withResolvers()
+    const { page, ollama } = await setup(t, { local: { behavior: { [some.at(-1)]: { until: held.promise } } }, timings: LATE })
+    await until(() => paths(ollama, some.at(-1)) === 1)
+    page.close()
+    held.resolve()
+    await wait(100)
+    assert.deepEqual(ollama.requests.map(({ path }) => path), some)
+  }
+})
+
+test('Test connection and the details end when it is noticed that the panel closed', async t => {
+  const { page, ollama, worker } = await setup(t, { local: { models: [model('one')] }, timings: LATE })
+  await page.server(running, LOCAL_ID)
+  await until(async () => (await page.list('models')).length === 1)
+  const other = await another(t, { behavior: { '/api/version': { silent: true } } })
+  ollama.behavior['/api/show'] = { silent: true }
+  const asked = [page.ask('server.test', { id: null, dest: null, input: { kind: 'address', name: '', address: other.url } }), page.ask('model.show', { serverId: LOCAL_ID, dest: LOCAL_ID, model: 'one' })]
+  await until(() => other.requests.length && paths(ollama, '/api/show'))
+  page.close()
+  const start = Date.now()
+  assert.equal(await worker.state.stillOpen(), false)
+  assert.deepEqual((await Promise.all(asked)).map(({ ok }) => ok), [false, false])
+  assert.ok(Date.now() - start < 1000)
+})
+
+test('a clock that is set back does not keep a closed panel open', async t => {
+  const { page, worker } = await setup(t, { timings: { ...LATE, sureMs: 200 } })
+  await page.server(running, LOCAL_ID)
+  page.close()
+  await wait(250)
+  const { now } = Date
+  t.mock.method(Date, 'now', () => now() - 60_000)
+  assert.equal(await worker.state.stillOpen(), false)
+})
+
+test('many questions in a short time cost few messages', async t => {
+  const { orca, page, worker } = await setup(t, { timings: { ...LATE, sureMs: TIMINGS.sureMs } })
+  await page.server(running, LOCAL_ID)
+  let messages = 0
+  const { request } = orca
+  orca.request = (name, ...what) => { if (name === 'present') messages++; return request(name, ...what) }
+  const start = Date.now()
+  for (let i = 0; i < 120; i++) {
+    assert.equal(await worker.state.stillOpen(), true)
+    await wait(10)
+  }
+  assert.ok(messages <= (Date.now() - start) / 500 + 1, `${messages} messages`)
+})
+
+test('what waits for its turn when the panel closes is not sent', async t => {
+  const { page, ollama } = await setup(t, { local: { models: [model('one')] }, timings: LATE })
+  await until(async () => (await page.list('models')).length === 1)
+  const held = Promise.withResolvers()
+  ollama.behavior['/api/show'] = { until: held.promise }
+  const here = { serverId: LOCAL_ID, dest: LOCAL_ID }
+  const { length } = ollama.requests
+  const asked = [page.ask('model.show', { ...here, model: 'one' })]
+  await until(() => ollama.requests.length > length)
+  asked.push(page.ask('refresh', here), page.ask('model.show', { ...here, model: 'one' }), page.ask('model.unload', { ...here, model: 'one' }))
+  await wait(30)
+  page.close()
+  held.resolve()
+  await Promise.all(asked)
+  await wait(50)
+  assert.deepEqual(ollama.requests.slice(length).map(({ path }) => path), ['/api/show'])
+})
+
+test('a window that opens while an older one is asked gets its lists', async t => {
+  const held = Promise.withResolvers()
+  const { page, ollama, open, worker } = await setup(t, { local: { models: [model('one')], behavior: { '/api/ps': { until: held.promise } } }, timings: { ...LATE, hereMs: 100 } })
+  await until(() => paths(ollama, '/api/ps') === 1)
+  page.close()
+  held.resolve()
+  await wait(30) // the older one is being asked
+  const start = Date.now()
+  const later = open()
+  await until(async () => (await later.list('models')).length === 1)
+  assert.ok(Date.now() - start < 600, 'before it would be opened again')
+  await until(() => worker.state.pages() === 1)
+})
+
+test('a selection that is saved after the panel closed asks nothing, and neither does Test connection', async t => {
+  const { page, worker, orca } = await setup(t, { timings: LATE })
+  const [other, third] = [await another(t), await another(t)]
+  const at = await add(page, { address: other.url })
+  await page.server(running, at.id)
+  const { length } = other.requests
+  const held = Promise.withResolvers()
+  const { set } = orca.storage
+  const { trial } = worker.servers
+  let waits = 0
+  orca.storage.set = async (...what) => { waits++; await held.promise; return set(...what) }
+  worker.servers.trial = async form => { waits++; await held.promise; return trial(form) }
+  const asked = [page.ask('select', { serverId: at.id, dest: at.dest }), page.ask('server.test', { id: null, dest: null, input: { kind: 'address', name: '', address: third.url } })]
+  await until(() => waits === 2)
+  page.close()
+  held.resolve()
+  await Promise.all(asked)
+  await wait(100)
+  assert.deepEqual([other.requests.length, third.requests.length], [length, 0])
+})
+
+test('a panel that is opened again at once in its window reads everything anew', async t => {
+  const { page, ollama, open, worker } = await setup(t, { local: { models: [model('one')] }, timings: { ...LATE, hereMs: 5000, sureMs: 60_000 } })
+  await until(async () => (await page.list('models')).length === 1)
+  const held = Promise.withResolvers()
+  ollama.behavior['/api/tags'] = { until: held.promise }
+  const earlier = worker.state.present()
+  page.ask('refresh', { serverId: LOCAL_ID, dest: LOCAL_ID }).catch(() => {})
+  await until(() => paths(ollama, '/api/tags') === 2)
+  page.close()
+  const start = Date.now()
+  const later = open(undefined, page.panel)
+  await until(() => paths(ollama, '/api/tags') === 3)
+  assert.equal(await earlier(), false)
+  assert.ok(Date.now() - start < 600, 'before the time limit of the older page')
+  assert.equal(worker.state.pages(), 1)
+  assert.equal((await later.state()).lists.models.stale, true)
+  ollama.models.push(model('two'))
+  held.resolve()
+  await until(async () => (await later.list('models')).length === 2)
+  assert.equal((await later.state()).lists.models.stale, false)
+})
+
+test('two pages in one window do not take turns in closing each other', async t => {
+  const { ollama, open, worker } = await setup(t, { page: false, timings: LATE })
+  open('one', 'window')
+  open('two', 'window')
+  await until(() => worker.state.pages() === 2)
+  await wait(100)
+  const { length } = ollama.requests
+  await wait(100)
+  assert.deepEqual([worker.state.pages(), ollama.requests.length], [2, length])
+})
+
+test('a window that was closed does not hold up the refresh of the other one', async t => {
+  const { ollama, open, page } = await setup(t, { timings: { ...FAST, presentMs: 60_000, hereMs: 60_000 } })
+  open().close()
+  const before = paths(ollama, '/api/ps')
+  await until(() => paths(ollama, '/api/ps') > before + 3)
+  assert.deepEqual(page.errors, [])
+})
+
+test('a page that answers late is still there', async t => {
+  const { orca, worker } = await setup(t, { page: false, timings: { ...FAST, presentMs: 60_000, hereMs: 60_000, memoryMs: 60_000, checkMs: 60_000 } })
+  const present = () => orca.request('present', { page: 'one' }, { timeoutMs: 120_000 })
+  const seen = []
+  worker.state.onPages(() => seen.push(worker.state.pages()))
+  const first = present()
+  const asked = [worker.state.stillOpen()]
+  assert.deepEqual(await first, { ok: true, again: true })
+  await wait(50)
+  asked.push(worker.state.stillOpen(), worker.state.stillOpen())
+  assert.deepEqual(await present(), { ok: true, again: true }) // it answers the first, and the others are one question
+  const next = present()
+  assert.deepEqual(await Promise.all(asked), [true, true, true])
+  assert.deepEqual(seen, [1])
+
+  await worker.close()
+  assert.deepEqual(await next, { ok: true, again: false })
+})
+
+test('a page that was paused for long is opened again with its next request', async t => {
+  const { orca, ollama, worker, open } = await setup(t, { page: false })
   const other = await another(t)
   await worker.servers.save({ id: null, dest: null, input: { kind: 'address', name: '', address: other.url } })
-  const present = timeoutMs => [1, 2].map(() => orca.request('present', { page: 'one' }, { timeoutMs }).catch(() => {}))
-  await Promise.all(present(2000)) // long enough for the first checks
-  assert.equal(worker.state.pages(), 0)
+  const page = open('one', 'window')
+  await until(() => paths(ollama, '/api/tags') && paths(other, '/api/tags'))
+  page.close()
+  await until(() => worker.state.pages() === 0)
   await wait(50) // one that was sent just before still arrives
   const before = ollama.requests.length
   assert.equal(paths(other, '/api/version'), 1)
   await wait(150)
   assert.equal(ollama.requests.length, before)
   for (const each of [ollama, other]) each.behavior['*'] = { delay: 40 }
-  const again = present(100)
+  open('one', 'window')
+  await until(worker.state.pages)
   const { lists } = await orca.request('state', { worker: null, since: 0 })
   assert.equal(lists.models.stale, true)
   assert.ok(lists.models.readAt > 0)
   const { items } = await orca.request('list', { kind: 'servers', serverId: null, dest: null, version: lists.servers.version, from: 0 })
   assert.deepEqual(items.map(s => [s.state, s.stale]), [['running', true], ['running', true]])
   await until(() => paths(other, '/api/version') === 2 && ollama.requests.length > before)
-  await Promise.all(again)
+})
+
+test('a page that was paused for long gets what is known marked with its time, also when another window stayed open', async t => {
+  const { ollama, worker, open } = await setup(t, { page: false, timings: LATE, local: { models: [model('one')] } })
+  const page = open(undefined, undefined, 60_000)
+  const last = open('one', 'window')
+  await until(async () => { const { models } = (await page.state()).lists; return models.count === 1 && !models.stale })
+  await wait(50)
+  last.close()
+  await until(() => worker.state.pages() === 1) // its last request ran out
+  ollama.behavior['*'] = { delay: 100 }
+  ollama.models.push(model('two'))
+  open('one', 'window')
+  await until(() => worker.state.pages() === 2)
+  const { models } = (await page.state()).lists
+  assert.deepEqual([models.stale, models.count], [true, 1])
+  assert.ok(models.readAt > 0)
+  await until(async () => { const { models } = (await page.state()).lists; return models.count === 2 && !models.stale })
+})
+
+test('a page that comes back while a check goes on gets everything read again', async t => {
+  const { ollama, worker, open } = await setup(t, { page: false, timings: LATE, local: { models: [model('one')] } })
+  const other = await another(t)
+  await worker.servers.save({ id: null, dest: null, input: { kind: 'address', name: '', address: other.url } })
+  const page = open(undefined, undefined, 60_000)
+  const last = open('one', 'window')
+  const settled = async () => { const { models, memory } = (await page.state()).lists; return !models.stale && !memory.stale && models.readAt && (await page.list('servers')).every(({ state, stale }) => state === 'running' && !stale) }
+  await until(settled)
+  last.close()
+  await until(() => worker.state.pages() === 1)
+  const held = Promise.withResolvers()
+  const before = [ollama, other].map(each => paths(each, '/api/tags'))
+  for (const each of [ollama, other]) each.behavior['/api/tags'] = { until: held.promise }
+  const refreshed = page.ask('refresh', { serverId: LOCAL_ID, dest: LOCAL_ID }) // answers when it is through
+  await until(() => [ollama, other].every((each, i) => paths(each, '/api/tags') > before[i]))
+  ollama.loaded.push({ ...model('one'), size_vram: 5, context_length: 4096 })
+  open('one', 'window', 60_000)
+  await until(() => worker.state.pages() === 2)
+  assert.ok(!await settled())
+  const next = Promise.withResolvers()
+  for (const each of [ollama, other]) each.behavior['/api/tags'] = { until: next.promise }
+  held.resolve()
+  await wait(50) // the answer from before
+  assert.equal((await page.state()).lists.models.stale, true)
+  next.resolve()
+  await refreshed
+  await until(settled)
+  assert.equal((await page.state()).lists.memory.count, 1)
+})
+
+test('a panel that opens in another window right after the last one closed does not show the old lists as current', async t => {
+  const { ollama, open, page } = await setup(t, { timings: LATE, local: { models: [model('one')] } })
+  await until(async () => { const { models } = (await page.state()).lists; return models.count === 1 && !models.stale })
+  page.close()
+  ollama.models.push(model('two'))
+  ollama.behavior['*'] = { delay: 100 }
+  const next = open()
+  const { models } = (await next.state()).lists
+  assert.deepEqual([models.stale, models.count], [true, 1])
+  await until(async () => { const { models } = (await next.state()).lists; return models.count === 2 && !models.stale })
 })
 
 test('opening the panel in another window checks every server, too', async t => {
   const { ollama, open, page } = await setup(t, { timings: { ...FAST, checkMs: 60_000 } })
   const other = await another(t)
-  await add(page, { address: other.url })
-  await until(() => paths(other, '/api/ps') === 1 && paths(ollama, '/api/tags') === 1)
+  const { id } = await add(page, { address: other.url })
+  for (const each of [id, LOCAL_ID]) await page.server(running, each) // a check that still runs is not begun again
   open()
   await until(() => paths(other, '/api/version') > 1 && paths(ollama, '/api/version') > 1)
   await wait(50)
@@ -111,8 +343,8 @@ test('opening the panel in another window checks every server, too', async t => 
 test('a reload and a second window do not stop the refresh, the last one closing does', async t => {
   const { ollama, open, page, worker } = await setup(t)
   const other = await another(t)
-  await add(page, { address: other.url })
-  await until(() => paths(other, '/api/ps') === 1)
+  const { id } = await add(page, { address: other.url })
+  await page.server(running, id)
   const second = open()
   await wait(20)
   page.close()
@@ -147,7 +379,8 @@ test('the end of the worker leaves no timer, no request and no connection', asyn
     const orca = fakeOrca()
     const worker = await start(orca, { localUrl: ollama.url })
     const { worker: name } = await orca.request('state', { worker: null, since: 0 })
-    const asked = [orca.request('present', { page: 'one' }), orca.request('present', { page: 'one' }), orca.request('state', { worker: name, since: 1e9 })]
+    const present = async () => { while ((await orca.request('present', { page: 'one' })).again); }
+    const asked = [present(), orca.request('state', { worker: name, since: 1e9 })]
     await orca.request('model.pull', { serverId: 'local', dest: 'local', model: 'one' })
     while (!['/api/tags', '/api/pull'].every(path => ollama.requests.some(r => r.path === path))) await new Promise(resolve => setTimeout(resolve, 5))
     const start_ = Date.now()
@@ -231,14 +464,27 @@ test('state is answered at once to a stranger, else when something changed', asy
   assert.equal((await page.ask('state', { worker: id, since: revision })).revision, revision)
   assert.ok(Date.now() - start >= 240, 'answered before 25 s without a change')
 
-  start = Date.now()
-  const pending = page.ask('state', { worker: id, since: revision })
-  await wait(10)
+  start = Date.now() // right after the last answer
   worker.state.changed()
+  await wait(10) // the way of the request, which does not come on top
+  const pending = page.ask('state', { worker: id, since: revision })
   worker.state.changed()
   assert.equal((await pending).revision, revision + 2)
   assert.ok(Date.now() - start >= 55 && Date.now() - start < 200)
   assert.ok(orca.sizes.filter(({ name }) => name === 'state').every(({ size }) => size < 8000))
+})
+
+test('the way of a request does not come on top of the pause between two states', async t => {
+  const { page, worker } = await setup(t, { timings: { ...LATE, gapMs: 300 } })
+  await page.server(running, LOCAL_ID)
+  await wait(50)
+  const { worker: id, revision } = await page.state()
+  const start = performance.now()
+  worker.state.changed()
+  await wait(150)
+  await page.ask('state', { worker: id, since: revision })
+  const took = performance.now() - start
+  assert.ok(took > 290 && took < 420, `${took} ms`)
 })
 
 test('a server that goes away is noticed with the next reading of its memory', async t => {
@@ -751,7 +997,7 @@ test('memory that became due during a check is read once, and right after it', a
   const from = ollama.requests.length
   await page.ask('refresh', { serverId: LOCAL_ID, dest: LOCAL_ID })
   await wait(40)
-  assert.deepEqual(ollama.requests.slice(from).map(({ path }) => path).filter((path, i, all) => i > all.indexOf('/api/version')), ['/api/ps', '/api/tags'])
+  assert.deepEqual(ollama.requests.slice(from).map(({ path }) => path).filter((path, i, all) => i > all.indexOf('/api/version')), ['/api/tags', '/api/ps'])
 })
 
 test('Test connection sends nothing once the worker has ended, also when the key store does not answer', async t => {
@@ -864,7 +1110,7 @@ test('the memory is read 5 s after it was read last, whoever read it', async t =
   await wait(100)
   assert.equal(times.at(-1), read, 'not again when the earlier rhythm says so')
   await until(() => times.at(-1) > read)
-  assert.ok(times.at(-1) - read >= 190, `${times.at(-1) - read} ms`)
+  assert.ok(times.at(-1) - read >= 120, `${times.at(-1) - read} ms`) // the earlier rhythm would give 50, and a busy computer is not exact
 
   // Counted from the request, however long the answer takes.
   ollama.behavior['/api/ps'] = { delay: 150 }
@@ -1213,4 +1459,77 @@ test('the token is in no answer, log line or stored value, and goes to no other 
   assert.ok(!everything.includes('secret-token'), everything.slice(everything.indexOf('secret-token') - 200, everything.indexOf('secret-token') + 40))
   assert.equal(third.requests.length, 0)
   assert.equal(orca.data.secrets.size, 1)
+})
+
+test('a check of a server that runs asks for the models in memory first', async t => {
+  const { page, ollama } = await setup(t, { timings: { ...LATE, checkMs: 300 } })
+  await page.server(running, LOCAL_ID)
+  const { length } = ollama.requests
+  await until(() => ollama.requests.length >= length + 3)
+  assert.deepEqual(ollama.requests.slice(length, length + 3).map(({ path }) => path), ['/api/ps', '/api/version', '/api/tags'])
+})
+
+test('the regular reading does not wait for the answer of the page', async t => {
+  const { orca, ollama } = await setup(t, { page: false, timings: { ...LATE, sureMs: 500, hereMs: 2000, memoryMs: 1000 } })
+  let over = false
+  t.after(() => { over = true })
+  const slow = async () => {
+    while (!over && (await orca.request('present', { page: 'one' }, { timeoutMs: 60_000 })).again) await wait(300)
+  }
+  slow().catch(() => {})
+  const times = []
+  for (let count = 0; count < 5; count++) {
+    await until(() => paths(ollama, '/api/ps') > count)
+    times.push(performance.now())
+  }
+  const gaps = times.slice(1).map((time, i) => time - times[i])
+  assert.ok(Math.min(...gaps) < 1200, `${gaps} ms between two of them`)
+})
+
+test('what a panel sent before it was closed counts from when it was asked, and only for what was asked before', async t => {
+  const { orca, ollama, worker } = await setup(t, { page: false, timings: { ...LATE, sureMs: 300, hereMs: 2000 } })
+  const present = () => orca.request('present', { page: 'one' }, { timeoutMs: 60_000 })
+  assert.deepEqual(await present(), { ok: true, again: true }) // asked for the first request
+  await wait(200)
+  const anew = worker.state.stillOpen(0)
+  await wait(150)
+  present().catch(() => {}) // the last word, which was under way for 350 ms
+  assert.deepEqual([await worker.state.stillOpen(), await anew], [false, false])
+  assert.equal(ollama.requests.length, 0) // once more, right before it would have been sent
+})
+
+test('the last word of a closed panel that comes after it counted as closed does nothing', async t => {
+  const { orca, ollama, worker, open } = await setup(t, { page: false, timings: { ...LATE, sureMs: 300 } })
+  const late = async pages => {
+    const { length } = ollama.requests
+    assert.deepEqual(await orca.request('present', { page: 'one' }, { timeoutMs: 60_000 }), { ok: true, again: true })
+    await wait(50)
+    assert.deepEqual([worker.state.pages(), ollama.requests.length], [pages, length])
+  }
+  const page = open('one', 'window', 60_000)
+  await until(() => paths(ollama, '/api/tags'))
+  page.close()
+  assert.equal(await worker.state.stillOpen(0), false)
+  await late(0)
+
+  const other = open(undefined, undefined, 60_000)
+  const fresh = async () => { const { models, memory } = (await other.state()).lists; return !models.stale && !memory.stale }
+  await until(fresh)
+  await late(1)
+  assert.ok(await fresh())
+
+  // A new page that opens has to answer, too, before it counts for those who ask.
+  other.close()
+  const told = worker.state.stillOpen(0)
+  orca.request('present', { page: 'two' }, { timeoutMs: 60_000 }).catch(() => {})
+  assert.equal(await told, false)
+})
+
+test('what is asked anew does not take the last word of a panel that was just closed', async t => {
+  const { page, worker } = await setup(t, { timings: { ...LATE, sureMs: 60_000 } })
+  await page.server(running, LOCAL_ID)
+  const present = worker.state.present()
+  assert.equal(await present(0), true)
+  page.close()
+  assert.deepEqual([await present(), await present(0), await worker.state.stillOpen()], [true, false, false])
 })

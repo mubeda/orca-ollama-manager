@@ -65,7 +65,7 @@ export async function openPage({ width = 320, height = 720, theme = 'dark', orca
       return { value }
     } catch (error) {
       if (error.code === 'ERR_ASSERTION') box.errors.push(error.message)
-      return { code: error.code ?? error.message }
+      return { code: error.code ?? error.message, retryAfterMs: error.retryAfterMs }
     }
   })
   await page.evaluateOnNewDocument(themes => {
@@ -77,8 +77,8 @@ export async function openPage({ width = 320, height = 720, theme = 'dark', orca
             (Array.isArray(value) ? [...value].every(json) : value?.constructor === Object && Object.values(value).every(json))
           const fits = input === undefined || json(input)
           if (!fits) console.error(`${name}: not JSON`)
-          const { value, code } = fits ? await window.askOrca(name, input, timeoutMs) : { code: 'invalid_params' }
-          if (code) throw Object.assign(new Error(code), { code })
+          const { value, code, retryAfterMs } = fits ? await window.askOrca(name, input, timeoutMs) : { code: 'invalid_params' }
+          if (code) throw Object.assign(new Error(code), { code }, retryAfterMs && { retryAfterMs })
           return value
         }
       },
@@ -108,11 +108,8 @@ export async function openPage({ width = 320, height = 720, theme = 'dark', orca
   await page.goto('http://panel.test/')
 
   return Object.assign(box, {
-    async reload() {
-      life.abort()
-      life = new AbortController()
-      await page.reload()
-    },
+    // Orca 1.4.317 ends nothing that a page asked when it is loaded again or closed.
+    reload: () => page.reload(),
     // Orca ends the worker and starts another one with the same storage.
     async restart(more = {}, between = async () => {}) {
       const { data } = box.orca
@@ -128,7 +125,6 @@ export async function openPage({ width = 320, height = 720, theme = 'dark', orca
       box.orca = next
     },
     async close() {
-      life.abort()
       await page.close()
       await box.worker.close()
     }

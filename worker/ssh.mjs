@@ -128,7 +128,7 @@ export function createSshConnection({ server, program = sshProgram(), configFile
       if (error) throw error
     }
     may()
-    const mine = { answered: false }
+    const mine = { role, answered: false }
     links.add(mine)
     const ends = (how, error) => { if (links.delete(mine)) onEnd({ how, role, left: links.size, error }) }
     let about
@@ -165,7 +165,6 @@ export function createSshConnection({ server, program = sshProgram(), configFile
       }
       return agent
     },
-    connected: () => [...links].some(({ answered }) => answered),
-    linked: () => links.size > 0 // also by one that is about to start, or by a load, which gets no answer before its end
+    links: () => [...links] // also one that is about to start, or that of a load, which gets no answer before its end
   }
 }

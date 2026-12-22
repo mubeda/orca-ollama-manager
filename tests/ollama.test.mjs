@@ -150,22 +150,78 @@ for (const slow of [false, true]) {
   })
 }
 
-test('a read whose kept connection was just closed is sent once more, a change is not', async t => {
-  let connections = 0
+// Its server closes a connection when a second request comes over it.
+async function once(t, options) {
+  const seen = { connections: 0, requests: 0 }
   const server = http.createServer((request, response) => {
+    seen.requests++
     if (request.socket.used) return request.socket.destroy()
     request.socket.used = true
     response.end('{"version":"1.0.0","models":[]}')
   })
-  server.on('connection', () => connections++)
+  server.on('connection', () => seen.connections++)
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-  const client = createClient({ base: `http://127.0.0.1:${server.address().port}` })
+  const client = createClient({ base: `http://127.0.0.1:${server.address().port}`, ...options })
   t.after(() => { client.close(); server.close() })
+  return { client, seen }
+}
+
+test('a read whose kept connection was just closed is sent once more, a change is not', async t => {
+  const { client, seen } = await once(t)
   await client.version()
   await client.tags()
-  assert.equal(connections, 2)
+  assert.equal(seen.connections, 2)
   await assert.rejects(client.unload('gemma3'), kind('lost'))
-  assert.equal(connections, 2)
+  assert.equal(seen.connections, 2)
+})
+
+test('whether a request may still be sent is asked last, also before the second try', async t => {
+  const { client, seen } = await once(t)
+  const asked = []
+  const first = client.version()
+  await assert.rejects(client.version({ when: async () => { asked.push(seen.requests); return asked.length < 3 } }), kind('cancelled'))
+  await first
+  await wait(50)
+  assert.deepEqual([asked, seen], [[1, 1, 2], { connections: 1, requests: 2 }]) // after the first one, once more before it leaves, and after its own first try
+})
+
+test('a request whose connection took long is not sent when it may not be sent any more', async t => {
+  const agent = () => {
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 })
+    const connect = agent.createConnection
+    agent.createConnection = (options, ready) => { setTimeout(() => ready(null, connect.call(agent, options)), 100) }
+    return agent
+  }
+  const { server, client } = await setup(t, {}, { agent })
+  let open = true
+  const deleted = client.remove('gemma3', { when: async () => open })
+  await wait(50)
+  open = false
+  await assert.rejects(deleted, kind('cancelled'))
+  await wait(50)
+  assert.deepEqual(server.requests, [])
+  await client.version()
+})
+
+test('for a request that was given up while it waited for its turn nobody is asked', async t => {
+  const { client } = await once(t)
+  const stop = new AbortController()
+  let asked = 0
+  const first = client.version()
+  const given = client.version({ signal: stop.signal, when: async () => ++asked })
+  stop.abort()
+  await assert.rejects(given, kind('cancelled'))
+  await first
+  await client.version()
+  assert.equal(asked, 0)
+})
+
+test('the question before the second try counts for the time limit', async t => {
+  const { client, seen } = await once(t, { limits: { ...LIMITS, checkMs: 300 } })
+  await client.version()
+  let asked = 0
+  await assert.rejects(client.version({ when: async () => ++asked !== 3 || wait(400, true) }), kind('timeout'))
+  assert.equal(seen.requests, 2)
 })
 
 test('the second try has only the time that is left', async t => {

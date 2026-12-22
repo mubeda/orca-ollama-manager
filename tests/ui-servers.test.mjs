@@ -619,6 +619,40 @@ test('an action without an answer is not sent again, and the page reads the stat
   assert.ok(box.requests.filter(({ name, input }) => name === 'state' && input.worker === null).length > states)
 })
 
+test('servers that are older than what the worker knows are marked when that is out of date', async t => {
+  const { box, ollama, until, waitFor, text } = await open(t, { local: { models: [model('one')] } })
+  await waitFor('.server', /1 model/)
+  assert.ok(!/as of/.test(await text('.server')))
+  let go
+  const held = new Promise(resolve => { go = resolve })
+  box.hold = (name, input) => name === 'list' && input.kind === 'servers' ? held : undefined
+  ollama.behavior['*'] = { until: held }
+  box.worker.state.enter('another window', AbortSignal.timeout(20_000), 'another window')
+  await waitFor('.server', /Running\s+0\.40\.25\s+1 model\s+0 in memory\s+as of \d/)
+  go()
+  await until(async () => !/as of/.test(await text('.server')))
+})
+
+test('servers that are up to date are not marked because another one is out of date', async t => {
+  const { box, ollama, until, waitFor, page } = await open(t, { local: { models: [model('one')] } })
+  const other = await another(t)
+  await box.worker.servers.save({ id: null, dest: null, input: { kind: 'address', name: 'Box', address: other.url } })
+  await until(async () => (await page.$$eval('.server', all => all.filter(one => /Running/.test(one.textContent)).length)) === 2)
+  let go
+  const held = new Promise(resolve => { go = resolve })
+  let lists = 0
+  box.hold = (name, input) => name === 'list' && input.kind === 'servers' ? (lists++, held) : undefined
+  other.behavior['/api/ps'] = { status: 500 }
+  ollama.models.push(model('two'))
+  const [here, there] = box.worker.servers.list()
+  await Promise.all([here, there].map(({ id, dest }) => box.worker.state.refresh(id, dest)))
+  await until(() => lists)
+  await waitFor('.model:nth-of-type(2)', /two/)
+  assert.ok(!/as of/.test(await page.$eval('.server', one => one.textContent)))
+  go()
+  await until(async () => /as of/.test(await page.$$eval('.server', all => all[1].textContent)))
+})
+
 test('a page that was paused for 3 minutes is up to date within 3 seconds', async t => {
   const { page, box, ollama, until, waitFor, text } = await open(t, { ...FAST, local: { models: [model('one')] } })
   await waitFor('.server', /1 model/)
@@ -639,4 +673,48 @@ test('a page that was paused for 3 minutes is up to date within 3 seconds', asyn
   await until(async () => /2 models/.test(await text('.server')) && !/as of/.test(await text('.server')))
   assert.equal(box.worker.state.pages(), 1)
   assert.ok(Date.now() - start < 3000, `${Date.now() - start} ms`)
+})
+
+test('a message that Orca refuses because there were too many is sent again when Orca says so', async t => {
+  const { box, until } = await open(t, { ...FAST, speed: 1 })
+  const { request } = box.orca
+  for (const refused of ['state', 'present', 'list']) {
+    const times = []
+    box.orca.request = async (name, ...what) => {
+      if (name !== refused) return request(name, ...what)
+      times.push(Date.now())
+      if (times.length === 1) {
+        setTimeout(() => box.page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange')) }), 20) // does not shorten it
+        throw Object.assign(new Error('rate_limited'), { code: 'rate_limited', retryAfterMs: 100 })
+      }
+      return request(name, ...what)
+    }
+    await box.worker.servers.save({ id: null, dest: null, input: { kind: 'address', name: refused, address: `${refused}.test` } })
+    await until(() => times.length > 1)
+    assert.ok(times[1] - times[0] >= 95 && times[1] - times[0] < 400, `${refused}: ${times[1] - times[0]} ms`)
+    box.orca.request = request
+  }
+})
+
+test('a page that is shown again asks at once after a failure, one that is hidden does not', async t => {
+  const { box, until } = await open(t, { ...FAST, speed: 1 })
+  const { request } = box.orca
+  let failed = 0
+  box.orca.request = async (name, ...what) => {
+    if (name !== 'state') return request(name, ...what)
+    failed++
+    throw Object.assign(new Error('unavailable'), { code: 'unavailable' })
+  }
+  await until(() => failed === 4) // the next one comes after 2 s
+  const turn = hidden => box.page.evaluate(hidden => {
+    Object.defineProperty(document, 'hidden', { value: hidden, configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, hidden)
+  await turn(true)
+  await wait(300)
+  assert.equal(failed, 4)
+  await turn(false)
+  await wait(300)
+  assert.equal(failed, 5)
+  box.orca.request = request
 })

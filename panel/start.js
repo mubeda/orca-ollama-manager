@@ -26,5 +26,4 @@ app.on(() => {
 render()
 const page = `${Date.now()} ${Math.random()}` // crypto.randomUUID is missing where Orca is served over plain http
 stayPresent(page)
-stayPresent(page)
 followState()

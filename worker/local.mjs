@@ -8,7 +8,7 @@ import { powershell } from './powershell.mjs'
 import { InputError } from './servers.mjs'
 import { endTree } from './ssh.mjs'
 
-const TIMES = { upMs: 30_000, askMs: 250, shellMs: 5000, stopMs: 5000 }
+export const TIMES = { upMs: 30_000, askMs: 1000, shellMs: 5000, stopMs: 5000 }
 const DOWNLOAD = 'https://ollama.com/download'
 const SETTING = /^(?:OLLAMA_.*|HTTPS?_PROXY|NO_PROXY)$/i
 const MARK = 'ollama-manager-settings' // a login shell can print a greeting before
@@ -104,7 +104,7 @@ export function createLocal({
       return JSON.parse(text).flatMap(all => Object.entries(all)).map(([name, value]) => [name.toUpperCase(), value])
     }
     const text = await run(env.SHELL || userInfo().shell || '/bin/sh', ['-ilc', `echo ${MARK}; /usr/bin/env`], limits)
-    const at = text.lastIndexOf(`${MARK}\n`)
+    const at = text.indexOf(`${MARK}\n`) // the first one, because dash tells its last word again as the setting `_`
     if (at < 0) throw new Error('The shell did not tell its settings.')
     return text.slice(at).split('\n').slice(1).filter(line => line.includes('=')).map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)])
   }
@@ -189,8 +189,8 @@ export function createLocal({
       return
     }
     const end = Date.now() + timings.upMs
-    while (Date.now() < end && waits()) {
-      if (!SILENT.includes(await answers(AbortSignal.any([closing.signal, open, AbortSignal.timeout(end - Date.now())])))) return runs()
+    for (let left; (left = end - Date.now()) > 0 && waits();) {
+      if (!SILENT.includes(await answers(AbortSignal.any([closing.signal, open, AbortSignal.timeout(left)])))) return runs()
       await delay(timings.askMs, undefined, { signal: closing.signal }).catch(() => {})
     }
     if (!waits()) return

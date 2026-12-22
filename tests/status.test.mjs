@@ -6,7 +6,7 @@ import { LOCAL_ID } from '../worker/servers.mjs'
 import { orcaProgram, orcaRunner } from '../worker/status.mjs'
 import { model, startOllama } from './fake-ollama.mjs'
 import { fakeOrca } from './fake-orca.mjs'
-import { FAST, setup, until } from './plugin.mjs'
+import { FAST, LATE, setup, until } from './plugin.mjs'
 
 const HERE = { serverId: LOCAL_ID, dest: LOCAL_ID }
 const DONE = [{ status: 'success' }]
@@ -75,10 +75,51 @@ test('no notification comes while the panel is open, after Cancel, for a load, o
 })
 
 test('a panel that was closed a moment ago counts as closed', async t => {
-  const { orca, worker, page } = await setup(t, { local: { behavior: { pull: [{ status: 'pulling' }, 60, ...DONE] } } })
+  const { orca, worker, page } = await setup(t, { local: { behavior: { pull: [{ status: 'pulling' }, 60, ...DONE] } }, timings: { ...FAST, sureMs: 60_000 } })
   await pull(worker)
   page.close()
   await until(() => orca.notifications.length === 1)
+})
+
+test('a pull that ended while one of two windows was open is not told, also when that one closes right after it', async t => {
+  const { orca, worker, open } = await setup(t, { page: false, local: { behavior: { pull: DONE } }, timings: { ...LATE, hereMs: 200 } })
+  const [hidden, shown] = [open(), open()]
+  await until(() => bar(orca)?.tooltip.includes('Running'))
+  hidden.close()
+  await pull(worker)
+  await until(() => !worker.operations.running())
+  await wait(30)
+  shown.closeWindow()
+  await wait(300)
+  assert.deepEqual(orca.notifications, [])
+})
+
+test('a pull that waits to be told when the worker ends asks Orca for nothing more', async t => {
+  const { orca, worker, page } = await setup(t, { local: { behavior: { pull: DONE } }, timings: { ...LATE, hereMs: 60_000 } })
+  await until(() => bar(orca)?.tooltip.includes('Running'))
+  page.close()
+  await pull(worker)
+  await until(() => !worker.operations.running())
+  await wait(30)
+  const asked = []
+  const { get } = orca.settings
+  orca.settings.get = name => { asked.push(name); return get(name) }
+  await worker.close()
+  await wait(30)
+  assert.deepEqual([asked, orca.notifications], [[], []])
+})
+
+test('the memory is not read again after a load that ends when the panel was just closed', async t => {
+  const { worker, page, ollama } = await setup(t, { local: { models: [model('gemma3')], behavior: { '/api/generate': { delay: 60 } } }, timings: LATE })
+  const reads = () => ollama.requests.filter(({ path }) => path === '/api/ps').length
+  await until(() => reads() === 1)
+  await worker.operations.load({ ...HERE, model: 'gemma3', keepAlive: null })
+  await until(() => reads() === 2)
+  await worker.operations.load({ ...HERE, model: 'gemma3', keepAlive: null })
+  page.close()
+  await until(() => !worker.operations.running())
+  await wait(100)
+  assert.equal(reads(), 2)
 })
 
 test('a notification has the result also of a model with a long name', async t => {

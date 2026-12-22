@@ -1,7 +1,7 @@
 # Progress: Ollama Manager for Orca
 
 Plan: plan.md
-Spec: spec.md (sha256 31cda03419dc)
+Spec: spec.md (sha256 44f4690cfe2f)
 Plan status: Approved 2026-12-21
 Plan review: codex gpt-6.3-astra high (cross-vendor); antigravity gemini-4-neon-high (cross-vendor), two rounds, reviews/plan-review-1.md and plan-review-2.md
 Written by: claude
@@ -25,7 +25,7 @@ Branch: feat/ollama-manager-plugin
 | 3.2 | SSH servers in the panel | 3 | Closed | claude | |
 | 3.3 | Start and stop Ollama on this computer | 3 | Closed | claude | |
 | 4.1 | README, images and tests on three systems | 4 | Closed | claude | |
-| 4.2 | Seen working in Orca on three systems | 4 | In progress | claude | Waits for the user's yes, see the log |
+| 4.2 | Seen working in Orca on three systems | 4 | In progress | claude | Seen in Orca on Linux and Windows; the Mac waits for the user's yes, see the log |
 
 ## Log
 
@@ -58,3 +58,5 @@ Branch: feat/ollama-manager-plugin
 - 2026-12-22 07:19 4.2 Steps 1, 2 and the script of step 4 are done, and docs/verification.md is written with what is pending. Evidence: npm test, 512 pass; 20 pictures, judged met by both reviewers; the check copy passes orca plugin validate and was tried whole with Orca's Node. Open: the checks in Orca itself, which need the user's own yes (P12), and the first run of the workflow. Commits: 4759c1b.
 - 2026-12-22 08:20 Spec revision 4 (R4-S9) approved by Codex, delegated by the user.
 - 2026-12-22 10:45 The whole branch was reviewed in seven rounds by Codex and Antigravity, reviews/code-review.md, and the findings are closed. Evidence: npm test, 521 pass, also with three runs at once; the tests without a browser on Linux, all pass. 4.2 stays In progress: what is open needs the user's own yes (loading the plugin into their Orca, starting their Ollama, installing Orca on the two other systems). The workflow runs for the first time after the push. Commits: 164cc1c.
+- 2026-12-22 12:58 The fixes of the whole-branch review are pushed, and the pull request is open. Commits: 5585583. The first runs on GitHub's machines: Ubuntu 522 pass and 1 fail, Windows 506 pass and 1 fail, both fixed in the next batch; no macOS machine was given.
+- 2026-12-22 20:40 4.2 The plugin was seen working in Orca 1.4.317 on Linux and on Windows, in test profiles. It showed that Orca does not end the requests of a closed panel, so the worker asks the page before it acts: spec revision 5 and plan P2, approved by Codex, delegated by the user. Evidence: npm test, 598 pass; reviewed by Codex and Antigravity in 23 rounds and once more as a code review of everything with the spec and the plan, reviews/code-review.md; commit and push approved by Codex. Open: the last look at the closed panel in the machines with this code, docs/verification.md with the results, and the user's own Orca and Ollama on the Mac, which need their yes.

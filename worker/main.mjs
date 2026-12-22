@@ -70,7 +70,7 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
   function open(server, token, link) {
     if (server.kind === 'ssh') {
       const { agent, ...about } = createSshConnection({ server, ...ssh, ...link })
-      const client = createClient({ base: `http://127.0.0.1:${server.port}`, agent, limits: { ...limits, checkMs: limits.sshMs } })
+      const client = createClient({ base: `http://127.0.0.1:${server.port}`, agent, atOnce: true, limits: { ...limits, checkMs: limits.sshMs } })
       return { client, ...about, close: client.close }
     }
     const client = createClient({ base: server.url, token, limits, agent: server.url.startsWith('https:') ? () => tlsAgent() : undefined })
@@ -86,7 +86,7 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
       if (ended) state.check(LOCAL_ID).catch(report)
     },
     async answers(signal) {
-      try { await (await state.clientFor(LOCAL_ID, dest)).version({ signal }) } catch (error) { return error.kind }
+      try { await (await state.clientFor(LOCAL_ID, dest)).version({ signal, when: state.stillOpen }) } catch (error) { return error.kind }
     }
   })
   const state = createState({ servers, connect, local, now, timings, problem: () => [servers.problem(), operations.problem()].filter(Boolean).join(' ') || null, onError: report })
@@ -97,10 +97,12 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
     servers.get(serverId, dest)
     try { return await run() } finally { servers.get(serverId, dest) }
   }
+  // For a request that is of no use without the panel. Orca 1.4.317 does not end the page's own one when that closes.
+  const whileOpen = signal => ({ signal: AbortSignal.any([signal, state.opened() ?? AbortSignal.abort()]), when: state.stillOpen })
   const withServer = (at, run) => during(at, async () => run(await state.clientFor(at.serverId, at.dest)))
 
-  handle('present', async ({ page }, { signal }) => { await state.enter(page, signal) })
-  handle('state', ({ worker, since }, { signal }) => state.wait(worker, since, signal))
+  handle('present', async ({ page }, { signal, panel }) => ({ again: await state.enter(page, signal, panel?.id) }))
+  handle('state', ({ worker, since }, { signal, panel }) => state.wait(worker, since, signal, panel?.id))
   handle('list', ({ kind, serverId, dest, version, from }) => state.list(kind, serverId, dest, version, from))
   handle('select', async ({ serverId, dest }) => {
     await servers.select(serverId, dest)
@@ -121,7 +123,7 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
   handle('refresh', at => during(at, () => state.refresh(at.serverId, at.dest)))
   handle('server.test', (form, { signal }) => {
     const at = { serverId: form.id, dest: form.dest }
-    const ask = async client => ({ version: await client.version({ signal }) })
+    const ask = async client => ({ version: await client.version(whileOpen(signal)) })
     const test = async () => {
       const gone = form.id ? state.gone(form.id, form.dest) : state.signal
       const { server, token, same } = await unless(gone, servers.trial(form))
@@ -143,7 +145,7 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
   })
   handle('server.remove', ({ serverId, dest }) => servers.remove(serverId, dest))
   handle('model.show', (input, { signal }) => withServer(input, async client => {
-    try { return cutDetails(await client.show(input.model, { signal })) } catch (error) {
+    try { return cutDetails(await client.show(input.model, whileOpen(signal))) } catch (error) {
       if (error.status === 404) error.kind = 'missing'
       throw error
     }

@@ -4,9 +4,11 @@ import { OllamaError, cancelled, canonicalName, inWords } from './ollama.mjs'
 import { InputError, LOCAL_ID, sshAddress } from './servers.mjs'
 
 export const TIMINGS = {
-  presentMs: 50_000, // a page's oldest `present` is answered, Orca would end it after 120 s
+  presentMs: 10_000, // a page is asked whether it is still there, at the latest
+  hereMs: 3000, // in which it has to say so
+  sureMs: 500, // for which that counts, however many pages there are, because it is how long a closed one can go unnoticed
+  gapMs: 400, // between two answers to `state`, times the number of pages, because Orca takes 120 messages in 10 s from all together
   stateMs: 25_000, // `state` is answered without a change
-  gapMs: 250, // between two answers to `state`
   memoryMs: 5_000,
   checkMs: 30_000,
   startMs: 3000, // in which a panel that was open is drawn again after a start
@@ -48,14 +50,17 @@ export function unless(signal, promise, reason = cancelled) {
 export function createState({ servers, connect, local, now = Date.now, timings = TIMINGS, problem = servers.problem, onError = () => {} }) {
   const worker = randomUUID()
   const pages = new Map()
+  const known = new Map() // the names of all pages so far, with the time at which one that came back was asked
+  const told = new Map() // when each window got the state
   const entries = new Map() // what is known about a server, for one destination and token
   const shown = { running: [], operations: [] }
   const versions = { servers: [], running: [], operations: [], models: [], memory: [] }
-  const listeners = { change: new Set(), pages: new Set() }
+  const listeners = { opened: new Set(), change: new Set(), pages: new Set() }
   const ended = new AbortController()
   let revision = 1
   let bell = Promise.withResolvers()
   let open // aborts when the last page closes
+  let openings = 0 // An answer to what was asked before the latest one, in any window, keeps the mark "out of date". A failure is told at once.
   let follow // the selected server that is read again and again, { id, controller }
 
   const background = promise => { promise.catch(onError) }
@@ -99,8 +104,8 @@ export function createState({ servers, connect, local, now = Date.now, timings =
       entry.connection ??= connect(server, linkOf(server, entry))
       const { connection } = entry
       try {
-        const { client, connected, linked } = await unless(entry.gone.signal, connection)
-        Object.assign(entry, { client, connected, linked })
+        const { client, links } = await unless(entry.gone.signal, connection)
+        Object.assign(entry, { client, links })
       } catch (error) {
         if (entry.connection === connection) entry.connection = undefined
         if (entries.get(id) === entry) throw error
@@ -153,7 +158,7 @@ export function createState({ servers, connect, local, now = Date.now, timings =
   function disconnected(entry) {
     setStatus(entry, NOT_CONNECTED)
     entry.status.checkedAt = null
-    entry.rests = !entry.linked?.() // an operation can be about to connect
+    entry.rests = !entry.links?.().length // an operation can be about to connect
   }
 
   // A person did something that needs this server. Gives whether that has to start a connection.
@@ -170,10 +175,10 @@ export function createState({ servers, connect, local, now = Date.now, timings =
 
   function beginRead(id) {
     const entry = entries.get(id)
-    return { entry, number: entry && ++entry.reads }
+    return { entry, number: entry && ++entry.reads, opening: openings }
   }
 
-  function publish({ entry, number }, kind, items) {
+  function publish({ entry, number, opening }, kind, items) {
     if (!entry || !counts(entry) || number < entry[kind].read || number < entry.changed) return false
     const named = items.filter(item => item.name.length <= MOST_TEXT)
     const left = (items.hidden ?? 0) + items.length - named.length
@@ -183,7 +188,7 @@ export function createState({ servers, connect, local, now = Date.now, timings =
     ].filter(Boolean).join(' ') || null
     const local = items.filter(item => !item.remote)
     const size = items.hidden || local.some(item => item.size === undefined) ? null : local.reduce((sum, item) => sum + item.size, 0)
-    entry[kind] = { items: named.slice(0, MOST_MODELS).map(item => cut({ ...item, is: canonicalName(item.name) })), total: items.length + (items.hidden ?? 0), size, readAt: now(), stale: false, note, read: number }
+    entry[kind] = { items: named.slice(0, MOST_MODELS).map(item => cut({ ...item, is: canonicalName(item.name) })), total: items.length + (items.hidden ?? 0), size, readAt: now(), stale: opening !== openings, note, read: number }
     changed()
     return true
   }
@@ -210,17 +215,21 @@ export function createState({ servers, connect, local, now = Date.now, timings =
     if (!whole) readAgain('models', id, entry.dest) // one of those that were left out takes its place
   }
 
-  // Gives the error when it failed.
-  async function read(kind, server, signal) {
+  // Gives the error when it failed. A reading after an operation (`tells` false) says nothing about the server when it fails:
+  // its list is out of date, and the next regular reading or check tells.
+  async function read(kind, server, signal, tells = true) {
     const entry = entryOf(server)
     for (;;) {
-      const turn = beginRead(server.id)
+      let turn = beginRead(server.id)
+      // It counts from when it goes out, because it can wait behind a deletion.
+      const when = async within => await stillOpen(within) && Boolean(turn = beginRead(server.id))
       const asked = Date.now()
       try {
         const client = await clientFor(server.id, server.dest)
         if (!counts(entry, signal)) return
-        const items = await (kind === 'models' ? client.tags({ signal }) : client.ps({ signal }))
-        if (!counts(entry, signal) || publish(turn, kind, items) || turn.number > entry.changed) return
+        const items = await (kind === 'models' ? client.tags({ signal, when }) : client.ps({ signal, when }))
+        if (!counts(entry, signal)) return
+        if (publish(turn, kind, items) || turn.number > entry.changed) return
       } catch (error) {
         if (!counts(entry, signal)) return
         if (error.kind === 'resting') return error
@@ -228,6 +237,10 @@ export function createState({ servers, connect, local, now = Date.now, timings =
         if (turn.number > entry[kind].read) {
           entry[kind] = { ...entry[kind], stale: true, note: inWords(error).slice(0, MOST_TEXT), read: turn.number }
           changed()
+        }
+        if (tells && AWAY.includes(error.kind)) {
+          fails(server, entry, error, turn.opening)
+          if (!entry.visit) entry.visitedAt = Date.now() + timings.memoryMs - timings.checkMs // it is asked again soon
         }
         return error
       } finally {
@@ -239,7 +252,7 @@ export function createState({ servers, connect, local, now = Date.now, timings =
 
   // After an operation, which does not wait for this. A panel that is opened later reads everything itself.
   function readAgain(kind, id, dest) {
-    if (open) background(read(kind, servers.get(id, dest), open.signal))
+    if (open) background(read(kind, servers.get(id, dest), open.signal, false))
   }
 
   function failure(server, { kind, message, command = null }) {
@@ -252,8 +265,12 @@ export function createState({ servers, connect, local, now = Date.now, timings =
     return { state: STATES[kind] ?? 'not-answering', reason, version: null, next: NEXT[kind] ?? 'retry' }
   }
 
-  function setStatus(entry, status) {
-    entry.status = { command: null, ...status, checkedAt: now(), stale: false }
+  // A server that fails says so at once, also to a question from before the latest opening. Another check follows then,
+  // but not with SSH, where a person has to start it.
+  const fails = (server, entry, error, opening) => setStatus(entry, failure(server, error), opening !== openings && server.kind !== 'ssh')
+
+  function setStatus(entry, status, stale = false) {
+    entry.status = { command: null, ...status, checkedAt: now(), stale }
     entry.rests = status.state !== 'running' || entry.lost !== undefined
     if (entry.id === LOCAL_ID && status.state === 'running') local.runs()
     if (status.state !== 'running') {
@@ -263,26 +280,29 @@ export function createState({ servers, connect, local, now = Date.now, timings =
   }
 
   async function visit(server, entry, signal) {
+    // False when there is nothing more to ask.
+    const look = async kind => {
+      const error = await read(kind, server, signal)
+      return counts(entry, signal) && ![...AWAY, ...TOLD].includes(error?.kind)
+    }
+    const ran = entry.status.state === 'running'
+    if (ran && !await look('memory')) return // first, so that a model that was just loaded does not wait for two answers
+    const opening = openings
     let status
     try {
       const client = await clientFor(server.id, server.dest)
       if (!counts(entry, signal)) return
-      status = { state: 'running', reason: null, next: null, version: await client.version({ signal }) }
+      status = { state: 'running', reason: null, next: null, version: await client.version({ signal, when: stillOpen }) }
     } catch (error) {
-      if (TOLD.includes(error.kind)) return
-      status = failure(server, error)
+      if (!TOLD.includes(error.kind) && counts(entry, signal)) fails(server, entry, error, opening)
+      return
     }
     if (!counts(entry, signal)) return
     // A server turns Running when its lists answer, too. A proxy can let only the version through.
-    const turns = status.state === 'running' && entry.status.state !== 'running'
-    if (!turns) setStatus(entry, status)
-    if (status.state !== 'running') return
-    for (const kind of ['memory', 'models']) {
-      const error = await read(kind, server, signal)
-      if (!counts(entry, signal) || TOLD.includes(error?.kind)) return
-      if (AWAY.includes(error?.kind)) return setStatus(entry, failure(server, error))
-    }
-    if (turns) setStatus(entry, status)
+    const turns = entry.status.state !== 'running'
+    if (!turns) setStatus(entry, status, opening !== openings)
+    if (!ran && !await look('memory') || !await look('models')) return
+    if (turns) setStatus(entry, status, opening !== openings)
   }
 
   // Asks a server for its state and both lists. There is one such visit at a time, whoever wants it.
@@ -314,15 +334,15 @@ export function createState({ servers, connect, local, now = Date.now, timings =
       const visitDue = () => entry.visitedAt + timings.checkMs
       const memoryDue = () => entry.status.state === 'running' ? entry.memoryAt + timings.memoryMs : Infinity
       if (Date.now() >= visitDue() || entry.visit) await examine(server) // goes on when another server is selected meanwhile
-      else if (Date.now() >= memoryDue()) {
-        const error = await read('memory', server, signal)
-        if (AWAY.includes(error?.kind) && !entry.visit) {
-          setStatus(entry, failure(server, error))
-          entry.visitedAt = Date.now() + timings.memoryMs - timings.checkMs // it is asked again soon
-        }
-      }
+      else if (Date.now() >= memoryDue()) await read('memory', server, signal)
       // It looks again soon in any case, because Refresh can find a server running that was away.
-      await pause(Math.min(visitDue(), memoryDue(), Date.now() + timings.memoryMs) - Date.now(), signal)
+      const due = Math.min(visitDue(), memoryDue())
+      const next = Math.min(due, Date.now() + timings.memoryMs)
+      // The pages are asked a little before, so that the reading does not wait for their answer.
+      const ahead = 0.8 * timings.sureMs
+      await pause(next - ahead - Date.now(), signal)
+      if (next === due && !signal.aborted) background(stillOpen(timings.sureMs - ahead))
+      await pause(next - Date.now(), signal)
     }
   }
 
@@ -334,15 +354,20 @@ export function createState({ servers, connect, local, now = Date.now, timings =
     background(keepReading(server, follow.controller.signal))
   }
 
-  // What every opening of the panel does, in whichever window.
+  // A visit that goes on can have read something before now, so another one follows. It does not bring back a connection that was lost meanwhile.
+  function anew(server) {
+    const entry = entryOf(server)
+    background(entry.visit ? entry.visit.then(() => open && entries.get(server.id) === entry && examine(server)) : examine(server))
+  }
+
   function checkAll() {
     const server = selected()
     if (follow?.id !== server.id) followSelected()
     else {
       wanted(entryOf(server))
-      background(examine(server))
+      anew(server)
     }
-    for (const server of others(follow.id)) background(examine(server))
+    for (const server of others(follow.id)) anew(server)
   }
 
   async function check(id) {
@@ -367,22 +392,31 @@ export function createState({ servers, connect, local, now = Date.now, timings =
     changed()
   }
 
+  // What every opening of the panel does, in whichever window: what is known is out of date until the servers answered.
+  function startOver() {
+    openings++
+    for (const { status, models, memory } of entries.values()) {
+      status.stale = status.checkedAt !== null
+      for (const list of [models, memory]) list.stale ||= list.readAt !== null
+    }
+    checkAll()
+    for (const server of servers.list()) {
+      const entry = entryOf(server)
+      if (server.kind !== 'ssh' || server.id === follow.id) continue
+      const links = entry.links?.() ?? []
+      const busy = links.filter(({ role }) => role !== 'shared') // with an operation
+      if (busy.some(({ answered }) => answered)) runs(entry)
+      else if (entry.lost) continue
+      else if (!links.length && (entry.rests || !entry.visit)) disconnected(entry) // a check that may connect does so in a moment
+      else if (busy.length && entry.status.state !== 'running') entry.status = { ...NOT_CHECKED } // it connects, or waits for its answer
+    }
+    changed()
+  }
+
   function pagesChanged() {
     if (pages.size && !open) {
       open = new AbortController()
-      for (const { status, models, memory } of entries.values()) {
-        status.stale = status.checkedAt !== null
-        for (const list of [models, memory]) list.stale ||= list.readAt !== null
-      }
-      checkAll()
-      for (const server of servers.list()) {
-        const entry = entryOf(server)
-        if (server.kind !== 'ssh' || server.id === follow.id) continue
-        if (entry.connected?.()) runs(entry)
-        else if (!entry.lost && !entry.linked?.()) disconnected(entry)
-        else if (!entry.lost && entry.status.state !== 'running') entry.status = { ...NOT_CHECKED } // an operation connects, or waits for its answer
-      }
-      changed()
+      startOver()
     } else if (!pages.size && open) {
       const stops = [open, follow.controller]
       open = follow = undefined // first, because it counts when a connection ends by this
@@ -392,36 +426,90 @@ export function createState({ servers, connect, local, now = Date.now, timings =
     for (const fn of listeners.pages) fn()
   }
 
-  // Stays pending while the page lives. Of a page's requests the oldest is answered from time to
-  // time, so that Orca ends none of them and one is always left.
-  function enter(name, signal) {
-    if (signal.aborted || ended.signal.aborted) return Promise.resolve()
-    let page = pages.get(name)
-    if (!page) {
-      page = { waiting: new Set() }
-      page.timer = setInterval(() => {
-        if (page.waiting.size > 1) [...page.waiting][0]()
-      }, timings.presentMs)
-      pages.set(name, page)
-      if (open) checkAll() // the panel was opened in another window, too
-      pagesChanged()
-    }
-    return new Promise(resolve => {
-      const leave = () => {
-        page.waiting.delete(leave)
-        signal.removeEventListener('abort', leave)
-        ended.signal.removeEventListener('abort', leave)
-        resolve()
-        if (page.waiting.size) return
+  function opened(name, window) {
+    // A window shows the panel once, so a new page there tells that the older one is gone. One that comes back was not.
+    if (window && !known.has(name)) for (const page of [...pages.values()]) if (page.window === window) page.gone()
+    known.set(name, -Infinity)
+    const page = {
+      window,
+      heard: -Infinity,
+      // Gives whether it was there after `since`. An answer can come late, so it counts from when the page was asked. For what it was
+      // asked for it counts in any case, because a page in a busy window may never be faster.
+      async ask(since = performance.now()) {
+        if (page.heard >= since) return true
+        if (page.asked && page.askedAt < since) return await page.asked && page.ask(since)
+        return page.asked ??= new Promise(resolve => {
+          page.askedAt = performance.now()
+          const over = setTimeout(page.gone, timings.hereMs)
+          page.here = yes => {
+            clearTimeout(over)
+            page.asked = page.here = undefined
+            resolve(yes)
+          }
+          page.answer?.(true) // without one that waits, the next one tells it
+        })
+      },
+      gone() {
+        page.answer?.(false)
         clearInterval(page.timer)
         pages.delete(name)
         pagesChanged()
+        page.here?.(false)
+        page.heard = -Infinity
+        page.asked = Promise.resolve(false)
       }
-      page.waiting.add(leave)
-      signal.addEventListener('abort', leave)
-      ended.signal.addEventListener('abort', leave)
-    })
+    }
+    page.timer = setInterval(() => page.asked || page.ask(), timings.presentMs)
+    pages.set(name, page)
+    if (open) startOver() // the panel is open in another window, too, or was until now
+    pagesChanged()
+    return page
   }
+
+  // Stays pending while the page lives. An answer of true asks whether it is still there, and it sends another one at once.
+  function enter(name, signal, window) {
+    if (signal.aborted || ended.signal.aborted) return Promise.resolve(false)
+    // Only an answer tells that a page is there. A request that nobody asked for can have been under way since before the panel
+    // was closed, so a page that comes back is asked before it counts.
+    const now = performance.now() // not the clock, which can be set back
+    if (!pages.has(name) && now - known.get(name) >= timings.hereMs) {
+      known.set(name, now)
+      return Promise.resolve(true)
+    }
+    const opens = !pages.has(name)
+    const page = pages.get(name) ?? opened(name, window)
+    if (page.asked) page.heard = page.askedAt
+    page.answer?.(true) // an older request, which the page no longer waits for
+    const answer = new Promise(resolve => {
+      page.answer = again => {
+        page.answer = undefined
+        signal.removeEventListener('abort', page.gone)
+        resolve(again)
+      }
+      signal.addEventListener('abort', page.gone)
+      page.here?.(true)
+    })
+    if (opens) for (const fn of listeners.opened) fn(page)
+    return answer
+  }
+
+  // Whether the panel is still open, asked right before something that needs it. Orca 1.4.317 ends the requests of a closed one only
+  // at their time limit, so every page is asked. The first that is there decides, and without any it takes until each had its time.
+  // With `more` one that opens meanwhile is asked, too.
+  async function anyOf(some, within = timings.sureMs, more = false) {
+    if (!some.length) return false
+    const since = performance.now() - within
+    const { promise, resolve } = Promise.withResolvers()
+    let left = 0
+    const look = page => {
+      left++
+      page.ask(since).then(yes => { if (--left === 0 || yes) resolve(yes) })
+    }
+    const off = more ? on(listeners.opened, look) : () => {}
+    some.forEach(look)
+    try { return await promise } finally { off() }
+  }
+  const stillOpen = within => anyOf([...pages.values()], within, true)
 
   // Lists
 
@@ -448,7 +536,7 @@ export function createState({ servers, connect, local, now = Date.now, timings =
       kept.push({ version: randomUUID(), ...at, items })
       if (kept.length > VERSIONS) kept.shift()
     }
-    const { items: _, ...about } = Object.assign(kept.at(-1), { count: items.length, total, size, readAt, stale, note })
+    const { items: _, ...about } = Object.assign(kept.at(-1), { count: items.length, total, size, readAt, stale, note, opening: openings })
     return about
   }
 
@@ -473,21 +561,23 @@ export function createState({ servers, connect, local, now = Date.now, timings =
     lists: Object.fromEntries(Object.keys(versions).map(kind => [kind, head(kind)]))
   })
 
-  async function wait(from, since, signal) {
+  // The pause between two answers counts from the last one to this window, so that the way of a request does not come on top.
+  async function wait(from, since, signal, window) {
     if (from === worker) {
-      const start = Date.now()
+      const start = told.get(window) ?? performance.now()
       const stop = new AbortController()
       const until = AbortSignal.any([signal, ended.signal, stop.signal])
       const enough = pause(timings.stateMs, until).then(() => true)
       while (revision <= since && !await Promise.race([bell.promise, enough]));
       stop.abort()
-      await pause(start + timings.gapMs - Date.now(), AbortSignal.any([signal, ended.signal]))
+      await pause(start + timings.gapMs * Math.max(pages.size, 1) - performance.now(), AbortSignal.any([signal, ended.signal]))
     }
+    if (window) told.set(window, performance.now())
     return answer()
   }
 
   return {
-    enter, wait, list, beginRead, publish, changedModels, removedModel, readAgain, check, sync, changed,
+    enter, stillOpen, wait, list, beginRead, publish, changedModels, removedModel, readAgain, check, sync, changed,
     // The client of a server, for something that a person does there.
     async clientFor(id, dest) {
       connectNow(servers.get(id, dest))
@@ -511,6 +601,11 @@ export function createState({ servers, connect, local, now = Date.now, timings =
       return { name: server.name, ...entryOf(server).status }
     },
     pages: () => pages.size,
+    // The same for the pages that are open now only, for what is not to be done for a panel that is opened later.
+    present() {
+      const now = [...pages.values()]
+      return within => anyOf(now, within)
+    },
     opened: () => open?.signal, // aborts when the last panel closes
     onPages: fn => on(listeners.pages, fn),
     onChange: fn => on(listeners.change, fn),
@@ -527,6 +622,7 @@ export function createState({ servers, connect, local, now = Date.now, timings =
     },
     async close() {
       ended.abort()
+      for (const page of [...pages.values()]) page.gone()
       const connections = [...entries.values()].map(({ connection }) => connection)
       for (const id of [...entries.keys()]) drop(id)
       const late = new AbortController()

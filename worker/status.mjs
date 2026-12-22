@@ -86,11 +86,10 @@ export function createStatus({ orca, state, operations, timings, runOrca = orcaR
   // For what no panel shows. `text` gives the title and the body, or nothing when it is out of date by then.
   // Gives whether there is nothing left to tell.
   async function notify(text) {
-    const quiet = () => closed || state.pages() > 0
     try {
-      if (quiet()) return false
+      if (await state.stillOpen(0) || closed) return false // asked anew, because nobody tells it again
       const wanted = await orca.settings.get('notifyWhenPullEnds') !== false
-      if (quiet()) return false
+      if (closed || state.pages()) return false
       const [title, body] = text() ?? []
       if (wanted && title) await orca.host.call('notifications.show', { title, body: body.slice(0, 500) })
       return true

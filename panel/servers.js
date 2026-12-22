@@ -226,10 +226,11 @@ function openServerForm(server, focus) {
   function suggest() {
     if (kind !== 'ssh' || hosts) return
     hosts = []
-    ask('ssh.hosts').then(answer => {
+    const read = () => ask('ssh.hosts').then(answer => {
       hosts = answer.hosts ?? []
       redraw()
-    }, () => {}) // it goes without them
+    }, error => { if (error?.retryAfterMs && form.isConnected) rest(0, error).then(read) }) // otherwise it goes without them
+    read()
   }
 
   const draw = () => el('form', { class: 'form', novalidate: true, onsubmit: save },

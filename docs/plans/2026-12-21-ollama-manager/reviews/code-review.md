@@ -668,7 +668,9 @@ Found by running, not by reading:
 | The settings of the account were not read on Windows where the environment says `SYSTEMROOT`, as in Git Bash, which the workflow uses | GitHub, then repeated on a virtual machine | `worker/powershell.mjs` reads it where the case does not count |
 | The same where Orca was started from PowerShell 7, whose `PSModulePath` the older PowerShell cannot use | While the fault above was looked for, on a virtual machine | `worker/powershell.mjs` leaves it out, for all three calls |
 | A test expected paths of macOS on Windows | GitHub | The test |
-| On Ubuntu a login shell does not tell `https_proxy` in one test | GitHub, once | Open. The test says more when it fails |
+| On Ubuntu the settings that the login shell tells before its last word are lost, `https_proxy` for example. Its shell `dash` tells its last word as the setting `_`, which was the plugin's own mark, and the plugin took the last mark | GitHub, twice, then repeated on macOS with `/bin/dash` | The first mark counts. The test runs with `dash` wherever it is there |
+| A closed panel counted as open for up to two minutes, so no notification came and the server was read further (R17-S1, R17-S4, R22-S2). Orca 1.4.317 ends the requests of a closed panel only at their time limit, not when it closes, as its guide says. The stand-ins ended them | In Orca on Linux | The worker asks the page before it acts (spec revision 5, plan P2). The stand-ins end nothing any more: with the old worker, four tests fail |
+| A test opened a second window while the first check still ran | GitHub, on Windows | The test |
 
 | Round | Codex | Antigravity |
 |---|---|---|
@@ -676,6 +678,25 @@ Found by running, not by reading:
 | 2 | not ready, 5 findings | ready, none |
 | 3 | not ready, 1 finding | ready, none |
 | 4 | not ready, 1 finding | ready, none |
+| 5 | ready, none; approved for the push (5585583) | ready, none |
+| 6, the closed panel and spec revision 5 | not ready, 7 findings; the decision itself approved | not ready, 5 findings |
+| 7, the same after the fixes | not ready, 6 findings; revision 5 and P2 approved | not ready, 4 findings |
+| 8, the same after the fixes | not ready, 5 findings | ready, none |
+| 9, the same after the fixes | not ready, 3 findings | ready, none |
+| 10, with two windows as the limit for the times | not ready, 4 findings; revision 5 and P2 approved | ready, none |
+| 11, the same after the fixes | not ready, 2 findings; revision 5 and P2 approved | ready, none |
+| 12, the same after the fixes | not ready, 2 findings; the limit for selections, revision 5 and P2 approved | not ready, 1 finding |
+| 13, the same after the fixes | not ready, 2 findings | ready, none |
+| 14, the same after the fixes | not ready, 2 findings | ready, none |
+| 15, the same after the fixes, asked for every order there is | not ready, 7 findings | not ready, 3 findings, 2 of them the same |
+| 16, the same after the fixes | not ready, 5 findings; the sentence in R22 approved | ready, none |
+| 17, the same after the fixes | not ready, 3 findings, 2 of them also in the last commit; spec revision 5 and plan P2 approved | ready, none |
+| 18, the same after the fixes | not ready, 3 findings, 2 of them also in the last commit; both approvals again | ready, none |
+| 19, the same after the fixes | not ready, 5 findings, 3 of them also in the last commit; both approvals again | not ready, 2 findings, one of them the same |
+| 20, the two rules in place of the single fixes | not ready, 3 findings about the first rule and the pause; both approvals again | not ready, 2 findings, one for each rule |
+| 21, the first rule narrowed | not ready, 2 findings about the first rule; both approvals again | not ready, 2 findings about the first rule |
+| 22, without the first rule | not ready, 3 findings, none of them in the last commit; both approvals again | ready, none |
+| 23, against the pushed commit itself | not ready, 2 findings, neither in the last commit; both approvals again | ready, none |
 
 Fixed:
 
@@ -688,7 +709,83 @@ Fixed:
 | The limit for the digest, put into the client, also hid it from Update and from the check for the token | 2, Codex |
 | The same limit was lower than what the page can hold, so a deletion was refused that could have been confirmed. With the higher one, the start of a longer digest could be the whole of another | 3 and 4, Codex |
 | The settings for PowerShell are made on every system | 2, Codex. On Linux they still are, once and without effect |
+| With one of two windows hidden, every question waits 3 s for that one: the refresh comes late, and an end that the other window showed can be told once more (R17-S2, R20-S1) | 6, both |
+| Between the closing and the next question a deletion, the rest of a check, a selection that was just saved, the questions during Start, and the check after Stop still reach a server (R22) | 6, Codex, and Antigravity for Stop. Each of them asks the page right before its request now |
+| A panel that is opened again at once counts as a second window, so it shows old lists as current | 6, Codex. A new page in the same window ends the older one |
+| While the worker ends, Orca is still asked for the setting | 6, both |
+| A server that is removed just then makes an entry in the log, and a change of the selection asks for nothing | 6, Antigravity |
+| A request that waits behind another one was checked before it waited, so it still goes out after the closing (R22). The same holds for the second try of a read | 7, both. The client asks when the turn has come, right before it sends |
+| Unload and the details of a model are sent without a look at the panel, and the details and Test connection go on after it closed | 7, both |
+| A page that is opened in another window later lets a deletion through that was confirmed in a closed one | 7, Codex. A deletion asks the pages of its own time |
+| A window that opens while an older one is being asked gets a check that reads nothing | 7, Codex |
+| Two windows, a pull and a Start together send more messages than Orca takes, and then both windows count as closed | 7, both. A test with five windows counts them: below the 120 in 10 s that Orca takes |
+| A page that answers after the time limit of Start hides the reason why Ollama did not start (R9-S3) | 7, both |
+| A panel that closes while the connection for a deletion is being made still lets the deletion out | 8, Codex. The client asks again once the connection stands, before the first byte |
+| A window that is opened later makes the last word of a closed one count for longer | 8, Codex |
+| A clock that is set back makes a closed panel count as open | 8, Codex. Measured with a clock that cannot be set |
+| With five windows progress comes every 2.5 s instead of every 2 s (R13) | 8, Codex |
+| The question before the second try of a read is not counted in its time limit (R5-S3) | 8, Codex |
+| With three windows the time in which an answer counts is longer than the second of R22-S2 | 9, Codex. It is half a second for any number of windows |
+| With five windows opened together, a pull and a Start need more messages than Orca takes, and the test counted only a part of them | 9, Codex. The stand-in refuses messages as Orca does, and the test counts from the first window |
+| With four windows a model that another program loaded can come after more than 7 s (R20-S1) | 9, Codex |
 | docs/verification.md says that runs are pending which have taken place | 1, Codex. It follows with the results |
+| A request is given to an SSH connection that is still being made, after the panel closed, and arrives when the connection stands (R22) | 10, Codex. The page is asked anew before the first request over a new connection |
+| When the check of every 30 s and the reading of the memory fall together, the memory waits for two answers (R20-S1) | 10, Codex. A check of a server that runs reads the memory first |
+| The test counts only answered messages | 10, Codex |
+| Hiding the page ends the wait that Orca asked for | 10, Codex |
+| A window that comes back after a long pause shows what is known as current while another one stayed open (R22-S4) | 11, Codex |
+| With two windows, a pull and seven selections of another server within 7 s, progress comes after 2.8 s once (R13) | 11, Codex. No timing covers it, because those lists are new each time. The spec says so now |
+| A window that comes back while a check goes on: what that check had read before is not read again, and stays marked as out of date (R22-S4) | 12, both. Another check follows it |
+| The last panel closes and one in another window opens at once: the old lists show as current, because the closed one is not noticed yet | 12, Codex. Every opening marks what is known as out of date |
+| An answer from before a window came back takes the mark away, although it is older (R22-S4) | 13, Codex |
+| A second window that opens while an SSH connection fails has it tried again without a person (R4-S8) | 13, Codex |
+| Opening another window doubles the time after which a silent server counts as not answering (R5-S3) | 14, Codex. It came from the fix of round 13 |
+| A version from before a window came back counts as current (R22-S4) | 14, Codex |
+| A check waits for a window that was closed while another one opened, so a silent server shows late (R5-S3) | 15, both |
+| The time of a silent server begins again when Refresh is pressed, after an unload, or when a pull ends (R5-S3) | 15, both, each other cases. A regular reading and a check tell a failure now. The reading after a load or an unload does not, as in the last commit: see round 23. When a pull ends while a reading has no answer yet, its time still begins again, as in the last commit: see round 21 |
+| An SSH server that timed out while a window opened stays out of date for ever | 15, both |
+| An SSH server counts as Running before its lists have answered, when another window opens | 15, Codex |
+| The page shows an older list without the mark while the next one is on its way (R22-S4) | 15, Codex |
+| An SSH connection ends a minute after its last answer, not after the closing | 15, Codex. That is what R4 says. The sentence in R22 was wrong and is corrected |
+| Two windows that open beside six servers that keep no connection use up Orca's messages, and the progress of a pull stops (R13) | 16, Codex. Only `ssh` takes a request before it is through, so only there a new connection needs a new question. 63 messages in place of 124 |
+| An SSH server whose pull goes on shows Not answering when a window opens (R4-S9) | 16, Codex. It needs a reading that timed out before. In the last commit, too, and kept as a known limit since round 21 |
+| An SSH server that is too old, or no Ollama, turns to Connecting for ever when a window opens | 16, Codex. It came from the fix of round 15 |
+| The rows of the servers stay without the mark while the next list is on its way (R22-S4) | 16, Codex |
+| A check waits behind the details of a model or a deletion, so a silent server shows later than after 10 seconds (R5-S3) | 16, Codex. Kept, and R5-S3 says it now: a server that still works on a deletion must not be called silent |
+| What a panel sent before it was closed, and came late, counts from when it came, so a deletion can go out up to a second after closing (R22) | 17, Codex. It counts from when the page was asked now |
+| A question that is still open answers one that has to be asked anew, so a notification can be missed (R17) | 17, Codex |
+| A reading that times out shows Not answering, though a pull has read a newer list since | 17, Codex. It came from the fix of round 15. The reading is asked again, as in the last commit: see round 21 |
+| All rows of the servers get the mark for a moment while one of the servers is out of date | 17, Antigravity, as a remark. The mark follows the opening of a window now |
+| A request that was given up while it waited still asks the pages | 17, Antigravity, as a remark |
+| An answer that a page sent before it was closed still lets a deletion out when it takes more than half a second to arrive (R22) | 18, Codex. Not changed as proposed: with a limit for the answer's age, a page in a busy window that always needs longer would never count as open, and its lists would stay empty. The spec says it now |
+| The last answer of a closed page, more than 3 seconds late, opens it again, and its servers are asked | 18, Codex, and 19, Antigravity, for the marks in another window. One rule since round 19, see below |
+| A reading that times out right before a pull has read the newer list leaves the server at Not answering | 18, Codex, and 19, both, for SSH. The same |
+| The same when the version times out, or the list right before the pull ends | 19, Codex. In the last commit, too, and kept as a known limit: the server shows Not answering until the next check, half a minute later at the most when it is selected, and over SSH until the person acts |
+| A request that a new page sent right before it was closed lets something be sent for half a second from when it came | 19, Codex. In the last commit, too |
+| The answer of the pages comes on top of the 5 seconds until the next reading (R20-S1) | 19, Codex |
+| An answer to an operation hides the failure of a question that was asked later and waited for its turn (R5-S3) | 20, Antigravity, and 21, Codex. The first rule is gone |
+| Over SSH the first rule lets a connection for reading start by itself after a timeout (R4-S8), and shows Running though the last connection has ended (R4-S23) | 20, Codex, and 21, both. The first rule is gone |
+| A new page that opens decides for everyone who waits, before it has answered | 20, both |
+| The pause between two states counts from the next request, so its way comes on top (R20-S1) | 20, Codex |
+| A refresh that waited behind a deletion needs two time limits to tell that the server is silent (R5-S3), and over SSH connects again by itself (R4-S8) | 22, Codex. A reading takes its number when it goes out now, not when it begins to wait |
+| A server that fails once after an unload stays at Not answering, though the next reading has an answer | 22, Codex. Gone with the cut of round 23: that reading no longer says that the server fails |
+| A reading after a load that fails once during a refresh leaves a server that answers at Not answering for 22 seconds | 23, Codex. The user decided on 2026-12-22 to cut what caused it: a reading after a load or an unload that fails marks its list out of date and says nothing about the server, as in the last commit |
+| A reading after an unload that times out shows an SSH server as Not answering though its pull goes on (R4-S9) | 23, Codex. The same cut |
+| A window that opens right after an SSH server was saved stops the connection that this server is about to get | 22, Codex |
+| A window that opens between a confirmed deletion and its arrival at the worker, while the window of the deletion closes, lets it out | 19, Codex. In the last commit, too. Kept as a known limit: it needs two windows, a closing and an opening within some 100 ms, and the person has confirmed the deletion |
+| The regular question goes out though one is still open, and a client that was closed still asks the pages | 18, Antigravity, as remarks |
+| The worker keeps the id of every page that was opened | 17, Codex, as a remark. Kept: 36 characters for each time the panel is opened |
+
+Rounds 7 to 9 each found another number of windows for which one of the times does not hold. No timing can hold for every number, because Orca takes 120 messages in 10 s from all of them together. So Codex decided on 2026-12-22 what the spec promises: the times of R13 and R20-S1 with up to two windows, updates as they come with more, and nothing sent for a closed panel with any number.
+
+Rounds 10 to 14 each found another order of the same two things: a window opens, and a server is being asked. So round 15 asked for all of them at once. There is one rule now. An answer to what was asked before the latest opening keeps the mark "out of date", a failure is told at once, and another check follows. `tests/openings.test.mjs` goes through every request, with an answer and without one, for a server that ran and one that did not.
+
+Rounds 16 to 18 did the same with failures beside a pull and with late messages of a closed page, and each fix brought the next finding. Round 20 got two rules in place of the single fixes.
+
+- Only an answer to a question tells that a page is there, never a request that nobody asked for. This one holds.
+- An answer to an operation says that the server runs, and an earlier question that fails later is not told. This one is gone again after round 21. It had begun as a repair beside the closed panel, and over SSH it either let a connection start by itself or left a server at Running without one. In its place is what the last commit did: when something changed at the server since a reading was asked, a failure of that reading is not told, and it is asked again. Installed models and models in memory go through this in a table of tests, timing out before the pull has read its list and after it, for an address and over SSH.
+
+Before round 23 the pushed commit was put beside this change, and both were run. The three findings of round 22 did not occur in it. The cases beside a pull that the first rule had covered fail in it, too, so they are no step back. Of the tests of that commit, 385 pass with the new code. Seven do not, each for a change that was meant: how a page says that it is there, a function with another name, the order in which a check asks, and a request that goes out a moment later because the page is asked first. With the cut of round 23, a server that goes silent right after a load or an unload shows it with the next regular reading, about 16 seconds later and not 8. The last commit does the same, and R5-S3 counts the time from when what a person asked has its answer or has failed. In rounds 8 to 22 the reviewers got the difference to the commit before the pushed one, though the text named the pushed one. So they saw more than they were told, and nothing was left out.
 
 Rejected:
 
@@ -698,3 +795,32 @@ Rejected:
 | 1, Antigravity: an answer after the end of a request is not checked | Orca does not look at it either |
 | 1, Antigravity: `tests/servers.test.mjs` has a storage that leaves out `undefined` | It tests the servers without the one place that cleans what is stored. The whole worker is tested with the strict one |
 | 2, Codex: a failing comparison prints a proxy | The home folder in it is made for the test, and the output stays with the person who runs it |
+
+## Everything that is not pushed, with the spec and the plan (2026-12-22)
+
+The user asked for a code review of all of it by both reviewers, each processed by itself. Both got the same text: the review prompt, the difference to the pushed commit (31 files) and a copy of the repository with that commit as a branch. Nothing of the earlier rounds was told to them. Before it, the user decided the cut that round 23 names.
+
+Codex (`gpt-6.3-astra`, high, record: cross-vendor), needs attention, 6 findings:
+
+| Finding | Label | Outcome |
+|---|---|---|
+| 1, high: a word that a page sent before it closed and that arrives more than half a second later still lets a deletion out (R22) | blocking | Rejected as a change of the code: Codex decided this in round 18 and approved the sentence in the spec in rounds 17 to 23. A limit for the age of an answer would make a page in a busy window count as closed for ever. The requirement itself did not name the exception, so R22 says it now |
+| 2, high: a window that opens between the confirmation of a deletion and its arrival at the worker counts as one that may send it | blocking | Deferred, the known limit of round 19, which the pushed commit has, too. Spec and plan said "when it was confirmed", which the code does not do. They say "when it reached the worker" now, and name the limit |
+| 3, medium: the stand-in for a window reads only the first part of a list, so the count of messages leaves out long lists | suggestion | Fixed. The stand-in reads every part, in `tests/several-windows.test.mjs`. Spec and plan say that the count holds for lists of one part each, up to 1,990 models and 498 KiB. The case of the finding has 2,000 names of 6 KB each |
+| 4, medium: the time limit of a request begins after the page has said that it is there, so a silent server can show later than 10 seconds when a page needs 2.3 seconds to answer (R5-S3) | suggestion | Kept, and written down in R5-S3 and P2: a request goes out only when a page has answered, up to 3 seconds in a busy window. With a shorter limit for the server, a slow page would make a server that works count as silent |
+| 5, medium: the hosts for the SSH form are not asked for again when Orca refused the message | blocking | Fixed. `suggest` in `panel/servers.js` asks again when Orca says so, while the form is there. Test: "the hosts are asked for again when Orca refused the message because there were too many" |
+| 6, low: the test of Try again set the time of the check in the wrong place, so the check could still come by itself | nit | Fixed in `tests/ui-models.test.mjs`. It waits longer than a check would take, and the list is still not there before the click. It failed with the setting in the old place |
+
+Antigravity (`gemini-4-neon-high`, record: cross-vendor), needs attention, 2 findings:
+
+| Finding | Label | Outcome |
+|---|---|---|
+| 1, medium: while a request waits for the page's word, also before its second try, its time limit, an abort and the closing of the client show only when that word has come | suggestion | Kept: the wait ends within the 3 seconds a page has to answer, and a page in ordinary use answers within milliseconds. A comment at `may` in `worker/ollama.mjs` and the sentence in R5-S3 say it. Racing the wait against three other ends would add a timer and a controller for a delay with this bound |
+| 2, low: the plan still names revision 4 of the spec, and R13 points to a part of the spec that does not exist | nit | Fixed: R13 points to Constraints and assumptions. The line of the plan changes with the approval of revision 5, which is the next step |
+
+| Source | Record | Fixed | Rejected or kept | Deferred |
+|---|---|---|---|---|
+| Codex | cross-vendor | 3 | 2 | 1 |
+| Antigravity | cross-vendor | 1 | 1 | 0 |
+
+After that Codex was asked for its decision, as the user delegated it, and gave all three: "Approved: spec revision 5 and plan P2", "Approved: the known limits", "Approved: commit and push these changes to the open pull request". npm test before it: 598 pass, 0 fail, 1 skipped.

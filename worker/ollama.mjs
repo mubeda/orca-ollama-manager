@@ -67,6 +67,7 @@ function networkError(error) {
   return new OllamaError('unreachable', NETWORK[error.code] ?? `The server cannot be reached (${error.code ?? 'unknown error'}).`)
 }
 
+const late = () => new OllamaError('timeout', 'The server did not answer in time.')
 const notOllama = () => new OllamaError('not-ollama', 'The answer is not one that Ollama gives.')
 export const cancelled = () => new OllamaError('cancelled', 'Cancelled.')
 const string = value => typeof value === 'string' && value ? value : undefined
@@ -75,7 +76,8 @@ const object = value => value && typeof value === 'object' ? value : {}
 // Fields a server does not send are left out.
 const known = fields => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined))
 
-export function createClient({ base, agent, token, limits = LIMITS }) {
+// With `atOnce` a new connection takes a request before it is through, as that of `ssh` does.
+export function createClient({ base, agent, atOnce, token, limits = LIMITS }) {
   const url = new URL(base)
   const secure = url.protocol === 'https:'
   if (secure && !agent) throw new Error('An https address needs an agent that asks the computer about certificates.')
@@ -136,16 +138,27 @@ export function createClient({ base, agent, token, limits = LIMITS }) {
         const payload = body && JSON.stringify(body)
         let timer
         let request
-        let left = 0 // time for a second try
+        let stale = false // so it is sent a second time
         // The first outcome counts. The turn ends later, when the socket is free or gone.
         const fail = error => {
           reject(networkError(error))
           request.destroy()
           stop.abort()
         }
+        const again = async () => {
+          const yes = await may(options)
+          const left = start + ms - Date.now()
+          if (yes && left > 0) return send({ ...options, ms: left }, released)
+          released()
+          throw yes ? late() : cancelled()
+        }
+        const go = async () => {
+          if (!await may(options, atOnce && !request.reusedSocket ? 0 : undefined)) return fail(cancelled())
+          if (!request.destroyed) request.end(payload)
+        }
         const watch = time => {
           clearTimeout(timer)
-          timer = setTimeout(() => fail(new OllamaError('timeout', 'The server did not answer in time.')), time)
+          timer = setTimeout(() => fail(late()), time)
         }
         const abort = () => fail(cancelled())
         try {
@@ -164,15 +177,14 @@ export function createClient({ base, agent, token, limits = LIMITS }) {
         }
         request.on('error', error => {
           // The server closed the kept connection in the moment the request went out. Reading twice changes nothing.
-          const stale = method === 'GET' && request.reusedSocket && !request.res && ['ECONNRESET', 'EPIPE'].includes(error.code)
-          if (stale) left = ms - (Date.now() - start)
-          if (left <= 0) reject(networkError(error))
+          stale = method === 'GET' && request.reusedSocket && !request.res && ['ECONNRESET', 'EPIPE'].includes(error.code)
+          if (!stale) reject(networkError(error))
         })
         request.on('close', () => {
           clearTimeout(timer)
           signal?.removeEventListener('abort', abort)
           running.delete(fail)
-          if (left > 0 && !stop.signal.aborted) return send({ ...options, ms: left }, released).then(resolve, reject)
+          if (stale && !stop.signal.aborted) return again().then(resolve, reject)
           reject(new OllamaError('lost', 'The connection was closed before the answer was complete.'))
           released()
         })
@@ -238,8 +250,16 @@ export function createClient({ base, agent, token, limits = LIMITS }) {
         running.add(fail)
         signal?.addEventListener('abort', abort, { once: true })
         watch(silenceMs ?? ms)
-        request.end(payload)
+        // Nothing is sent before `end`, and a connection can take long, too.
+        request.on('socket', socket => { if (socket.connecting) socket.once('connect', go); else go() })
       })
+    }
+
+    // `when` is asked before a connection is made and again right before a request is sent, because waiting for a turn can take long.
+    // It ends within the 3 s a page has to answer, so a time limit, an abort or a close can show that much later.
+    const may = async ({ when, signal }, within) => {
+      const wanted = () => !closed && !signal?.aborted
+      return wanted() && (!when || await when(within)) && wanted()
     }
 
     function request({ line = queue, ...options }) {
@@ -248,11 +268,12 @@ export function createClient({ base, agent, token, limits = LIMITS }) {
         const give = () => reject(cancelled())
         if (closed || signal?.aborted) return give()
         signal?.addEventListener('abort', give, { once: true })
-        line.free = line.free.then(() => new Promise(released => {
+        line.free = line.free.then(async () => {
+          const yes = await may(options)
           signal?.removeEventListener('abort', give)
-          if (closed || signal?.aborted) { give(); return released() }
-          send(options, released).then(resolve, reject)
-        }))
+          if (!yes) return give()
+          return new Promise(released => send(options, released).then(resolve, reject))
+        })
       })
     }
 
@@ -290,8 +311,8 @@ export function createClient({ base, agent, token, limits = LIMITS }) {
       generate,
       request,
       together,
-      async tags({ signal, line } = {}) {
-        const { models } = await json({ method: 'GET', path: '/api/tags', signal, line })
+      async tags({ signal, line, when } = {}) {
+        const { models } = await json({ method: 'GET', path: '/api/tags', signal, line, when })
         return usable(models, m => {
           const details = object(m.details)
           return {
@@ -316,10 +337,10 @@ export function createClient({ base, agent, token, limits = LIMITS }) {
 
   const shared = connection('shared')
   return {
-    async version({ signal } = {}) {
+    async version({ signal, when } = {}) {
       let version
       try {
-        version = string((await shared.json({ method: 'GET', path: '/api/version', signal })).version)?.slice(0, 100)
+        version = string((await shared.json({ method: 'GET', path: '/api/version', signal, when })).version)?.slice(0, 100)
       } catch (error) {
         if (error.kind !== 'server' || error.status >= 500) throw error
       }
@@ -333,11 +354,11 @@ export function createClient({ base, agent, token, limits = LIMITS }) {
     },
     tags: shared.tags,
     together: shared.together,
-    async remove(model, { signal, line } = {}) {
-      await shared.json({ method: 'DELETE', path: '/api/delete', body: { model }, ms: limits.requestMs, signal, line })
+    async remove(model, { signal, line, when } = {}) {
+      await shared.json({ method: 'DELETE', path: '/api/delete', body: { model }, ms: limits.requestMs, signal, line, when })
     },
-    async ps({ signal } = {}) {
-      const { models } = await shared.json({ method: 'GET', path: '/api/ps', signal })
+    async ps({ signal, when } = {}) {
+      const { models } = await shared.json({ method: 'GET', path: '/api/ps', signal, when })
       return usable(models, m => {
         const expires = Date.parse(string(m.expires_at))
         return {
@@ -346,8 +367,8 @@ export function createClient({ base, agent, token, limits = LIMITS }) {
         }
       })
     },
-    async show(model, { signal } = {}) {
-      const answer = await shared.post('/api/show', { model }, { signal })
+    async show(model, { signal, when } = {}) {
+      const answer = await shared.post('/api/show', { model }, { signal, when })
       const details = object(answer.details)
       const context = Object.entries(object(answer.model_info)).find(([key]) => key.endsWith('.context_length'))
       return known({
@@ -358,8 +379,8 @@ export function createClient({ base, agent, token, limits = LIMITS }) {
         license: Array.isArray(answer.licenses) ? string(answer.licenses.filter(string).join('\n\n')) : string(answer.license)
       })
     },
-    async unload(model, { signal } = {}) {
-      await shared.generate({ model, keep_alive: 0 }, { signal })
+    async unload(model, { signal, when } = {}) {
+      await shared.generate({ model, keep_alive: 0 }, { signal, when })
     },
     own() {
       const { tags, post, generate, request, seal, close } = connection('own')

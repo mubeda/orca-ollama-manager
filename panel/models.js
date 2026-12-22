@@ -124,7 +124,7 @@ async function openDetails({ name }) {
   said.textContent = TEXT.loading
   let answer
   for (let tries = 0; sheet.open && !answer;) {
-    try { answer = await ask('model.show', { ...at(server), model: name }) } catch { await rest(tries++) }
+    try { answer = await ask('model.show', { ...at(server), model: name }) } catch (error) { await rest(tries++, error) }
   }
   if (!sheet.open) return
   const { ok, error } = answer

@@ -339,11 +339,13 @@ const TIME_LIMITS = { present: 120_000, state: 45_000 } // Orca's own 30 s would
 const ask = (name, input = {}) => orca.plugin.request(name, input, { timeoutMs: TIME_LIMITS[name] ?? 60_000 })
 
 // Waits before the next try, but not when the page is shown again or runs again after a pause.
-const rest = tries => new Promise(resolve => {
+// Orca says how long when it refuses a message because there were too many.
+const rest = (tries, error) => new Promise(resolve => {
   const stop = new AbortController()
   const done = () => { stop.abort(); clearTimeout(timer); resolve() }
-  const timer = setTimeout(done, [500, 1000, 2000][Math.min(tries, 2)])
-  for (const name of ['visibilitychange', 'resume']) document.addEventListener(name, done, { signal: stop.signal })
+  const timer = setTimeout(done, error?.retryAfterMs ?? [500, 1000, 2000][Math.min(tries, 2)])
+  const back = () => document.hidden || error?.retryAfterMs || done()
+  for (const name of ['visibilitychange', 'resume']) document.addEventListener(name, back, { signal: stop.signal })
 })
 
 const app = {
@@ -380,7 +382,7 @@ async function readList(kind, onDone) {
   let items = []
   for (let from = 0, tries = 0; from !== null;) {
     let part
-    try { part = await ask('list', { kind, serverId, dest, version, from }) } catch { await rest(tries++) }
+    try { part = await ask('list', { kind, serverId, dest, version, from }) } catch (error) { await rest(tries++, error) }
     if (reading[kind] !== mine) return
     if (!part) continue
     tries = 0
@@ -394,14 +396,21 @@ async function readList(kind, onDone) {
   reading[kind] = undefined
 }
 
+// A list with what the state says now. When the state knows a newer one, this one is out of date if that one is, or if a window opened since.
+function asKnown(kind, list) {
+  const last = app.state.lists[kind]
+  if (last.version === list.head.version) return { ...list, head: last }
+  if (!last.stale && last.opening === list.head.opening) return list
+  return { ...list, items: kind === 'servers' ? list.items.map(server => ({ ...server, stale: true })) : list.items, head: { ...list.head, stale: true } }
+}
+
 function update(kind) {
   const at = place(kind)
   const { version } = app.state.lists[kind]
   const has = app.lists[kind]
   if (reading[kind]?.at === at || (has?.at === at && has.head.version === version)) return
   readList(kind, list => {
-    const head = app.state.lists[kind] // it can have learned more about the same items meanwhile
-    app.lists[kind] = head.version === list.head.version ? { ...list, head } : list
+    app.lists[kind] = asKnown(kind, list)
     app.changed()
   }).then(() => {
     // Again only when the state went on meanwhile. Whatever else came is right until the next state.
@@ -421,8 +430,8 @@ async function readState(input) {
   app.state = answer
   app.turn = turn
   app.offline = false
-  for (const [kind, head] of Object.entries(answer.lists)) {
-    if (app.lists[kind]?.head.version === head.version) app.lists[kind].head = head
+  for (const kind of Object.keys(answer.lists)) {
+    if (app.lists[kind]) app.lists[kind] = asKnown(kind, app.lists[kind])
     update(kind)
   }
   app.changed()
@@ -433,23 +442,22 @@ async function followState() {
     try {
       await readState({ worker: app.state?.worker ?? null, since: app.state?.revision ?? 0 })
       tries = 0
-    } catch {
+    } catch (error) {
       if (tries === 2) {
         app.offline = true
         app.changed()
       }
-      await rest(tries++)
+      await rest(tries++, error)
     }
   }
 }
 
-// Two of these are always pending, which tells the worker that the page is there.
+// One of these is always pending. The worker answers it to ask whether the page is still there, and the next one says so.
 async function stayPresent(page) {
   for (let tries = 0; ;) {
-    const start = performance.now()
-    const answered = await ask('present', { page }).then(() => true, () => false)
-    if (answered && performance.now() - start > 200) tries = 0
-    else await rest(tries++)
+    const { again, error } = await ask('present', { page }).catch(error => ({ error }))
+    if (again) tries = 0
+    else await rest(tries++, error)
   }
 }
 

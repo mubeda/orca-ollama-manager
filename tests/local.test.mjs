@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -213,11 +213,10 @@ test('nobody asks whether it is up any more once the panel is closed', async t =
   act('start').catch(() => {})
   await soon(() => asked > 3)
   page.close()
-  await soon(() => !worker.state.pages())
-  await wait(100)
   const before = asked
-  await wait(300)
-  assert.equal(asked, before)
+  await soon(() => !worker.state.pages())
+  await wait(200)
+  assert.ok(asked <= before + 1, `${asked - before} questions after the panel closed`) // one can be on its way
 })
 
 test('a question whether it is up that still waits for its turn is not sent after the panel closed', async () => {
@@ -242,10 +241,12 @@ test('a question whether it is up that still waits for its turn is not sent afte
 for (const [what, about] of [['', {}], [' where Ollama is not installed', { found: [] }]]) test(`nor is the first one${what}, and then nothing is started`, async () => {
   const opened = new AbortController()
   const pc = computer(about)
-  const answers = signal => new Promise(resolve => signal.addEventListener('abort', () => resolve('cancelled')))
+  let asked
+  const answers = signal => { asked = true; return new Promise(resolve => signal.addEventListener('abort', () => resolve('cancelled'))) }
   const local = createLocal({ ...pc, localUrl: 'http://127.0.0.1:1', answers, watched: () => opened.signal.aborted ? undefined : opened.signal, timings: UP })
   let over
   local.start().then(() => { over = true })
+  await until(() => asked)
   opened.abort()
   await until(() => over)
   assert.deepEqual(pc.started, [])
@@ -341,7 +342,7 @@ test('the settings of the account reach the command, and those of Orca do not', 
   for (const [platform, found, program] of [['darwin', COMMAND, '/bin/zsh'], ['win32', 'C:\\Me\\Programs\\Ollama\\ollama.exe', /powershell\.exe$/]]) {
     const made = await begin(t, {
       platform, found: [found], env: { LOCALAPPDATA: 'C:\\Me', OLLAMA_DEBUG: 'old', https_proxy: 'http://old', KEPT: 'yes' },
-      settings: { OLLAMA_MODELS: '/big/models', HTTPS_PROXY: 'http://proxy:1', no_proxy: 'a,b', SECRET: 'x' }
+      settings: { OLLAMA_MODELS: '/big/models', HTTPS_PROXY: 'http://proxy:1', SECRET: 'x', _: 'ollama-manager-settings', no_proxy: 'a,b' } // `_` as dash has it
     })
     await made.server(({ next }) => next === 'start')
     assert.ok((await made.act('start')).ok)
@@ -407,19 +408,14 @@ test('a login shell that hangs is ended after its time, and Start goes on withou
   await soon(() => !all.some(lives))
 })
 
-test('the login shell of this system tells its settings', { skip: WINDOWS && 'the shell is another one there' }, async t => {
+for (const shell of ['/bin/sh', '/bin/dash']) test(`the login shell ${shell} tells its settings`, { skip: !existsSync(shell) && 'this system does not have it' }, async t => {
   const home = mkdtempSync(join(tmpdir(), 'ollama home '))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   writeFileSync(join(home, '.profile'), 'echo hello\nexport OLLAMA_MODELS="/a folder/with=signs" https_proxy=http://mine:2\n')
-  const { server, act, started } = await begin(t, { home, env: { SHELL: '/bin/sh', HOME: home, OLLAMA_DEBUG: 'old', HTTPS_PROXY: 'http://orca:1' }, run: undefined })
+  const { server, act, started } = await begin(t, { home, env: { SHELL: shell, HOME: home, OLLAMA_DEBUG: 'old', HTTPS_PROXY: 'http://orca:1' }, run: undefined })
   await server(({ next }) => next === 'start')
   assert.ok((await act('start')).ok)
   const { env } = started[0].options
-  // On Ubuntu 24.04 of GitHub this was not there once, for a reason that is not known. No values, because they are private.
-  if (!env.https_proxy) for (const about of [{}, process.env]) {
-    const text = await runProgram('/bin/sh', ['-ilc', '/usr/bin/env'], { env: { ...about, HOME: home, SHELL: '/bin/sh' }, ms: 5000 })
-    t.diagnostic(`${realpathSync('/bin/sh')}: ${text.length} characters, https_proxy ${text.includes('\nhttps_proxy=http://mine:2\n')}, ENV ${'ENV' in about}`)
-  }
   assert.deepEqual([env.OLLAMA_MODELS, env.https_proxy, env.HTTPS_PROXY, env.OLLAMA_DEBUG], ['/a folder/with=signs', 'http://mine:2', undefined, undefined])
 })
 

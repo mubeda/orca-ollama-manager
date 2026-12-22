@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 import { model } from './fake-ollama.mjs'
+import { TIMINGS } from '../worker/state.mjs'
 import { FAST, another, named, open, picture, readable, tabThrough, wide } from './panel.mjs'
 
 const LONG = 'a-model-with-a-name-of-sixty-characters-without-one-space:60b'
@@ -59,10 +60,12 @@ test('without models Pull is offered, and a list that fails is no empty list', a
   await waitFor('[data-key="models"]', /The models cannot be read\s+the disk is gone\s+Try again/)
   assert.ok(!/No models/.test(await text('main')))
   const other = await another(t, { behavior: { '/api/tags': { status: 500, body: { error: 'the disk is gone' } } } })
-  const failing = await open(t, { ...QUICK, localUrl: other.url })
+  const failing = await open(t, { ...QUICK, timings: { ...QUICK.timings, checkMs: 60_000 }, localUrl: other.url }) // so that only the person tries again
   await failing.waitFor('[data-key="models"]', /The models cannot be read\s+the disk is gone\s+Try again/)
   assert.ok(!/No models/.test(await failing.text('main')))
   delete other.behavior['/api/tags']
+  await wait(500) // longer than a check takes to come by itself with the usual times
+  assert.match(await failing.text('[data-key="models"]'), /The models cannot be read/)
   await failing.click('Try again')
   await failing.waitFor('[data-key="models"]', /No models are installed/)
   assert.ok(await text('main'))
@@ -157,6 +160,31 @@ test('rows keep their own number, size and time until the next ones are there', 
   await waitFor('[data-key="models"] .section-head', /Models\s+11\s+100 GB/)
 })
 
+test('rows that are older than what the worker knows are marked when that is out of date', async t => {
+  const { page, box, ollama, worker, until, text, waitFor } = await open(t, { local: { models: ten() } })
+  await until(async () => (await names(page)).length === 10)
+  let go
+  const wait = () => { go = undefined; box.hold = (name, input) => name === 'list' && input.kind === 'models' ? new Promise(resolve => { go = resolve }) : undefined }
+  wait()
+  ollama.models.push(model('new'))
+  worker.state.refresh('local')
+  await until(() => go)
+  const first = go
+  ollama.models.push(model('newer'))
+  await worker.state.refresh('local')
+  ollama.behavior['/api/tags'] = { status: 500 }
+  await worker.state.refresh('local')
+  await waitFor('[data-key="models"]', /Out of date, read at/)
+  assert.equal((await names(page)).length, 10)
+  wait()
+  first()
+  await until(() => go) // the next one is asked for, so the one before is there
+  assert.equal((await names(page)).length, 11)
+  assert.match(await text('[data-key="models"]'), /Out of date, read at/)
+  go()
+  await until(async () => (await names(page)).length === 12)
+})
+
 test('models that cannot be shown are not called missing', async t => {
   const other = await another(t, { models: [model('gemma3')] })
   const { page, ollama, type, waitFor, text } = await open(t, { ...QUICK, local: { models: [model('x'.repeat(2001))] }, servers: [{ name: 'Other', address: other.url }] })
@@ -182,7 +210,7 @@ test('a list that arrives late does not hide that a newer reading failed', async
   await until(() => go)
   ollama.behavior['/api/tags'] = { status: 500, body: { error: 'the disk is gone' } }
   await worker.state.refresh('local')
-  await wait(400)
+  await wait(TIMINGS.gapMs + 200) // the page has heard of it
   go()
   await until(async () => (await names(page)).length === 11)
   assert.match(await text('[data-key="models"]'), /Out of date, read at .*the disk is gone/)

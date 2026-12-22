@@ -38,6 +38,22 @@ async function withSsh(t, { hosts, saved = [], ...options } = {}) {
   }
 }
 
+test('the hosts are asked for again when Orca refused the message because there were too many', async t => {
+  const { page, box, addSsh, until } = await withSsh(t)
+  const { request } = box.orca
+  let asked = 0
+  box.orca.request = async (name, ...what) => {
+    if (name === 'ssh.hosts' && !asked++) throw Object.assign(new Error('rate_limited'), { code: 'rate_limited', retryAfterMs: 100 })
+    return request(name, ...what)
+  }
+  await addSsh()
+  assert.deepEqual(await until(async () => {
+    const names = await page.$eval('[name="host"]', node => [...node.list?.options ?? []].map(({ value }) => value))
+    return names.length && names
+  }), ['gpu-box', 'workstation'])
+  assert.equal(asked, 2)
+})
+
 test('the form for an SSH server suggests hosts, starts nothing by itself, and saves host, user, SSH port and Ollama port', async t => {
   const { page, box, far, ssh, connections, addSsh, fields, type, value, row, until, waitFor } = await withSsh(t)
   await addSsh()
@@ -240,12 +256,13 @@ test('Copied stays for its time while the page changes, and never brings an old 
   await over2s()
   await waitFor('.command button', /Copy$/)
 
-  // Read in the same step, because the next announcement can replace it at once.
-  assert.match(await page.evaluate(() => {
+  // Read in the same step, because the next announcement can replace it at once. While it connects there is no command.
+  assert.match(await until(() => page.evaluate(() => {
     document.execCommand = () => false
-    document.querySelector('.command button').click()
-    return document.querySelector('#said').textContent
-  }), /selected\. Copy it with the keyboard/)
+    const button = document.querySelector('.command button')
+    button?.click()
+    return button && document.querySelector('#said').textContent
+  })), /selected\. Copy it with the keyboard/)
 })
 
 test('Connect in the menu of another server selects it, so that its reason and command are seen', async t => {

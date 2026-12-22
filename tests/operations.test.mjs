@@ -5,7 +5,7 @@ import { LIMITS } from '../worker/ollama.mjs'
 import { InputError, LOCAL_ID } from '../worker/servers.mjs'
 import { model } from './fake-ollama.mjs'
 import { fakeOrca } from './fake-orca.mjs'
-import { FAST, TOKEN, add, another, authority, paths, running as answers, setup, until } from './plugin.mjs'
+import { FAST, LATE, TOKEN, add, another, authority, paths, pullBeside, running as answers, setup, until } from './plugin.mjs'
 
 const HERE = { serverId: LOCAL_ID, dest: LOCAL_ID }
 const LONG = 60_000 // a pull waits this long, longer than any test
@@ -435,6 +435,55 @@ test('a pull that cannot be saved is not sent', async t => {
   assert.equal(pulls(ollama).length, sent)
 })
 
+for (const path of ['/api/tags', '/api/ps']) for (const late of [false, true]) {
+  test(`${path} times out ${late ? 'before' : 'after'} a pull that ended has read its list, and the server runs with both models`, async t => {
+    const { page, ollama } = await setup(t, { timings: LATE, presentLimit: 60_000, limits: { ...LIMITS, checkMs: 1500 }, local: { models: [model('one')] } })
+    await page.server(answers, LOCAL_ID)
+    await until(async () => (await page.state()).lists.models.readAt)
+    await pullBeside({ far: ollama, path, late, refresh: () => page.ask('refresh', HERE), pull: () => start(page, 'two') })
+    await until(async () => (await page.server(() => true, LOCAL_ID)).state === 'running' && (await page.list('models')).length === 2)
+  })
+}
+
+test('a server that goes silent after a deletion is told, also to a reading that waited for the deletion', async t => {
+  const { page, ollama } = await setup(t, { timings: LATE, presentLimit: 60_000, limits: { ...LIMITS, checkMs: 800 }, local: { models: [model('one'), model('two')] } })
+  await until(async () => (await page.list('models')).length === 2)
+  const { digest } = (await page.list('models')).find(({ name }) => /one/.test(name))
+  const held = Promise.withResolvers()
+  ollama.behavior['/api/tags'] = { until: held.promise }
+  const count = paths(ollama, '/api/tags')
+  const deleted = page.ask('model.delete', { ...HERE, server: 'This computer', model: 'one', digest })
+  await until(() => paths(ollama, '/api/tags') > count)
+  for (const path of ['/api/ps', '/api/version', '/api/tags']) ollama.behavior[path] = { silent: true }
+  page.ask('refresh', HERE)
+  await wait(50) // it waits for its turn
+  held.resolve()
+  assert.ok((await deleted).ok)
+  const start = performance.now()
+  await page.server(({ state }) => state === 'not-answering', LOCAL_ID)
+  const took = performance.now() - start
+  assert.ok(took < 1200, `${took} ms, so it was asked twice`)
+})
+
+test('the reading after a load that fails once says nothing about the server, and the next one has the model', async t => {
+  const { page, ollama } = await setup(t, { timings: { ...LATE, memoryMs: 500 }, presentLimit: 60_000, limits: { ...LIMITS, checkMs: 800 }, local: { models: [model('one')] } })
+  await until(async () => (await page.list('models')).length === 1)
+  await wait(100)
+  const held = Promise.withResolvers()
+  ollama.behavior['/api/version'] = { until: held.promise, once: true }
+  const count = paths(ollama, '/api/version')
+  page.ask('refresh', HERE)
+  await until(() => paths(ollama, '/api/version') > count) // a check is on its way
+  assert.ok((await page.ask('model.load', { ...HERE, model: 'one', keepAlive: null })).id)
+  await until(async () => (await page.list('operations')).some(({ state }) => state === 'done'))
+  ollama.behavior['/api/ps'] = { silent: true, once: true }
+  held.resolve()
+  const states = new Set()
+  for (const end = performance.now() + 1500; performance.now() < end; await wait(20)) states.add((await page.server(() => true, LOCAL_ID)).state)
+  assert.deepEqual([...states], ['running'])
+  await until(async () => (await page.list('memory')).length === 1)
+})
+
 test('operations are written one after another, each time all of them', async t => {
   const { page, ollama, orca } = await setup(t, { local: { behavior: { pull: HALF } } })
   const writes = hold(orca)
@@ -831,6 +880,7 @@ test('nothing comes between the look at a model and its deletion', async t => {
   held.resolve()
   assert.ok((await deleted).ok)
   assert.deepEqual(deletions(ollama), ['one'])
+  await until(() => ollama.requests.at(-1).path === '/api/show')
   for (const socket of ollama.sockets) socket.destroy()
   await details
 })
@@ -1119,6 +1169,40 @@ test('a deletion that waits is not sent after the last panel closed, also when i
     assert.equal((await deleted).ok, false)
     await wait(200)
     assert.deepEqual(deletions(ollama), [], waits)
+  }
+})
+
+test('a window that opens later does not make the last word of a closed one count for longer', async t => {
+  const { page, ollama, open } = await setup(t, { local: { models: [model('one')] }, timings: { ...LATE, sureMs: 200 } })
+  await shown(page, 1)
+  const held = Promise.withResolvers()
+  const { length } = ollama.requests
+  ollama.behavior['/api/tags'] = { until: held.promise }
+  const deleted = change(page, 'one', 'delete', { digest: digest('one') })
+  await until(() => ollama.requests.length > length)
+  page.close()
+  await wait(300)
+  open()
+  held.resolve()
+  assert.equal((await deleted).ok, false)
+  assert.deepEqual(deletions(ollama), [])
+})
+
+test('a deletion whose list arrives when the panel was just closed is not sent, also when it is opened again at once', async t => {
+  for (const again of ['no', 'in the same window', 'in another window']) {
+    const { page, ollama, open } = await setup(t, { local: { models: [model('one')] }, timings: LATE })
+    await shown(page, 1)
+    const held = Promise.withResolvers()
+    const { length } = ollama.requests
+    ollama.behavior['/api/tags'] = { until: held.promise }
+    const deleted = change(page, 'one', 'delete', { digest: digest('one') }).catch(() => ({ ok: false }))
+    await until(() => ollama.requests.length > length)
+    page.close()
+    if (again !== 'no') open(undefined, again === 'in another window' ? undefined : page.panel)
+    held.resolve()
+    assert.equal((await deleted).ok, false)
+    await wait(50)
+    assert.deepEqual(deletions(ollama), [], again)
   }
 })
 

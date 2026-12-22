@@ -25,8 +25,12 @@ function store(map, { strings, closed } = {}) {
 }
 
 // `data` of an earlier one gives a second worker the same storage, as after a restart.
-export function fakeOrca({ protection = 'os-keyring', data = { storage: new Map(), secrets: new Map(), settings: new Map() } } = {}) {
+// `limit` is the number of messages that it takes from all panels in 10 s, 120 in Orca. The short times of most tests need more.
+export function fakeOrca({ limit = Infinity, protection = 'os-keyring', data = { storage: new Map(), secrets: new Map(), settings: new Map() } } = {}) {
   const handlers = new Map()
+  const taken = []
+  const refused = []
+  let most = 0
   const lines = []
   const sizes = []
   const commands = new Map()
@@ -49,6 +53,8 @@ export function fakeOrca({ protection = 'os-keyring', data = { storage: new Map(
   return {
     data,
     sizes,
+    refused,
+    most: () => most, // in 10 s
     notifications,
     statusBar,
     log: Object.assign(message => { lines.push(String(message)) }, { lines }),
@@ -73,9 +79,17 @@ export function fakeOrca({ protection = 'os-keyring', data = { storage: new Map(
         return { dispose: () => handlers.delete(name) }
       }
     },
-    request(name, input = null, { signal, timeoutMs = 30_000 } = {}) {
+    // Each window has a panel with an id of its own, which stays when the panel is closed there and opened again.
+    request(name, input = null, { signal, timeoutMs = 30_000, panel = 'panel' } = {}) {
       assert.ok(Buffer.byteLength(JSON.stringify(input)) <= 64 * 1024, `${name}: input too large`)
       assert.ok(timeoutMs <= 120_000)
+      const now = performance.now()
+      while (taken[0] <= now - 10_000) taken.shift()
+      if (taken.length >= limit) {
+        refused.push(name)
+        return Promise.reject(Object.assign(new Error('rate_limited'), { code: 'rate_limited', retryAfterMs: Math.ceil(taken[0] + 10_000 - now) }))
+      }
+      if (limit < Infinity) most = Math.max(most, taken.push(now))
       return new Promise((resolve, reject) => {
         const stop = new AbortController()
         const end = code => { reject(Object.assign(new Error(code), { code })); stop.abort() }
@@ -86,7 +100,7 @@ export function fakeOrca({ protection = 'os-keyring', data = { storage: new Map(
         const timer = setTimeout(end, timeoutMs, 'timeout')
         signal?.addEventListener('abort', abort, { once: true })
         stop.signal.addEventListener('abort', () => { clearTimeout(timer); signal?.removeEventListener('abort', abort) })
-        Promise.resolve(handler(copy(input), { panel: { id: 'panel', surface: 'panel', contributionId: 'ollama' }, signal: stop.signal })).then(answer => {
+        Promise.resolve(handler(copy(input), { panel: { id: panel, surface: 'panel', contributionId: 'ollama' }, signal: stop.signal })).then(answer => {
           const size = Buffer.byteLength(JSON.stringify(answer))
           sizes.push({ name, size, objects: count(answer) })
           assert.ok(size <= 1024 * 1024, `${name}: answer of ${size} bytes`)

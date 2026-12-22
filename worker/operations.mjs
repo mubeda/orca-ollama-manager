@@ -253,7 +253,7 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
   async function unload({ serverId, dest, model }) {
     const free = claim({ serverId, dest, model, kind: 'unload' })
     try {
-      await (await state.clientFor(serverId, dest)).unload(model)
+      await (await state.clientFor(serverId, dest)).unload(model, { when: state.stillOpen })
       state.readAgain('memory', serverId, dest)
     } finally { free() }
   }
@@ -276,16 +276,17 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
       const signal = state.gone(serverId, dest)
       // Without the panel it does not begin. Once it was sent, a pull that waits for it needs its answer.
       const open = AbortSignal.any([signal, state.opened() ?? AbortSignal.abort()])
+      const when = state.present()
       const client = await state.clientFor(serverId, dest)
       return await client.together(async line => {
         const turn = state.beginRead(serverId)
-        const models = await client.tags({ signal: open, line })
+        const models = await client.tags({ signal: open, line, when })
         state.publish(turn, 'models', models)
         const found = find(models, model)
         if (!found) throw new InputError('model', 'This model is no longer installed.')
         if (!told(found)) throw new InputError('model', 'Nothing was deleted, because the server does not say which model this name stands for.')
         if (found.digest !== digest) return changed(found)
-        try { await client.remove(found.name, { signal, line }) } catch (error) {
+        try { await client.remove(found.name, { signal, line, when }) } catch (error) {
           state.changedModels(serverId) // it can have been deleted all the same, or be deleted later
           if (['timeout', 'lost', 'ssh'].includes(error.kind)) unknown = new OllamaError('lost', 'This was not started, because the server did not say whether the deletion of this model has ended.')
           throw error
