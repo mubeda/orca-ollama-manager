@@ -526,3 +526,38 @@ Antigravity:
 | 10: a second window ends a reading and its connection | fixed | |
 
 While these were fixed, the tests showed one more: on a Mac, the tests that play Windows wrote the output file into the working folder. The folder is now always made with the paths of the real system.
+
+## Task 4.1, and the fixes of task 3.3
+
+Date: 2026-12-22. Reviewers: Codex `gpt-6.3-astra` high and Antigravity `gemini-4-neon-high`, read only, on the same frozen copy. Each review was processed on its own. The fixes in `worker/` and `panel/` have tests that fail without them. The script that changes whom a computer trusts runs for the first time on GitHub's machines.
+
+Codex:
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| 1: the suggested stop command can end another program that listens on the port | fixed | It ends only a program named `ollama`. The test looks what the command finds on macOS, Linux and Windows, and ends nothing |
+| 2: the README promises that a started Ollama listens on this computer only, but the app keeps its own settings | fixed | The README says so |
+| 3: the question of a start and its output file outlive the last panel | fixed | The question is dropped, and the file is deleted as soon as it is open |
+| 4: an Ollama that ends later leaves the old state in the server list | fixed | |
+| 5: an SSH server whose load has no answer comes back as Not connected | fixed in another way | It shows Not checked. Without an answer nobody knows whether Ollama runs there |
+| 6: a test result appears after another window changed the server | fixed | The form says that the server was changed or removed |
+| 7: the tests of trust take a check that could not run as proof | fixed | The refusal must have its own words, and a second authority must stay trusted |
+| 8: the test with a public site does not show that nothing was sent | fixed | It counts the requests that got a connection |
+| 9: on Windows the purpose of a certificate is not read back | fixed | The real output was read on Windows with a certificate made for it, which was removed again |
+| 10: the test of the workflow fails with Windows line ends and accepts steps that are switched off | fixed | |
+| 11: the README names `orca` for Linux, and does not say that the status bar needs an open project | fixed | |
+| 12: the README leaves out what the tests need | fixed | |
+| 13: closing a dialog repeats what was announced in the last second | rejected | Nobody can know whether a screen reader had spoken words that vanish with the dialog. A repetition does less harm than silence |
+
+Antigravity:
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| 1: the file that limits a certificate on Windows lacks its `[Version]` part, and the purpose is not read back | rejected, and fixed | The same file was given to `certutil` on Windows 11 without that part: it succeeded, and the certificate then showed exactly this one purpose. The purpose is read back, as Codex 9 |
+| 2: the workflow prints the version of the `ssh` that comes with Git, not of the one that the plugin uses | fixed | A test on Windows names the client that is used and demands the one of the system |
+| 3: Copied stays at a command when another one is copied within 2 seconds | fixed | |
+| 4: a worker that ends in the moment in which Ollama turns out not to answer still starts it | fixed | |
+| 5: on Windows the suggested command fails when Ollama listens on two addresses | fixed with Codex 1 | The command now asks for the program, which is one, and not for each address |
+| 6: as Codex 11 and 12 | fixed | |
+
+A separate automatic look at the change found that a proxy's password could still be shown when its address had no scheme. Nothing before an at sign is shown any more.

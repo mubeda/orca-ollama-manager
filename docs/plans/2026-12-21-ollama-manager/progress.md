@@ -24,8 +24,8 @@ Branch: feat/ollama-manager-plugin
 | 3.1 | SSH command that nothing can loosen | 3 | Closed | claude | |
 | 3.2 | SSH servers in the panel | 3 | Closed | claude | |
 | 3.3 | Start and stop Ollama on this computer | 3 | Closed | claude | |
-| 4.1 | README, images and tests on three systems | 4 | In progress | claude | |
-| 4.2 | Seen working in Orca on three systems | 4 | Open | | |
+| 4.1 | README, images and tests on three systems | 4 | Closed | claude | |
+| 4.2 | Seen working in Orca on three systems | 4 | In progress | claude | |
 
 ## Log
 
@@ -53,3 +53,5 @@ Branch: feat/ollama-manager-plugin
 - 2026-12-22 05:46 3.3 In progress.
 - 2026-12-22 06:23 3.3 Closed. Executed by: claude. Evidence: npm test, 500 pass; its tests also on Linux (66 pass with those of the SSH command) and Windows (27 pass, 5 for other systems); reviewed by Codex and Antigravity, reviews/code-review.md; the fixes of that review are read again with 4.1. Other than planned: the download address and the service's command use the field `command`, `canStop()` and `note()` are part of `about()`, and Stop names the start that it ends. Commits: dc6eb47.
 - 2026-12-22 06:23 4.1 In progress.
+- 2026-12-22 06:52 4.1 Closed. Executed by: claude. Evidence: npm test, 510 pass; its changed tests also on Linux and Windows, except the last fixes of Antigravity's review, which run there with the workflow; reviewed by Codex and Antigravity, reviews/code-review.md; the fixes of that review are read again with 4.2. The workflow and the script that changes trust run for the first time after the push. Commits: 3934bdc.
+- 2026-12-22 06:52 4.2 In progress.
