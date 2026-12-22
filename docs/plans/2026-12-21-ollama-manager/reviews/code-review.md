@@ -374,3 +374,41 @@ Antigravity:
 | 6: the test of the number uses one server only | fixed | |
 
 Found while fixing: when the plugin could not start, the timer of the status bar went on. It is started last now.
+
+## Task 3.1 (round 1), and the fixes of 2.4
+
+Date: 2026-12-22. Reviewers: Codex `gpt-6.3-astra` high and Antigravity `gemini-4-neon-high`, read only, on the same frozen copy. Each review was processed on its own.
+
+Codex:
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| 1: two long names that differ at the end are one model | fixed | The full name is kept whole |
+| 2: a deleted model stays in a list that is not whole when the list cannot be read again | fixed | It leaves at once, and the list is marked as out of date until it was read |
+| 3: an interrupted download counts as told before Orca took the notification | fixed | |
+| 4: three questions to the SSH client can take 30 s | fixed | One limit of 5 s for all |
+| 5: a jump host that says nothing is taken for the host | fixed in another way | The real client writes the same text whichever of the two is silent, so the reason names both. A jump host that ends the connection is named now |
+| 6: a pull that ended while the panel was open can be told after it closed | fixed | |
+| 7: a status bar update without an answer stops all later ones | fixed | Given up when the next one is due |
+| 8: the search for host names has no limit | fixed | 100 files, 1,000 names of at most 255 characters, and no search after that |
+| 9: the test of the options takes its list from the code | fixed | The test has a list of its own |
+| 10: servers of the tests stay when one does not start | fixed | They also end when the tests are ended by force |
+| 11: a test can wait forever for the shared connection | fixed | |
+| 12: a command that cannot be registered leaves timers | fixed | Timers start last |
+| 13: a test leaves a file behind | fixed | |
+| 14: the stand-in does not measure whether there is a terminal | rejected | Node makes a child lead its own group only with `detached`, and that starts a session, which has no terminal. The comment there says so |
+
+Antigravity:
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| 1: a condition in the configuration can bring in a jump host after the check | fixed | `ProxyJump=none` for both, except next to a person's own proxy command, which it would replace. The last look refuses a jump host |
+| 2: wrong host, or no reason, with a greeting, a break before the login, or too many keys | fixed | Checked against 21 cases with the real client |
+| 3: the search for host names, as Codex 8 | fixed, one part rejected | `**` is one `*` now. An unreadable folder does not make the search fail: tried in Node 24.23 and 26.15, and a test keeps it so |
+| 4: after a failed status bar update a newer state waits a minute | fixed | |
+| 5: as Codex 3, and a resumed download can be told as interrupted | fixed | |
+| 6: as Codex 1 | fixed | |
+| 7: as Codex 2 | fixed | |
+| 8: `CanonicalizeHostname yes` is lost behind a jump host | fixed | Set to `always` there. Confirmed with the real client |
+| 9: IPv6 addresses with a zone are refused, and `[` in a user reaches a command | second part fixed | The first part is wrong: Node accepts zones, tried in both versions |
+| 10: as Codex 9 and 13, and the command for the jump host is never run by a client | fixed | The test runs it through the shell with `-G` |

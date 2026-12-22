@@ -21,8 +21,8 @@ Branch: feat/ollama-manager-plugin
 | 2.2 | Update and delete models | 2 | Closed | claude | |
 | 2.3 | Load and unload models | 2 | Closed | claude | |
 | 2.4 | Status bar and notifications | 2 | Closed | claude | |
-| 3.1 | SSH command that nothing can loosen | 3 | In progress | claude | |
-| 3.2 | SSH servers in the panel | 3 | Open | | |
+| 3.1 | SSH command that nothing can loosen | 3 | Closed | claude | |
+| 3.2 | SSH servers in the panel | 3 | In progress | claude | |
 | 3.3 | Start and stop Ollama on this computer | 3 | Open | | |
 | 4.1 | README, images and tests on three systems | 4 | Open | | |
 | 4.2 | Seen working in Orca on three systems | 4 | Open | | |
@@ -46,3 +46,5 @@ Branch: feat/ollama-manager-plugin
 - 2026-12-22 02:20 2.4 In progress.
 - 2026-12-22 03:00 2.4 Closed. Executed by: claude. Evidence: npm test, 338 pass; orca plugin validate, exit 0; reviewed by Codex and Antigravity, reviews/code-review.md. Commits: 1bb14ea.
 - 2026-12-22 03:00 3.1 In progress.
+- 2026-12-22 03:30 3.1 Closed. Executed by: claude. Evidence: npm test, 378 pass; its tests also on Linux (31 pass) and Windows (25 pass, 6 need sshd or file modes); reviewed by Codex and Antigravity, reviews/code-review.md. Commits: 321d4e5.
+- 2026-12-22 03:30 3.2 In progress.
