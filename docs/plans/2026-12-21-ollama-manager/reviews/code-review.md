@@ -228,3 +228,77 @@ Codex's run ended without an answer: OpenAI's content filter stopped it. It was 
 | Codex 10: a cut can split a character in two | rejected | The text says that it was cut, and a sign at its end harms nobody |
 | Codex 11: a test does not check the time of an older version | fixed | Exact times |
 | Antigravity 2: a filter from another server says that no model matches where none can be shown | fixed | Only the note is shown |
+
+## Task 2.1 (round 1), and the last fixes of 1.6
+
+Codex:
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| 1: a write that is still under way can replace the operations of the next worker | fixed | The end of the worker waits for it, for up to 1 s of the 2 s that Orca gives |
+| 2: an end that was shown is lost when the worker ends before it is saved | fixed | Saved within the same second |
+| 3: a second request for a pull succeeds although the first could not be saved | fixed | Both wait for the same write |
+| 4: the models are still read after the worker ended | fixed | The connection of the pull is closed, and the pull stays Done |
+| 5: Dismiss succeeds while Resume is being saved | fixed | Refused, and Clear ended leaves it |
+| 6: a stored update is accepted that the page cannot show | rejected | Nothing stores one before task 2.2, which shows it |
+| 7: an earlier problem hides that an end could not be saved | fixed | Both are shown, the newer one first |
+| 8: a pull answered with 401 or 403 is Interrupted, not Failed | rejected | That is the sign-in in front of Ollama, not a report about the model, and Resume works after the token was entered |
+| 9: progress is lost when a report leaves out a number | rejected | Ollama's documentation: `completed` can be missing until any of the download is completed. The total is always there |
+| 10: a pull that ended at once is announced as started | fixed | One announcement with everything that is new |
+| 11: the focus goes to Add server when the button that opened a form is gone | fixed | It goes to the section the button was in |
+| 12: a late list loses the failure when the next version is loading | fixed | The state's words are kept with the list |
+| 13: a slow memory reading is followed by a pause | rejected | As before: the spec speaks of a refresh that waits for another request, not for its own answer |
+| 14: a test of progress goes around the page's subscription | fixed | It waits for the next revision |
+| 15: 0% on the GPU when the size is 0 | fixed | No percentage without a size |
+| 16: a cut can split a character | fixed | Reported three times, and it takes one expression |
+
+Antigravity:
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| 1: as Codex 4 | fixed | |
+| 2: as Codex 3 | fixed | |
+| 3: as Codex 5 | fixed | |
+| 4: a pull waits "for the pull" when the deletion ended while it was saved | fixed | It no longer says that it waits |
+| 5: announcements are wrong, overwritten, repeated or late | fixed | As Codex 10, for rows that are folded away too, and the same text twice is read twice |
+| 6: an error in a form is not read out, and the form of a pull stays open for a server that moved | fixed | |
+| 7: Resume says nothing when the model is already being pulled | fixed | The running pull is shown and announced |
+| 8: as Codex 7 | fixed | |
+| 9: as Codex 15 | fixed | |
+| 10: stored operations are checked too little | rejected | Only the plugin writes them. A list that is no list is caught |
+
+## Task 2.2 (round 1), and the fixes of 2.1
+
+Codex:
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| 1: another request can delay a deletion after the model was looked at | fixed | Both requests go over a connection of their own |
+| 2: a click that began before the question changed answers the new one | fixed | The button is another one after every answer |
+| 3: after 1 s a write that is under way can still replace the operations of the next worker | rejected | Orca has that write already, and a plugin cannot take it back. Nothing new is written after the second |
+| 4: the second question does not say that the server moved | fixed | It has its own words, and the worker says where the server points now |
+| 5: a reading that is repeated after an update can hide that the first one failed | rejected | The repeated one is just as direct: the update still holds the model, so nothing of the plugin can have changed it |
+| 6: Update becomes a pull when one is running | fixed | Refused, naming the pull. A pull still joins an update |
+| 7: a deleted model can stay in the list, or leave a wrong total | fixed | The list shown is the one that was read for the deletion, without that model |
+| 8: Delete does not name an update that runs already | fixed | It does, and asks nothing |
+| 9: a deletion reads the models again without a panel | fixed | It does not read them again at all |
+| 10: Resume is announced with its earlier end, and of two starts only one | fixed | Each start is known by its id and its time |
+| 11: a late list loses its failure when the next version is on its way | rejected | It is on the screen only until that version arrives over the same connection |
+| 12: a pull answered with 401 or 403 is Interrupted, not Failed | rejected | As before. In Ollama's source the pull handler answers with 400 or with a stream, so those two come from something in front of it |
+| 13: two stored operations with the same id | rejected | As before: only the plugin writes them, each with a new random id |
+| 14: the second question leaves out whether the model is a remote one | fixed | |
+| 15: a test of progress does not look at the numbers | fixed | They have to grow within 2 s |
+| 16: a pull looks for a digest that only an update needs | rejected | One look through a list, and one path instead of two |
+
+Antigravity:
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| 1: requests that arrive while the worker ends are still accepted | fixed | Refused from that moment on |
+| 2: a cancellation is lost when the worker ends while the operation is being saved | fixed | The end of the worker waits for it |
+| 3: as Codex 10 | fixed | |
+| 4: a server that moved leads to an error or to the old words | fixed | The worker compares, so it does not matter what the page knows. When the new server has an error, that error is shown under the old question, and nothing is deleted |
+| 5: a screen reader does not hear the new question, nor the same refusal twice | fixed | |
+| 6: as Codex 14 | fixed | |
+| 7: the models are read again after every attempt | fixed | As Codex 9 |
+| 8: a pull says that it waits for a deletion that has ended | fixed | |
