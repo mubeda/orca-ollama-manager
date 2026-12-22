@@ -188,3 +188,43 @@ Codex's run ended without an answer: OpenAI's content filter stopped it. It was 
 | Antigravity 5: the time an answer takes is added to the 5 s of the memory | fixed | The pause counts from the request |
 | Antigravity 6: a key store that never answers holds up the worker's end for 1 s | rejected | That is within the 2 s Orca gives, and Node's timer does not keep a process alive |
 | Antigravity 10: a second menu that opens over the first one is not followed | fixed | The first one closes before the second one counts |
+
+## Task 1.6 (round 1)
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| Codex 2, Antigravity 2: a version without an end makes an answer that Orca drops | fixed | The version is cut where it is read, and the check of every answer's size is back, as the plan asks |
+| Codex 3: details can show the answer of an earlier destination | fixed | The sheet closes when its server is no longer the one that is shown |
+| Codex 4, Antigravity 1: filter and sort stay in use while their fields look empty | fixed | The fields show what is in use |
+| Codex 8: old rows get the number, size and time of the next list | fixed | Each version of a list keeps what is known about it |
+| Codex 9: a failed refresh of an empty list still says that nothing is installed (R11-S4) | fixed | The reason is shown instead |
+| Codex 10: the last models in memory disappear when the connection fails (R20-S3) | fixed | They stay below the reason, with their time |
+| Codex 11: details that got lost are not asked for again | fixed | Asked again with a pause while the sheet is open |
+| Codex 12: the size on the disk counts only the models that are shown | fixed | The worker adds up all of them, and gives no size when one is not known |
+| Codex 13, Antigravity 4: a screen reader is not told that the details arrived | fixed | One status line stays in the sheet and says the outcome |
+| Codex 14: the keyboard test does not open details, and search fields are not checked for a name | fixed | Both are |
+| Codex 15: only the date of a change is shown, and never the year 1970 | fixed | Date and time. The year 1 stays out, Ollama writes it when it does not know |
+| Codex 17: short texts are cut by bytes, and capabilities after 50 | fixed | By 2,000 characters, and capabilities by what they take together |
+| Antigravity 3: the number of found models is said by an element that is replaced | fixed | It is kept |
+| Antigravity 7: an empty list of capabilities gives an empty row | fixed | Left out |
+| Antigravity 8: tests depend on the computer's language and time zone | fixed | The test browser has both set |
+| Antigravity 9: the test for the focus can pass without the code it is about | fixed | The field has the focus before the list is read, and the test fails without the key |
+| Antigravity 11: "No model has “” in its name" when no name can be shown | fixed | Only the note is shown |
+
+## Task 1.6 (round 2), and what was left of 1.4 and 1.5
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| Codex 1, Antigravity 1: a list that arrives late hides that a newer reading failed | fixed | What the state says about the same version wins |
+| Codex 2: details of an earlier worker stay when Orca restarts it | rejected | They come from the same server and destination, and what a model is does not depend on the worker |
+| Codex 3: a memory reading of more than 5 s is followed by a pause, not by the next one | rejected | The next one would never stop asking a server that is too slow already. R20-S1 is about servers that answer within 1 s |
+| Codex 4, Antigravity 4b: a refresh that fails during a check by hand brings the next check too soon | fixed | The check by hand decides |
+| Antigravity 4a: a check that took longer than 30 s is followed by another at once | fixed | A pause comes first |
+| Codex 5: the menu of a server that just moved opens again, and Edit adds a server | fixed | It does not open until the new list is there |
+| Codex 6: a missing model does not have the list read again while another server is checked | fixed | It is asked for in any case |
+| Codex 7: a long reason takes a part of a list over 512 KiB | fixed | The parts leave room for it |
+| Codex 8, Antigravity 3: models in memory whose names cannot be shown count as none | fixed | The number is the one the server gave |
+| Codex 9: memory on the GPU is not shown without the whole size | fixed | Shown without a percentage |
+| Codex 10: a cut can split a character in two | rejected | The text says that it was cut, and a sign at its end harms nobody |
+| Codex 11: a test does not check the time of an older version | fixed | Exact times |
+| Antigravity 2: a filter from another server says that no model matches where none can be shown | fixed | Only the note is shown |
