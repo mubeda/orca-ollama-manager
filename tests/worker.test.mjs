@@ -93,6 +93,17 @@ test('a page whose requests all ran out is opened again with its next one', asyn
   await Promise.all(again)
 })
 
+test('opening the panel in another window checks every server, too', async t => {
+  const { ollama, open, page } = await setup(t, { timings: { ...FAST, checkMs: 60_000 } })
+  const other = await another(t)
+  await add(page, { address: other.url })
+  await until(() => paths(other, '/api/ps') === 1 && paths(ollama, '/api/tags') === 1)
+  open()
+  await until(() => paths(other, '/api/version') === 2 && paths(ollama, '/api/version') === 2)
+  await wait(50)
+  assert.deepEqual([paths(other, '/api/version'), paths(ollama, '/api/version')], [2, 2])
+})
+
 test('a reload and a second window do not stop the refresh, the last one closing does', async t => {
   const { ollama, open, page, worker } = await setup(t)
   const other = await another(t)
@@ -103,7 +114,7 @@ test('a reload and a second window do not stop the refresh, the last one closing
   page.close()
   const before = paths(ollama, '/api/ps')
   await until(() => paths(ollama, '/api/ps') > before + 2)
-  assert.equal(paths(other, '/api/version'), 1)
+  assert.equal(paths(other, '/api/version'), 2)
   assert.equal(worker.state.pages(), 1)
   second.close()
   await wait(20)

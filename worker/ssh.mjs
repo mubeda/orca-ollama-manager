@@ -9,18 +9,21 @@ const WINDOWS = process.platform === 'win32'
 const MOST_SAID = 16 * 1024
 const GRACE_MS = 500 // for the last words of a process, whose pipes a jump host's process can hold open
 
-// Ends a process and what it started, while it runs.
-function endTree({ pid, exitCode, signalCode }) {
+// Ends a process, which runs since `start`, and what it started.
+function endTree(child, start) {
+  const { pid, exitCode, signalCode } = child
   if (!pid) return
   if (!WINDOWS) try { process.kill(-pid) } catch {} // nothing is left of the group
-  else if (exitCode === null && signalCode === null) execFile(`${process.env.SystemRoot}\\System32\\taskkill.exe`, ['/pid', String(pid), '/t', '/f'], { windowsHide: true }, () => {})
+  else if (exitCode === null && signalCode === null) {
+    execFile(`${process.env.SystemRoot}\\System32\\taskkill.exe`, ['/pid', String(pid), '/t', '/f'], { windowsHide: true }, error => { if (error) endLeft(child, start) }) // it ended in this moment
+  }
 }
 
 // Windows finds nothing by a process that is gone, only by the number and the time that it had.
 function endLeft({ pid }, start) {
   const time = ms => `[DateTimeOffset]::FromUnixTimeMilliseconds(${ms}).LocalDateTime`
   execFile(`${process.env.SystemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`, ['-NoProfile', '-NonInteractive', '-Command',
-    `Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' | Where-Object { $_.CreationDate -ge ${time(start)} -and $_.CreationDate -le ${time(Date.now())} } | ForEach-Object { taskkill.exe /pid $_.ProcessId /t /f }`
+    `Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' | Where-Object { $_.CreationDate -ge ${time(start)} -and $_.CreationDate -le ${time(Date.now() + 1)} } | ForEach-Object { taskkill.exe /pid $_.ProcessId /t /f }`
   ], { windowsHide: true }, () => {})
 }
 
@@ -48,7 +51,7 @@ function createLink({ program, args, about, onAnswer, onEnd }) {
     final(done) { child.stdin.end(() => done()) },
     destroy(error, done) {
       clearTimeout(timer)
-      endTree(child)
+      endTree(child, start)
       onEnd('ended')
       done(error)
     }
@@ -101,8 +104,8 @@ function createLink({ program, args, about, onAnswer, onEnd }) {
     over(-1)
   })
   child.on('exit', code => {
-    if (!WINDOWS) endTree(child)
-    else if (code !== 0 && !link.destroyed) endLeft(child, start)
+    if (!WINDOWS) endTree(child, start)
+    else if (!link.destroyed) endLeft(child, start)
     const late = setTimeout(over, GRACE_MS, code)
     child.once('close', () => {
       clearTimeout(late)
@@ -123,23 +126,26 @@ export function createSshConnection({ server, program = sshProgram(), configFile
       if (error) throw error
     }
     may()
-    let about
-    try { about = await unless(cancel, sshArguments({ server, program, configFile, signal: cancel })) } catch (error) {
-      if (!cancel.aborted) onEnd({ how: 'failed', role, left: links.size, error })
-      throw error
-    }
-    if (cancel.aborted) throw cancelled()
-    may() // the last connection can have been lost meanwhile
     const mine = { answered: false }
     links.add(mine)
+    const ends = (how, error) => { if (links.delete(mine)) onEnd({ how, role, left: links.size, error }) }
+    let about
+    try {
+      about = await unless(cancel, sshArguments({ server, program, configFile, signal: cancel }))
+      if (cancel.aborted) throw cancelled()
+    } catch (error) {
+      ends(cancel.aborted ? 'ended' : 'failed', error)
+      throw error
+    }
+    try { may() } catch (error) { // the last connection can have been lost meanwhile
+      ends('ended')
+      throw error
+    }
     return createLink({
-      program, args: about.args, about,
+      program, args: about.args, about, onEnd: ends,
       onAnswer() {
         mine.answered = true
         onAnswer(role)
-      },
-      onEnd(how, error) {
-        if (links.delete(mine)) onEnd({ how, role, left: links.size, error })
       }
     })
   }
@@ -158,6 +164,6 @@ export function createSshConnection({ server, program = sshProgram(), configFile
       return agent
     },
     connected: () => [...links].some(({ answered }) => answered),
-    linked: () => links.size > 0 // also by a load, which gets no answer before its end
+    linked: () => links.size > 0 // also by one that is about to start, or by a load, which gets no answer before its end
   }
 }

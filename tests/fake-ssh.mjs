@@ -25,7 +25,7 @@ export const says = (kind, host, jump) => [...TEXTS[kind], ...jump ? [THROUGH_JU
 
 // `settings.hosts[name]` holds what `-G` prints for that host (`config`), what no option can change
 // (`fixed`), how long that takes (`slow`), and with which text a connection is refused (`refuse`, and by
-// the jump host with `there`). With `helper` it starts a process, as `ssh` does for a jump host,
+// the jump host with `there`, `after` some time). With `helper` it starts a process, as `ssh` does for a jump host,
 // and with `mute` it never comes to the port. `pidAt` gives the process whose connection there comes from a port.
 export function fakeSsh(settings = {}) {
   const folder = mkdtempSync(join(tmpdir(), 'ollama fake ssh '))
@@ -75,7 +75,7 @@ function play([folder, ...args]) {
     if (args[i] === '-F') i++
   }
   const host = args.at(-1)
-  const { config, fixed, slow = 0, refuse, there, helper, mute } = hosts[host] ?? {}
+  const { config, fixed, slow = 0, refuse, after = 0, there, helper, mute } = hosts[host] ?? {}
   // A process that leads its own group has no controlling terminal: only a new session gives it that here.
   const group = query || process.platform === 'win32' ? undefined : Number(execFileSync('ps', ['-o', 'pgid=', '-p', String(process.pid)]))
   const helps = helper && !query ? spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 'ignore', 'inherit'] }).pid : undefined
@@ -88,7 +88,7 @@ function play([folder, ...args]) {
     return
   }
   const end = kind => process.stderr.write(`${says(kind, there ?? host, Boolean(there))}\r\n`, () => process.exit(255))
-  if (refuse) return end(refuse)
+  if (refuse) return setTimeout(end, after, refuse)
   if (mute) return process.stdin.resume().on('end', () => process.exit(0))
   const socket = connect(Number(target.slice(target.lastIndexOf(':') + 1)), '127.0.0.1', () => writeFileSync(join(folder, `port ${socket.localPort}`), String(process.pid)))
   socket.on('error', () => end('refused'))

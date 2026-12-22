@@ -121,7 +121,8 @@ test('on Windows paths keep their backslashes', async () => {
 test('a path that a shell would read differently is refused', async () => {
   const { run } = client({ 'gpu-box': { config: { proxyjump: 'hop' } } })
   const start = (program, platform) => sshArguments({ server: server('gpu-box'), program, platform, run })
-  for (const program of ['/a"b', '/a$b', '/a`b', '/a\\b', '/a!b', '/a\nb']) await assert.rejects(start(program, 'darwin'), { kind: 'ssh', message: /cannot be used with a jump host/ })
+  for (const program of ['/a"b', '/a$b', '/a`b']) assert.ok(option((await start(program, 'darwin')).args, 'ProxyCommand').startsWith(`'${program}' `))
+  for (const program of [`/a"b'`, `/a$b'`, '/a\\b', '/a!b', '/a\nb']) await assert.rejects(start(program, 'darwin'), { kind: 'ssh', message: /cannot be used with a jump host/ })
   for (const program of ['C:\\a"b', 'C:\\a\\', 'C:\\a\nb']) await assert.rejects(start(program, 'win32'), { kind: 'ssh', message: /cannot be used with a jump host/ })
   await start('C:\\a$b!', 'win32')
 })
@@ -145,17 +146,24 @@ test("a person's own proxy command stays, and no jump host can take its place", 
   assert.doesNotMatch(option(jump, 'ProxyCommand'), /ProxyJump/)
 })
 
-test('a proxy command is left to the configuration where naming it would change something', async () => {
-  const { args } = await sshArguments({ server: server('gpu-box'), program: 'ssh', run: client({ 'gpu-box': { config: { proxycommand: 'nc %h %p', canonicalizehostname: 'true' } } }).run })
-  assert.equal(option(args, 'ProxyCommand'), undefined, 'the name of the host would no longer be completed')
-  const quotes = client({ 'gpu-box': { config: { proxyjump: 'hop' } }, hop: { config: { proxycommand: 'sh -c "nc %h %p"' } } })
-  const { args: jump } = await sshArguments({ server: server('gpu-box'), program: 'ssh', run: quotes.run })
-  assert.doesNotMatch(option(jump, 'ProxyCommand'), /nc|ProxyJump/)
+test('a proxy command of the jump host is named where quotes can hold it', async () => {
+  const jump = async (proxycommand, platform) => {
+    const { run } = client({ 'gpu-box': { config: { proxyjump: 'hop' } }, hop: { config: { proxycommand } } })
+    return option((await sshArguments({ server: server('gpu-box'), program: 'ssh', platform, run })).args, 'ProxyCommand')
+  }
+  assert.match(await jump('sh -c "nc $X %h %p"', 'linux'), / "-o" 'ProxyCommand=sh -c "nc \$X %%h %%p"' /)
+  assert.match(await jump("sh -c 'nc %h %p'", 'linux'), / "-o" "ProxyCommand=sh -c 'nc %%h %%p'" /)
+  for (const [command, platform] of [[`sh -c "nc '%h' %p"`, 'linux'], ['"C:\\my tools\\nc.exe" %h %p', 'win32']]) assert.doesNotMatch(await jump(command, platform), /nc|ProxyJump/)
+})
+
+test('a configuration that changes while the way there is found out starts nothing', async () => {
+  const { run } = client(look => ({ config: { canonicalizehostname: 'yes', proxycommand: 'nc %h %p' }, fixed: { user: `user${look}` } }))
+  await assert.rejects(sshArguments({ server: server('gpu-box'), program: 'ssh', run }), { kind: 'ssh', message: 'The SSH configuration of gpu-box changed while it was read, so no connection was started.' })
 })
 
 test('a jump host that a condition brings in between two looks is not used', async () => {
-  const { run } = client(look => ({ config: { canonicalizehostname: 'yes', ...look === 1 ? { proxycommand: 'nc %h %p' } : { proxyjump: 'loose' } } }))
-  await assert.rejects(sshArguments({ server: server('gpu-box'), program: 'ssh', run }), { kind: 'ssh', message: 'Only one jump host is supported.' })
+  const { run } = client(look => ({ fixed: look === 1 ? {} : { proxyjump: 'loose' } }))
+  await assert.rejects(sshArguments({ server: server('gpu-box'), program: 'ssh', run }), { kind: 'ssh', message: 'The SSH client does not keep to ProxyJump for gpu-box, so no connection was started.' })
 })
 
 test('a host whose name the configuration completes keeps that behind a jump host', async () => {
@@ -174,7 +182,7 @@ test('all questions about one connection have one time limit', async t => {
 // The SSH client of this system
 
 const found = (() => { try { execFileSync(sshProgram(), ['-V'], { stdio: 'ignore' }); return true } catch { return false } })()
-const withClient = found ? test : (name, run) => test(`${name} (not executed: no ssh on this system)`, { skip: true }, run)
+const withClient = found ? test : name => test(`${name} (not executed: no ssh on this system)`, { skip: true })
 
 const OPPOSITE = {
   ClearAllForwardings: 'no', StrictHostKeyChecking: 'accept-new', BatchMode: 'no', NoHostAuthenticationForLocalhost: 'yes', VerifyHostKeyDNS: 'yes',
@@ -212,6 +220,33 @@ withClient('the real client keeps to every option against a configuration that s
   // The command for the jump host, run by the shell that ssh gives it to, only that it tells what it would do.
   const command = option(args, 'ProxyCommand').replace('" ', '" -G ').replaceAll('%h', '10.0.0.5').replaceAll('%p', '22').replaceAll('%%', '%')
   keeps(execFileSync(command, { shell: true, encoding: 'utf8' }), 'on the jump host')
+})
+
+withClient("a proxy command is named, and the host's name is still completed as the configuration says", async t => {
+  const file = configuration(join(folder(t), 'config'), {
+    'Host *': { CanonicalizeHostname: 'yes', CanonicalDomains: 'localhost' },
+    'Match canonical host late.localhost': { ProxyCommand: 'nc -x "a b" %h %p', User: 'late' },
+    'Host early': { ProxyCommand: 'nc %h %p' },
+    'Match canonical host early.localhost': { User: 'late' }
+  })
+  const look = args => execFileSync(sshProgram(), ['-G', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  for (const name of ['late', 'early']) {
+    const before = look(['-F', file, '--', name])
+    if (name === 'late' && !/^user late/m.test(before)) return t.diagnostic('not executed: this system does not know late.localhost')
+    const { args } = await sshArguments({ server: server(name), configFile: file })
+    const after = look(args)
+    for (const key of ['hostname', 'user', 'proxycommand']) assert.equal(new RegExp(`^${key} .*$`, 'm').exec(after)[0], new RegExp(`^${key} .*$`, 'm').exec(before)[0], name)
+    assert.equal(option(args, 'ProxyCommand'), /^proxycommand (.*?)\r?$/m.exec(before)[1])
+  }
+})
+
+withClient('a proxy command with quotes comes to the jump host as it is', { skip: process.platform === 'win32' && 'left to the configuration there' }, async t => {
+  const own = 'sh -c "nc $HOME %h %p"'
+  const configFile = configuration(join(folder(t), 'config'), { 'Host gpu-box': { ProxyJump: 'hop' }, 'Host hop': { ProxyCommand: own } })
+  const { args } = await sshArguments({ server: server('gpu-box'), configFile })
+  const command = option(args, 'ProxyCommand').replace('" ', '" -G ').replace(/%(.)/g, (_, sign) => ({ h: '10.0.0.5', p: '22' })[sign] ?? sign)
+  assert.match(command, /'ProxyCommand=/)
+  assert.ok(execFileSync(command, { shell: true, encoding: 'utf8' }).includes(`\nproxycommand ${own}\n`))
 })
 
 withClient('several jump hosts are found where the configuration hides them', async t => {

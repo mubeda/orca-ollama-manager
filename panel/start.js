@@ -10,8 +10,11 @@ function render() {
       app.offline && notice(TEXT.offline),
       app.state?.problem && notice(app.state.problem),
       app.state ? [serverSection(), operationSection(), serverContent()] : skeleton(3))))
-  // What had the focus can be gone, so that it goes to what is next to it.
-  if (!focused.isConnected) near.find(node => node?.isConnected && node.querySelector('button')).querySelector('button').focus()
+  // What had the focus can be gone, so that it goes to what is next to it. While a server's lists are read, that is their section.
+  if (!focused.isConnected) {
+    const next = near.find(node => node?.isConnected && (node.matches('[tabindex]') || node.querySelector('button')))
+    ;(next.querySelector('button') ?? next).focus()
+  }
   updateOverlays()
 }
 

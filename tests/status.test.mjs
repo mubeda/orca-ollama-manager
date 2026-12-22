@@ -345,6 +345,32 @@ test('an update that Orca takes too late does not stay over a newer one', async 
   assert.equal(bar(orca).text, '')
 })
 
+test('an update that Orca takes late, while a newer one is on its way, does not stay either', async t => {
+  const orca = fakeOrca()
+  const { call } = orca.host
+  const held = [Promise.withResolvers(), Promise.withResolvers()]
+  let calls = 0
+  orca.host.call = async (method, params) => {
+    if (method !== 'statusBar.update') return call(method, params)
+    calls++
+    if (params.text === '1' && calls === 2) await held[0].promise
+    const taken = await call(method, params)
+    if (calls === 3) await held[1].promise // it is shown, and Orca has not said so yet
+    return taken
+  }
+  const { worker } = await setup(t, { orca, page: false, timings: { ...FAST, barMs: 400 }, local: { behavior: { pull: RUNS } } })
+  await until(() => orca.statusBar.length === 1)
+  const { id } = await pull(worker)
+  await until(() => calls === 2)
+  worker.operations.cancel(id)
+  await until(() => calls === 3)
+  held[0].resolve()
+  await until(() => bar(orca).text === '1')
+  held[1].resolve()
+  await wait(50)
+  assert.equal(bar(orca).text, '')
+})
+
 test('an Orca that does not answer logs nothing once the worker ended', async t => {
   const orca = fakeOrca()
   orca.host.call = () => new Promise(() => {})

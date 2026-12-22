@@ -125,7 +125,10 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
     onEnd({ how, role, left, error }) {
       if (entries.get(entry.id) !== entry) return
       const last = role === 'shared' || !left
-      if (how === 'refused' && last) return setStatus(entry, failure(server, error))
+      if (how === 'refused' && last) {
+        entry.lost = undefined // SSH works
+        return setStatus(entry, failure(server, error))
+      }
       const lost = how === 'lost' || how === 'failed'
       if (lost && last) {
         entry.lost = error
@@ -135,7 +138,11 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
       else if (lost && role === 'shared') {
         for (const kind of ['models', 'memory']) entry[kind] = { ...entry[kind], stale: true }
         changed()
-      } else if (how === 'ended' && !left && follow?.id !== entry.id && ['running', 'not-checked'].includes(entry.status.state)) disconnected(entry)
+      } else if (how === 'ended' && last && follow?.id !== entry.id) {
+        const { state } = entry.status
+        if (state === 'not-checked' || (state === 'running' && !left)) disconnected(entry)
+        else if (!left) entry.rests = true
+      }
     }
   })
 
@@ -146,6 +153,7 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
   function disconnected(entry) {
     setStatus(entry, NOT_CONNECTED)
     entry.status.checkedAt = null
+    entry.rests = !entry.linked?.() // an operation can be about to connect
   }
 
   // A person did something that needs this server. Gives whether that has to start a connection.
@@ -325,6 +333,12 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
     background(keepReading(server, follow.controller.signal))
   }
 
+  // What every opening of the panel does, in whichever window.
+  function checkAll() {
+    followSelected()
+    for (const server of others(follow.id)) background(examine(server))
+  }
+
   async function check(id) {
     const server = servers.list().find(server => server.id === id)
     if (!open || !server) return
@@ -354,8 +368,7 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
         status.stale = status.checkedAt !== null
         for (const list of [models, memory]) list.stale ||= list.readAt !== null
       }
-      followSelected()
-      for (const server of others(follow.id)) background(examine(server))
+      checkAll()
       for (const server of servers.list()) {
         const entry = entryOf(server)
         if (server.kind !== 'ssh' || server.id === follow.id) continue
@@ -383,7 +396,7 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
         if (page.waiting.size > 1) [...page.waiting][0]()
       }, timings.presentMs)
       pages.set(name, page)
-      if (open) connectNow(selected()) // the panel was opened in another window, too
+      if (open) checkAll() // the panel was opened in another window, too
       pagesChanged()
     }
     return new Promise(resolve => {

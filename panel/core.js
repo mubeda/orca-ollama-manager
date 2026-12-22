@@ -11,7 +11,8 @@ const TEXT = {
     running: 'Running', 'not-running': 'Not running', 'not-installed': 'Not installed', 'not-answering': 'Not answering',
     'not-connected': 'Not connected', 'sign-in': 'Sign-in needed', 'not-ollama': 'Not Ollama', 'too-old': 'Too old', 'not-checked': 'Not checked'
   },
-  checking: name => `Checking ${name}…`,
+  checking: name => `Checking ${name}…`, connect: 'Connect', connecting: 'Connecting…', copy: 'Copy', copied: 'Copied',
+  copyByHand: 'The command is selected. Copy it with the keyboard.',
   asOf: time => `as of ${time}`,
   models: count => `${number(count)} ${count === 1 ? 'model' : 'models'}`,
   loaded: count => `${number(count)} in memory`,
@@ -24,6 +25,7 @@ const TEXT = {
     retry: 'Check that the server is switched on and can be reached from this computer.',
     start: 'Start Ollama on this computer, then try again.'
   },
+  nextOverSsh: { address: 'Check the Ollama port of this server.', retry: 'Check that Ollama runs on that computer and uses this port, then try again.' },
   enterToken: 'Enter token',
   modelsTitle: 'Models', inMemory: 'In memory', noneInMemory: 'No model is in memory.',
   remote: 'Remote', details: 'Details', pull: 'Pull a model',
@@ -65,12 +67,15 @@ const TEXT = {
     parameters: 'Settings', template: 'Template', license: 'License'
   },
   form: {
+    kind: 'Connection', kinds: { address: 'Address', ssh: 'SSH' },
+    host: 'SSH host', hostHint: 'A name from your SSH settings, or for example alice@gpu-box:2222. It has to accept your key without a question.',
+    port: 'Ollama port', portHint: 'The port that Ollama uses on that computer.',
     address: 'Address', addressHint: 'For example 192.0.2.7:11434 or https://ollama.example.com',
     name: 'Name', nameHint: 'Shown in the list. Without a name, the host is shown.', optional: 'optional',
     token: 'Access token', tokenHint: 'Only for a server behind a sign-in, at an address that starts with https://.',
     keepSaved: 'Keep the saved token', removeSaved: 'Remove the saved token',
     tokenSaved: 'A token is saved.', tokenRemoved: 'The token is removed when you save.',
-    tokenBreak: 'What you pasted has a line break in it, so it is not one token.', tooLong: 'This is too long to be sent. Shorten the address, the name or the token.',
+    tokenBreak: 'What you pasted has a line break in it, so it is not one token.', tooLong: 'This is too long to be sent. Shorten what you entered.',
     tokenEmptied: 'The address changed, so the token was cleared. Enter it again if this address needs one.',
     test: 'Test connection', testing: 'Testing…', save: 'Save server', saving: 'Saving…',
     works: version => `Connected. Ollama ${version} answers.`
@@ -78,7 +83,7 @@ const TEXT = {
   saved: name => `${name} is saved.`,
   removed: name => `${name} is removed.`,
   removeTitle: name => `Remove ${name}?`,
-  removeBody: 'The server and its saved token are removed from this list. Nothing changes on the server itself.'
+  removeBody: 'The server is removed from this list, and its saved token if it has one. Nothing changes on the server itself.'
 }
 
 const number = value => value.toLocaleString()
@@ -121,6 +126,7 @@ const ICONS = {
   box: ['m12 3 8 4.500v9L12 21l-8-4.500v-9z', 'm4 7.500 8 4.500 8-4.500', 'M12 12v9'],
   download: ['M12 4v11', 'm7 11 5 5 5-5', 'M5 20h14'],
   memory: ['M7 7h10v10H7z', 'M10 3v4', 'M14 3v4', 'M10 17v4', 'M14 17v4', 'M3 10h4', 'M3 14h4', 'M17 10h4', 'M17 14h4'],
+  copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'],
   power: ['M12 3v9', 'M6.500 7a8 8 0 1 0 11 0']
 }
 
@@ -136,7 +142,30 @@ function icon(name) {
 }
 
 const button = (label, onclick, { icon: name, tone = '', busy, ...props } = {}) =>
-  el('button', { type: 'button', class: `button ${tone}`, 'aria-disabled': busy !== undefined && busy !== false ? 'true' : undefined, onclick, ...props }, name && icon(name), el('span', {}, label))
+  el('button', { type: 'button', class: `button ${tone}`, 'aria-disabled': busy ? 'true' : undefined, onclick: busy ? undefined : onclick, ...props }, name && icon(name), el('span', {}, label))
+
+let copied // the command that was copied a moment ago
+let copiedTimer
+
+// Orca refuses `navigator.clipboard` in a panel. What cannot be copied stays selected, to be copied by hand.
+function commandLine(command) {
+  const done = copied === command
+  return el('div', { class: 'command', 'data-key': command },
+    el('code', {}, command),
+    button(done ? TEXT.copied : TEXT.copy, event => {
+      const shown = event.currentTarget.parentElement
+      const mark = value => {
+        copied = value
+        morph(shown, commandLine(command))
+      }
+      getSelection().selectAllChildren(shown.querySelector('code'))
+      if (!document.execCommand('copy')) return say(TEXT.copyByHand)
+      clearTimeout(copiedTimer)
+      copiedTimer = setTimeout(mark, 2000)
+      mark(command)
+      say(TEXT.copied)
+    }, { icon: done ? 'check' : 'copy', tone: 'small' }))
+}
 
 const iconButton = (name, label, onclick, props) =>
   el('button', { type: 'button', class: 'icon-button', 'aria-label': label, title: label, onclick, ...props }, icon(name))
@@ -284,9 +313,9 @@ function say(text) {
   said.textContent = said.textContent === text ? `${text}\u00a0` : text // the same text again would not be read out
 }
 
-const emptyState = ({ icon: name, tone = '', title, text, hint, actions }) => el('div', { class: `empty ${tone}` },
+const emptyState = ({ icon: name, tone = '', title, text, command, hint, actions }) => el('div', { class: `empty ${tone}` },
   el('span', { class: 'empty-icon' }, icon(name)), el('h3', {}, title),
-  text && el('p', { class: 'reason' }, text), hint && el('p', { class: 'hint' }, hint),
+  text && el('p', { class: 'reason' }, text), command && commandLine(command), hint && el('p', { class: 'hint' }, hint),
   actions && el('div', { class: 'empty-actions' }, actions))
 
 // The worker

@@ -146,7 +146,8 @@ export async function tabThrough(page) {
     const { name, ring, inside, first } = await page.evaluate(() => {
       const node = document.activeElement
       if (node === document.body) return {}
-      const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(node)
+      const seen = getComputedStyle(node).opacity === '0' ? node.closest('label') : node // what a person sees of a radio button
+      const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(seen)
       const first = !window.seen?.has(node);
       (window.seen ??= new Set()).add(node)
       return { name: node.getAttribute('aria-label') ?? (node.name || node.innerText), ring: outlineStyle === 'solid' && parseFloat(outlineWidth) >= 2 && outlineColor, inside: !document.querySelector('dialog') || Boolean(node.closest('dialog')), first }

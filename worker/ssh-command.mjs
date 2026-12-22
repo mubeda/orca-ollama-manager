@@ -49,12 +49,11 @@ function check(options, config, name) {
   }
 }
 
-// What a shell reads inside double quotes. `ssh` itself reads the %.
-const READ_IN_QUOTES = platform => platform === 'win32' ? /["\0-\x1f]|\\$/ : /["$`\\!\0-\x1f]/
-
+// For the shell that `ssh` gives a proxy command to, or nothing where a shell would read something in it. `ssh` itself reads the %.
 function quoted(value, platform) {
-  if (READ_IN_QUOTES(platform).test(value)) refuse(`“${value}” has a character that cannot be used with a jump host.`)
-  return `"${value.replaceAll('%', '%%')}"`
+  const text = value.replaceAll('%', '%%')
+  if (!(platform === 'win32' ? /["\0-\x1f]|\\$/ : /["$`\\!\0-\x1f]/).test(value)) return `"${text}"`
+  if (platform !== 'win32' && !/['\\!\0-\x1f]/.test(value)) return `'${text}'`
 }
 
 // The arguments of the one connection to the Ollama port of an SSH server. `ssh -G` tells first what they
@@ -73,9 +72,18 @@ export async function sshArguments({ server, program = sshProgram(), configFile,
   }))
 
   // A condition in the configuration can change between the last look and the start, and bring a jump host in. So the way
-  // there is named, too, except where naming a proxy command changes more: `ssh` completes the host's name differently then.
+  // there is named, too.
   const completes = config => ['yes', 'true'].includes(config.get('canonicalizehostname'))
-  const way = config => !config.has('proxycommand') ? ['ProxyJump=none'] : completes(config) ? [] : [`ProxyCommand=${config.get('proxycommand')}`]
+  async function way(host, options, target, config) {
+    if (!config.has('proxycommand')) return ['ProxyJump=none']
+    const named = [`ProxyCommand=${config.get('proxycommand')}`]
+    if (!completes(config)) return named
+    // Next to a proxy command `ssh` completes the host's name only when told to do so always, so naming one can change the rest.
+    const rest = async more => JSON.stringify([...await effective(line(host, [...options, ...more], target))].filter(([key]) => key !== 'canonicalizehostname'))
+    const before = await rest([])
+    for (const more of [named, [...named, 'CanonicalizeHostname=always']]) if (await rest(more) === before) return more
+    refuse(`The SSH configuration of ${host.host} changed while it was read, so no connection was started.`)
+  }
 
   const first = await effective(line(host, STRICT, ollama))
   const strict = [...STRICT, ...WHERE_KNOWN.filter(option => first.has(optionName(option).toLowerCase()))]
@@ -84,21 +92,23 @@ export async function sshArguments({ server, program = sshProgram(), configFile,
   if (first.has('proxyjump')) {
     if (first.get('proxyjump').includes(',')) refuse(ONE_JUMP)
     try { hop = parseHost(first.get('proxyjump')) } catch (error) { refuse(`The jump host in the SSH configuration of ${host.host} cannot be used. ${error.message}`) }
-    const config = await effective(line(hop, strict, `[${first.get('hostname')}]:${first.get('port')}`))
+    const there = `[${first.get('hostname')}]:${first.get('port')}`
+    const config = await effective(line(hop, strict, there))
     if (config.has('proxyjump')) refuse(ONE_JUMP)
     check(strict, config, hop.host)
     // `ssh` would start the jump host's process without these options, so the plugin writes that command itself.
     const target = '[%h]:%p'
-    const known = way(config).filter(option => !READ_IN_QUOTES(platform).test(option)) // a command with quotes of its own stays in the configuration
-    const command = [program, ...line(hop, [...strict, ...known], target)].map(part => part === target ? `"${part}"` : quoted(part, platform)).join(' ')
+    // A proxy command of its own that no quotes can hold stays in the configuration.
+    const known = (await way(hop, strict, there, config)).filter(option => quoted(option, platform))
+    const command = [program, ...line(hop, [...strict, ...known], target)]
+      .map(part => part === target ? `"${part}"` : quoted(part, platform) ?? refuse(`“${part}” has a character that cannot be used with a jump host.`)).join(' ')
     own.push(`ProxyCommand=${command}`, 'ProxyUseFdpass=no')
     // With a proxy command `ssh` completes the host's name only when it is told to do so always.
     if (completes(first)) own.push('CanonicalizeHostname=always')
-  } else own.push(...way(first))
+  } else own.push(...await way(host, strict, ollama, first))
   const args = line(host, own, ollama)
   const last = await effective(args)
   check(own, last, host.host)
-  if (last.has('proxyjump') && last.get('proxyjump') !== 'none') refuse(ONE_JUMP)
   return { args, host, hop, port: server.port }
 }
 

@@ -39,6 +39,7 @@ export function createStatus({ orca, state, operations, timings, runOrca = orcaR
   let hint = null
   let sent // the item as Orca got it last
   let sending = false
+  let renew = false // Orca can show something else than what it got last
   let closed = false
   let key
 
@@ -53,7 +54,7 @@ export function createStatus({ orca, state, operations, timings, runOrca = orcaR
   }
 
   const again = () => {
-    sent = undefined
+    renew = true
     show()
   }
 
@@ -64,7 +65,8 @@ export function createStatus({ orca, state, operations, timings, runOrca = orcaR
     while (!closed && orca.host.has('statusBar.update')) {
       const next = item()
       const text = JSON.stringify(next)
-      if (text === sent) break
+      if (text === sent && !renew) break
+      renew = false
       try {
         const call = orca.host.call('statusBar.update', next)
         await unless(AbortSignal.timeout(timings.barMs), call, () => {
