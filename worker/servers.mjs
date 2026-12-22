@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { isIPv6 } from 'node:net'
 import { isDeepStrictEqual } from 'node:util'
-import { OllamaError } from './ollama.mjs'
+import { OllamaError, cancelled } from './ollama.mjs'
 
 export const LOCAL_ID = 'local'
 const LIST = 'servers'
@@ -112,12 +112,14 @@ export async function openServers({ storage, secrets, protection, busy, onWrite 
   let list = readList(null)
   let problem = null
   let locked = false // Orca did not hand out the list, so nothing may be written over it
+  let ended = false // the next worker may have the list already
   let aside // a stored value that is no list. It stays, and is reported at every start, until the person saves a server.
 
   async function write(next) {
     if (locked) throw new Error(UNREADABLE)
     // The same value always gets the same key, so that it is kept once, however often this is tried.
     if (aside !== undefined) await storage.set(`${LIST}.kept.${createHash('sha256').update(JSON.stringify(aside)).digest('hex').slice(0, 12)}`, aside)
+    if (ended) throw cancelled()
     await storage.set(LIST, next)
     aside = undefined
     list = next
@@ -276,6 +278,7 @@ export async function openServers({ storage, secrets, protection, busy, onWrite 
       })
     }),
 
-    tokenFor
+    tokenFor,
+    close() { ended = true }
   }
 }

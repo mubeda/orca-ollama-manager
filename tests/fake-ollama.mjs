@@ -1,5 +1,5 @@
 // A stand-in for an Ollama server. `behavior['/api/tags']`, or `behavior['*']`, changes how a path
-// answers: { silent }, { endless }, { redirect }, { status, body }, { text }, { delay }.
+// answers: { silent }, { endless }, { redirect }, { status, body }, { text }, { delay }, { until: a promise }.
 // `behavior.pull` is the script of a pull: an object is a line, a string is sent as it is, a number
 // waits, and 'close' ends the connection.
 import http from 'node:http'
@@ -30,6 +30,7 @@ export async function startOllama({ version = '0.40.25', models = [], tls, token
       response.end(JSON.stringify(value))
     }
     if (rule.delay) await wait(rule.delay)
+    await rule.until
     if (rule.silent) return
     if (rule.endless) {
       response.writeHead(200, { 'content-type': 'application/json' })

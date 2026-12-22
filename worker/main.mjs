@@ -1,0 +1,95 @@
+import { LIMITS, OllamaError, cancelled, createClient } from './ollama.mjs'
+import { InputError, openServers } from './servers.mjs'
+import { createState, unless } from './state.mjs'
+import { createTlsAgent } from './trust.mjs'
+
+const MOST = { bytes: 1024 * 1024, objects: 10_000 } // Orca drops a larger answer
+
+const objects = value => value && typeof value === 'object' ? 1 + Object.values(value).reduce((sum, part) => sum + objects(part), 0) : 0
+
+export async function start(orca, { now, connect, tlsAgent = createTlsAgent, timings, limits = LIMITS, localUrl } = {}) {
+  const report = error => {
+    try { orca.log(error.stack) } catch {}
+  }
+
+  // Orca passes only a code on when a handler throws, so every failure is an answer too.
+  const handle = (name, run) => orca.panels.handle(name, async (input, context) => {
+    let answer
+    try {
+      answer = { ok: true, ...await run(input ?? {}, context) }
+      if (objects(answer) > MOST.objects || Buffer.byteLength(JSON.stringify(answer)) > MOST.bytes) {
+        answer = { ok: false, error: { field: null, kind: 'too-large', message: 'The answer is too large to be shown.' } }
+      }
+    } catch (error) {
+      if (!error.kind && !(error instanceof InputError)) report(error)
+      answer = { ok: false, error: { field: error.field ?? null, kind: error.kind ?? (error.field ? 'input' : 'failed'), message: error.message.slice(0, 2000) } }
+    }
+    return answer
+  })
+
+  const servers = await openServers({
+    storage: orca.storage, secrets: orca.secrets, localUrl, busy: () => undefined, onWrite: moved => state.sync(moved),
+    protection: async () => (await unless(AbortSignal.timeout(limits.checkMs), orca.host.call('secrets.protection', {}))).status
+  })
+
+  function open(server, token) {
+    const client = createClient({ base: server.url, token, limits, agent: server.url.startsWith('https:') ? () => tlsAgent() : undefined })
+    return { client, close: client.close }
+  }
+  const noKeyStore = () => new OllamaError('timeout', 'This computer’s key store did not answer in time.')
+  connect ??= async server => open(server, await unless(AbortSignal.timeout(limits.checkMs), servers.tokenFor(server.id, server.url), noKeyStore))
+  const state = createState({ servers, connect, now, timings, onError: report })
+
+  // Nothing is sent to a destination that was changed meanwhile, and an answer from it is none.
+  async function during({ serverId, dest }, run) {
+    servers.get(serverId, dest)
+    try { return await run() } finally { servers.get(serverId, dest) }
+  }
+  const withServer = (at, run) => during(at, async () => run(await state.clientFor(at.serverId, at.dest)))
+
+  handle('present', async ({ page }, { signal }) => { await state.enter(page, signal) })
+  handle('state', ({ worker, since }, { signal }) => state.wait(worker, since, signal))
+  handle('list', ({ kind, serverId, dest, version, from }) => state.list(kind, serverId, dest, version, from))
+  handle('select', ({ serverId, dest }) => servers.select(serverId, dest))
+  handle('refresh', at => during(at, () => state.refresh(at.serverId, at.dest)))
+  handle('server.test', (form, { signal }) => {
+    const at = { serverId: form.id, dest: form.dest }
+    const ask = async client => ({ version: await client.version({ signal }) })
+    const test = async () => {
+      const gone = form.id ? state.gone(form.id, form.dest) : state.signal
+      const { server, token, same } = await unless(gone, servers.trial(form))
+      if (same) return ask(await unless(gone, state.clientFor(form.id, form.dest)))
+      if (gone.aborted) throw cancelled()
+      const { client, close } = open(server, token)
+      gone.addEventListener('abort', close)
+      try { return await ask(client) } finally {
+        gone.removeEventListener('abort', close)
+        close()
+      }
+    }
+    return form.id ? during(at, test) : test()
+  })
+  handle('server.save', form => servers.save(form))
+  handle('server.remove', ({ serverId, dest }) => servers.remove(serverId, dest))
+  handle('model.show', (input, { signal }) => withServer(input, async client => ({ details: await client.show(input.model, { signal }) })))
+
+  return {
+    state,
+    servers,
+    close() {
+      servers.close()
+      return state.close()
+    }
+  }
+}
+
+let running
+
+export default async function activate(orca) {
+  running = start(orca)
+  await running
+}
+
+export async function deactivate() {
+  await (await running?.catch(() => {}))?.close()
+}
