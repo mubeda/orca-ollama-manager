@@ -48,7 +48,7 @@ test('a model says what is known about it, a remote one has a badge', async t =>
   const rows = await texts(box, 'models')
   assert.match(rows[0], /^big:cloud ?Remote Jan 2, 2026, 3:04\sAM$/)
   assert.match(rows[1], /^gemma3 3\.34 GB ?4B ?Q4_K_M ?gemma3 ?Jan 2, 2026, 3:04\sAM$/)
-  assert.deepEqual(await box.menu('big:cloud'), ['Details'])
+  assert.deepEqual(await box.menu('big:cloud'), ['Details', 'Update', 'Delete'])
 })
 
 test('without models Pull is offered, and a list that fails is no empty list', async t => {

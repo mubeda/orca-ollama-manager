@@ -230,7 +230,7 @@ test('every request of the client waits for the check, and can be cancelled mean
     tags: c => signal => c.tags({ signal }),
     ps: c => signal => c.ps({ signal }),
     show: c => signal => c.show('gemma3', { signal }),
-    remove: c => signal => c.remove('gemma3', { signal }),
+    remove: c => signal => c.own().remove('gemma3', { signal }),
     unload: c => signal => c.unload('gemma3', { signal }),
     'own tags': c => signal => c.own().tags({ signal }),
     pull: c => signal => c.own().pull('gemma3', { signal }),

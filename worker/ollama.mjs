@@ -339,20 +339,20 @@ export function createClient({ base, agent, token, limits = LIMITS }) {
         license: Array.isArray(answer.licenses) ? string(answer.licenses.filter(string).join('\n\n')) : string(answer.license)
       })
     },
-    async remove(model, { signal } = {}) {
-      await shared.json({ method: 'DELETE', path: '/api/delete', body: { model }, ms: limits.requestMs, signal })
-    },
     async unload(model, { signal } = {}) {
       await shared.generate({ model, keep_alive: 0 }, { signal })
     },
     own() {
-      const { tags, post, generate, request, seal, close } = connection('own')
+      const { tags, json, post, generate, request, seal, close } = connection('own')
       return {
         tags,
         seal,
         close,
         pull: (model, { signal, onEvent, silenceMs = limits.longMs } = {}) =>
           request({ method: 'POST', path: '/api/pull', body: { model, stream: true }, silenceMs, onLine: event => onEvent?.(event), signal }),
+        async remove(model, { signal } = {}) {
+          await json({ method: 'DELETE', path: '/api/delete', body: { model }, ms: limits.requestMs, signal })
+        },
         async load(model, { signal, keepAlive } = {}) {
           const end = Date.now() + limits.longMs
           const body = { model, ...keepAlive != null && { keep_alive: keepAlive } }

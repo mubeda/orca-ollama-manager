@@ -247,6 +247,26 @@ async function interrupted(box) {
   await box.waitFor('[data-key="operations"]', /Show 1 more/)
 }
 
+test('Resume and two starts at once are each announced as started, once their rows are there', async t => {
+  const box = await open(t, { local: { models: [model('one'), model('two')], behavior: { pull: HALF } } })
+  await interrupted(box)
+  await box.page.evaluate(() => {
+    window.heard = []
+    new MutationObserver(() => window.heard.push(document.querySelector('#said').textContent.trim())).observe(document.querySelector('#said'), { subtree: true, childList: true, characterData: true })
+  })
+  const held = Promise.withResolvers()
+  box.box.hold = (name, input) => name === 'list' && input.kind === 'operations' ? held.promise : undefined
+  await box.click('Resume the pull of model-4 on This computer')
+  for (const name of ['one', 'two']) await choose(box, name, 'Update')
+  await box.until(() => pulls(box.ollama).length === 3)
+  await wait(100)
+  assert.deepEqual(await box.page.evaluate(() => window.heard), [])
+  box.box.hold = undefined
+  held.resolve()
+  await box.until(() => box.page.evaluate(() => ['the pull of model-4', 'the update of one', 'the update of two'].every(name => window.heard.join().includes(`Started: ${name} on This computer.`))))
+  assert.ok(!/Interrupted/.test(await box.page.evaluate(() => window.heard.join())))
+})
+
 test('Resume shows the pull of the same model that runs already', async t => {
   const box = await open(t, { local: { behavior: { pull: HALF } } })
   await interrupted(box)
@@ -288,4 +308,194 @@ test('the form of a pull closes when its server moves, and reads its error out',
   await box.worker.servers.save({ id: moved.id, dest: moved.dest, input: { kind: 'address', name: 'Moved', address: '127.0.0.1:1' } })
   await box.until(async () => await box.dialog() === '')
   assert.deepEqual(pulls(other), [])
+})
+
+// Update and Delete
+
+const SLOW = { ...FAST, memoryMs: LONG, checkMs: LONG } // the list stays as it was read first
+const deletions = ollama => ollama.requests.filter(({ path }) => path === '/api/delete').map(({ body }) => body.model)
+const names = page => page.$$eval('[data-key="models"] .model', all => all.map(node => node.dataset.key))
+async function choose(box, name, action) {
+  await box.click(`Actions for ${name}`)
+  await box.click(action, '.menu')
+}
+
+test('an update says how it ended, in the row and for a screen reader', async t => {
+  const box = await open(t, { timings: SLOW, local: { models: [model('one')] } })
+  const { ollama, page } = box
+  const ends = [
+    [undefined, 'Already up to date'],
+    [() => { ollama.models[0] = model('one', { digest: 'sha256:new', size: 5_000_000_000 }) }, 'Updated'],
+    [() => { ollama.behavior['/api/tags'] = { status: 500 } }, 'Download complete, change could not be verified']
+  ]
+  for (const [change, words] of ends) {
+    ollama.behavior.pull = () => { change?.(); return [{ status: 'success' }] }
+    await choose(box, 'one', 'Update')
+    await box.until(async () => (await operations(page))[0]?.includes(words))
+    await box.until(async () => (await said(page)).endsWith(`${words}: the update of one on This computer.`))
+    if (words === 'Updated') await box.waitFor('[data-key="models"]', /5 GB/)
+  }
+  assert.equal((await operations(page)).length, 3)
+  ollama.behavior.pull = HALF
+  await choose(box, 'one', 'Update')
+  await box.until(async () => await said(page) === 'Started: the update of one on This computer.')
+  await box.waitFor('.operation', /one\s+Cancel\s+Updating\s+This computer\s+45%/)
+})
+
+test('Delete names the model, its size and the server, and does nothing before it is confirmed', async t => {
+  const box = await open(t, { timings: SLOW, local: { models: ['b', 'c', 'a'].map((name, i) => model(`gemma-${name}`, { size: (i + 1) * 1_000_000_000 })) } })
+  const { page, ollama, dialog } = box
+  await box.waitFor('[data-key="models"]', /gemma-a/)
+  await box.type('filter', 'gemma')
+  await page.select('[name="sort"]', 'size')
+  await box.until(async () => (await names(page)).join() === 'gemma-a,gemma-c,gemma-b')
+  await choose(box, 'gemma-c', 'Delete')
+  const shown = await dialog()
+  for (const part of [/Delete gemma-c\?/, /2 GB/, /This computer/]) assert.match(shown, part)
+  assert.equal(await page.$eval('dialog', node => node.getAttribute('role')), 'alertdialog')
+  assert.equal(await focused(page), 'Cancel')
+  await page.keyboard.press('Enter')
+  await box.until(async () => await dialog() === '')
+  assert.equal(await focused(page), 'Actions for gemma-c')
+  assert.deepEqual(deletions(ollama), [])
+
+  await choose(box, 'gemma-c', 'Delete')
+  await box.click('Delete', 'dialog *')
+  await box.until(async () => (await names(page)).join() === 'gemma-a,gemma-b')
+  await box.until(async () => /gemma-c is deleted from This computer/.test(await box.text('#toasts')))
+  assert.deepEqual(deletions(ollama), ['gemma-c'])
+  assert.deepEqual(await page.evaluate(() => [document.querySelector('[name="filter"]').value, document.querySelector('[name="sort"]').value]), ['gemma', 'size'])
+  assert.ok(await page.evaluate(() => Boolean(document.activeElement.closest('[data-key="models"]'))))
+})
+
+test('Delete asks again when the model changed, and then deletes that one', async t => {
+  const box = await open(t, { timings: SLOW, local: { models: [model(LONG_NAME, { size: 1_000_000_000 })] } })
+  const { page, ollama, dialog } = box
+  await box.waitFor('[data-key="models"]', /1 GB/)
+  await choose(box, LONG_NAME, 'Delete')
+  ollama.models[0] = model(LONG_NAME, { digest: 'sha256:new', size: 7_000_000_000 })
+  await box.click('Delete', 'dialog *')
+  await box.waitFor('dialog', /no longer the model you were asked about, so nothing was deleted/)
+  assert.match(await dialog(), /7 GB/)
+  assert.equal(await focused(page), 'Cancel')
+  assert.deepEqual(deletions(ollama), [])
+  for (const width of [400, 280]) {
+    await page.setViewport({ width, height: 720 })
+    assert.deepEqual(await wide(page), [])
+    await picture(page, `delete-${width}`)
+    await readable(page, `delete ${width}`)
+  }
+  await box.click('Delete', 'dialog *')
+  await box.until(async () => await dialog() === '')
+  assert.deepEqual(deletions(ollama), [LONG_NAME])
+})
+
+test('Delete asks again when the server points elsewhere', async t => {
+  const [first, second] = [await another(t, { models: [model('one', { size: 1_000_000_000 })] }), await another(t, { models: [model('one', { size: 3_000_000_000 })] })]
+  const box = await open(t, { timings: SLOW, servers: [{ name: 'Box', address: first.url }] })
+  await box.page.evaluate(() => document.querySelector('.server:nth-child(2) .server-main').click())
+  await box.waitFor('[data-key="models"]', /1 GB/)
+  await choose(box, 'one', 'Delete')
+  await box.worker.servers.save({ ...box.at[0], input: { kind: 'address', name: 'Moved box', address: second.url } })
+  await box.waitFor('.server.chosen', /Moved box/)
+  await box.click('Delete', 'dialog *')
+  await box.waitFor('dialog', /The address of this server was changed, so nothing was deleted/)
+  assert.match(await box.dialog(), /3 GB[^]*Moved box/)
+  assert.deepEqual([...deletions(first), ...deletions(second)], [])
+  await box.click('Delete', 'dialog *')
+  await box.until(async () => await box.dialog() === '')
+  assert.deepEqual([deletions(first), deletions(second)], [[], ['one']])
+})
+
+test('Delete that was pressed before the question changed does not answer the new one', async t => {
+  const box = await open(t, { timings: SLOW, local: { models: [model('one', { remote_host: 'https://ollama.example.com' })] } })
+  const { page, ollama } = box
+  await box.waitFor('[data-key="models"]', /one/)
+  await choose(box, 'one', 'Delete')
+  const spot = () => page.evaluate(() => {
+    const { x, y, width, height } = document.querySelector('dialog .danger').getBoundingClientRect()
+    return [x + width / 2, y + height / 2]
+  })
+  ollama.models[0] = model('one', { digest: 'sha256:new', size: 7_000_000_000 })
+  await box.click('Delete', 'dialog *')
+  await box.waitFor('dialog', /one \(7 GB\) is deleted/) // it was a model on another host before
+  // The same words are said again when it happens again.
+  await page.evaluate(() => {
+    window.heard = []
+    new MutationObserver(() => window.heard.push(document.querySelector('dialog [role="status"]').textContent)).observe(document.querySelector('dialog'), { subtree: true, childList: true, characterData: true })
+  })
+  const held = Promise.withResolvers()
+  const from = ollama.requests.length
+  ollama.behavior['/api/tags'] = { until: held.promise }
+  ollama.models[0] = model('one', { digest: 'sha256:newer', size: 7_000_000_000 })
+  await box.click('Delete', 'dialog *')
+  await box.until(() => ollama.requests.length > from)
+  await page.mouse.move(...await spot())
+  await page.mouse.down()
+  held.resolve()
+  await box.until(() => page.evaluate(() => /no longer the model/.test(window.heard.at(-1))))
+  assert.ok(await page.evaluate(() => window.heard.includes('')))
+  await page.mouse.move(...await spot())
+  await page.mouse.up()
+  await wait(100)
+  assert.deepEqual(deletions(ollama), [])
+  assert.match(await box.dialog(), /7 GB/)
+})
+
+test('a deletion that is refused says why, and names what runs', async t => {
+  const box = await open(t, { timings: SLOW, local: { models: [model('one')], behavior: { pull: HALF } } })
+  await box.waitFor('[data-key="models"]', /one/)
+  await choose(box, 'one', 'Delete')
+  await box.worker.operations.update({ ...HERE, model: 'one' })
+  await box.click('Delete', 'dialog *')
+  await box.waitFor('dialog', /This has to wait for the update of one\./)
+  await box.page.keyboard.press('Escape')
+  await box.waitFor('.operation', /one\s+Cancel/)
+  await choose(box, 'one', 'Delete')
+  await box.until(async () => /This has to wait for the update of one on This computer\./.test(await box.text('#toasts')))
+  assert.equal(await box.dialog(), '')
+  assert.deepEqual(deletions(box.ollama), [])
+})
+
+test('a server is added, a model pulled and deleted with the keyboard alone', async t => {
+  const other = await another(t)
+  const box = await open(t, FAST)
+  const { page, dialog } = box
+  const inside = () => page.evaluate(() => Boolean(document.activeElement.closest('dialog')))
+  await press(box, 'Add server')
+  assert.ok(await inside())
+  await page.keyboard.press('Escape')
+  await box.until(async () => await dialog() === '' && await focused(page) === 'Add server')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type(other.url)
+  await page.keyboard.press('Tab')
+  await page.keyboard.type('Other')
+  await page.keyboard.press('Enter')
+  await box.until(async () => await dialog() === '')
+  await box.until(() => page.$$eval('.server-main', all => all.length === 2))
+  while (!/Other/.test(await focused(page))) await page.keyboard.press('Tab')
+  await page.keyboard.press('Enter')
+  await box.waitFor('.server.chosen', /Other/)
+  await press(box, 'Pull a model')
+  assert.ok(await inside())
+  await page.keyboard.type('gemma3')
+  await page.keyboard.press('Enter')
+  await box.waitFor('[data-key="models"]', /gemma3/)
+  assert.deepEqual(pulls(other), ['gemma3'])
+  await press(box, 'Actions for gemma3')
+  await page.keyboard.press('End')
+  assert.equal(await focused(page), 'Delete')
+  await page.keyboard.press('Enter')
+  assert.ok(await inside())
+  await page.keyboard.press('Escape')
+  await box.until(async () => await focused(page) === 'Actions for gemma3')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Tab')
+  assert.equal(await focused(page), 'Delete')
+  await page.keyboard.press('Enter')
+  await box.until(() => deletions(other).length)
+  await box.waitFor('main', /No models are installed/)
+  assert.equal(await focused(page), 'Pull a model')
 })

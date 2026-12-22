@@ -34,10 +34,12 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
     try { orca.log(error.stack) } catch {}
   }
 
+  let ended = false
   // Orca passes only a code on when a handler throws, so every failure is an answer too.
   const handle = (name, run) => orca.panels.handle(name, async (input, context) => {
     let answer
     try {
+      if (ended) throw cancelled()
       answer = { ok: true, ...await run(input ?? {}, context) }
       if (objects(answer) > MOST.objects || Buffer.byteLength(JSON.stringify(answer)) > MOST.bytes) {
         answer = { ok: false, error: { field: null, kind: 'too-large', message: 'The answer is too large to be shown.' } }
@@ -106,6 +108,8 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
   }))
 
   handle('model.pull', input => operations.pull(input))
+  handle('model.update', input => operations.update(input))
+  handle('model.delete', input => operations.remove(input))
   handle('operation.cancel', async ({ id }) => { operations.cancel(id) })
   handle('operation.resume', ({ id }) => operations.resume(id))
   handle('operation.dismiss', async ({ id }) => { operations.dismiss(id) })
@@ -116,6 +120,7 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
     servers,
     operations,
     async close() {
+      ended = true
       servers.close()
       await Promise.all([operations.close(), state.close()])
     }

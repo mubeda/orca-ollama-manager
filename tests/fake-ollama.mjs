@@ -8,6 +8,8 @@ import { setTimeout as wait } from 'node:timers/promises'
 
 const KEEP = { '5m': 5, '30m': 30, '1h': 60 }
 
+const same = name => String(name).toLowerCase().replace(/:latest$/, '')
+
 export const model = (name, more = {}) => ({
   name, model: name, digest: `sha256:${Buffer.from(name).toString('hex').padEnd(64, '0').slice(0, 64)}`,
   size: 1_000_000, modified_at: '2026-01-02T03:04:05Z',
@@ -44,7 +46,7 @@ export async function startOllama({ version = '0.40.25', models = [], tls, token
     if (rule.body) return json(rule.body)
     if (token && request.headers.authorization !== `Bearer ${token}`) return json({ error: 'unauthorized' }, 401)
 
-    const find = () => models.find(m => m.name === body.model)
+    const find = () => models.find(m => same(m.name) === same(body.model))
     const missing = () => json({ error: `model '${body.model}' not found` }, 404)
     if (api === '/api/version') return json({ version })
     if (api === '/api/tags') return json({ models })

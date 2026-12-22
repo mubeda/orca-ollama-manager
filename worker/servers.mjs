@@ -154,7 +154,7 @@ export async function openServers({ storage, secrets, protection, busy, onWrite 
       let marked
       const mark = id => {
         const running = busy(id)
-        if (running) throw new InputError('busy', `This has to wait for ${running}, or cancel it first.`)
+        if (running) throw new InputError('busy', `This has to wait for ${running}.`)
         changing.add(marked = id)
       }
       const store = async next => {

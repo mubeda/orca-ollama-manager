@@ -33,13 +33,23 @@ const TEXT = {
   modelsFailed: 'The models cannot be read', detailsFailed: 'The details cannot be read', modelGone: 'This model is no longer installed',
   detailsShown: 'The details are shown.',
   operations: 'Operations', clearEnded: 'Clear ended', resume: 'Resume', dismiss: 'Dismiss',
-  operation: { pull: (model, server) => `the pull of ${model} on ${server}` },
-  runs: { pull: 'Pulling' },
+  update: 'Update', delete: 'Delete',
+  operation: { pull: (model, server) => `the pull of ${model} on ${server}`, update: (model, server) => `the update of ${model} on ${server}` },
+  runs: { pull: 'Pulling', update: 'Updating' },
   ends: { done: 'Done', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted' },
+  results: { current: 'Already up to date', updated: 'Updated', unknown: 'Download complete, change could not be verified' },
   started: name => `Started: ${name}.`, ended: (name, state) => `${state}: ${name}.`,
   bytesOf: (completed, total) => `${completed} of ${total}`,
   showMore: count => `Show ${number(count)} more`, showFewer: 'Show fewer',
   pullForm: { title: server => `Pull a model to ${server}`, model: 'Model', hint: 'A name from ollama.com/library, for example gemma3:4b.', start: 'Pull', starting: 'Starting…' },
+  deleteForm: {
+    title: name => `Delete ${name}?`,
+    body: (name, size, server) => `${name}${size ? ` (${size})` : ''} is deleted from ${server}. To use it again, it has to be pulled again.`,
+    changed: 'This is no longer the model you were asked about, so nothing was deleted.',
+    moved: 'The address of this server was changed, so nothing was deleted.',
+    waits: running => `This has to wait for ${running}.`,
+    deleted: (name, server) => `${name} is deleted from ${server}.`
+  },
   outOfDate: time => `Out of date, read at ${time}.`,
   onGpu: (size, percent) => `${size} in GPU memory${percent === undefined ? '' : ` (${percent}%)`}`,
   context: count => `${number(count)} tokens`,
@@ -181,18 +191,16 @@ function keepFocus(event) {
 
 // It closes when what it is about is gone, see `holds`.
 function openDialog({ title, body, actions, kind = 'dialog', message, holds }) {
-  const opener = document.activeElement
-  const part = opener.closest('#app section')?.dataset.key
+  const part = document.activeElement.closest('#app section')?.dataset.key
   const id = `dialog-${++ids}`
   const dialog = el('dialog', { class: kind, 'aria-labelledby': `${id}-title`, role: message && 'alertdialog', 'aria-describedby': message && `${id}-text`, onkeydown: keepFocus },
     el('header', { class: 'dialog-head' }, el('h2', { id: `${id}-title` }, title), iconButton('close', TEXT.close, () => dialog.close())),
-    el('div', { class: 'dialog-body' }, message && el('p', { id: `${id}-text` }, message), body),
+    el('div', { class: 'dialog-body' }, message && el('p', { id: `${id}-text`, 'aria-live': 'polite' }, message), body),
     actions && el('footer', { class: 'dialog-foot' }, actions))
   dialog.addEventListener('close', () => {
     dialog.remove()
-    const near = document.querySelector(`#app section[data-key="${part}"] button`)
-    const target = opener.isConnected && opener !== document.body ? opener : near ?? document.querySelector('#app button')
-    target?.focus()
+    // The browser gives the focus back to what had it, if that is still there.
+    if (document.activeElement === document.body) (document.querySelector(`#app section[data-key="${part}"] button`) ?? document.querySelector('#app button')).focus()
   })
   dialog.holds = holds
   document.body.append(dialog)

@@ -2,11 +2,11 @@
 const MARKS = { running: ['download', ''], interrupted: ['alert', 'warn'], done: ['check', 'good'], failed: ['alert', 'bad'], cancelled: ['close', ''] }
 const FEW = 4
 let showAll = false
-let started // the operation that was just asked for, until it is in the list
+let started = [] // what was asked for and is not in the list yet. Resume keeps the id, so the time tells the runs apart.
 const lastStates = new Map()
 
 const operationName = ({ kind, model, serverName }) => TEXT.operation[kind](model, serverName)
-const operationState = ({ kind, state }) => state === 'running' ? TEXT.runs[kind] : TEXT.ends[state]
+const operationState = ({ kind, state, result }) => state === 'running' ? TEXT.runs[kind] : TEXT.results[result] ?? TEXT.ends[state]
 
 function operationRow(op) {
   const { id, model, serverName, state, reason, resumable, endedAt } = op
@@ -49,7 +49,7 @@ function operationSection() {
 async function begin(name, input) {
   const answer = await act(name, input)
   if (answer.ok) {
-    started = answer.id
+    started.push(answer)
     app.changed()
   }
   return answer
@@ -58,13 +58,12 @@ async function begin(name, input) {
 // After every redraw: says what started and ended, and brings what was asked for into view.
 function followOperations() {
   const all = app.items('operations') ?? []
-  const asked = all.find(({ id }) => id === started)
-  const news = all.filter(op => op.state === 'running' ? op === asked : op === asked || lastStates.get(op.id) === 'running')
+  const asked = all.filter(op => started.some(({ id, startedAt }) => id === op.id && startedAt === op.startedAt))
+  started = started.filter(({ id }) => !asked.some(op => op.id === id))
+  const news = all.filter(op => asked.includes(op) || (op.state !== 'running' && lastStates.get(op.id) === 'running'))
   if (news.length) say(news.map(op => op.state === 'running' ? TEXT.started(operationName(op)) : TEXT.ended(operationName(op), operationState(op))).join(' '))
   for (const { id, state } of all) lastStates.set(id, state)
-  if (!asked) return
-  started = undefined
-  document.querySelector(`[data-key="${asked.id}"]`)?.scrollIntoView({ block: 'nearest' })
+  if (asked.length) document.querySelector(`[data-key="${asked[0].id}"]`)?.scrollIntoView({ block: 'nearest' })
 }
 
 function openPull() {
@@ -102,3 +101,55 @@ function openPull() {
   const dialog = openDialog({ title: texts.title(server.name), body: form, holds: () => !app.items('servers') || Boolean(latest(server)) })
   form.elements.model.focus()
 }
+
+// Asks before a model is deleted, and asks again when the model or its server is no longer what it asked about.
+function openDelete({ name, size, digest, remote }) {
+  const texts = TEXT.deleteForm
+  let { id: serverId, dest, name: server } = selectedServer()
+  let busy = false
+  const words = () => texts.body(name, size && !remote && bytes(size), server)
+  const message = document.createTextNode(words())
+  const note = el('p', { class: 'hint warn', role: 'status' })
+
+  async function send() {
+    if (busy) return
+    busy = true
+    confirm.setAttribute('aria-disabled', 'true')
+    note.textContent = '' // the same words again would not be read out
+    const { ok, changed, error } = await act('model.delete', { serverId, dest, model: name, digest })
+    busy = false
+    if (ok && !changed) {
+      dialog.close()
+      return toast(texts.deleted(name, server))
+    }
+    const why = !ok ? error.message : changed.moved ? texts.moved : texts.changed
+    if (!dialog.open) return toast(why, 'bad')
+    if (ok) {
+      ({ dest, server, size, digest, remote } = changed)
+      message.data = words()
+    }
+    note.textContent = why
+    const old = confirm
+    old.replaceWith(confirm = ask()) // a click that began before this question does not answer it
+    cancel.focus()
+  }
+
+  const ask = () => button(TEXT.delete, send, { icon: 'trash', tone: 'danger' })
+  const cancel = button(TEXT.cancel, () => dialog.close())
+  let confirm = ask()
+  const dialog = openDialog({ title: texts.title(name), message, body: note, actions: [cancel, confirm] })
+  cancel.focus()
+}
+
+const runningOn = name => app.items('operations')?.find(({ state, model, serverId }) => state === 'running' && model === name && serverId === app.state.selected)
+
+function askDelete(model) {
+  const running = runningOn(model.name)
+  if (running) toast(TEXT.deleteForm.waits(operationName(running)), 'bad')
+  else openDelete(model)
+}
+
+modelActions.add(model => [
+  { label: TEXT.update, icon: 'refresh', run: () => run('model.update', { ...at(selectedServer()), model: model.name }, begin) },
+  { label: TEXT.delete, icon: 'trash', danger: true, run: () => askDelete(model) }
+])
