@@ -1,0 +1,35 @@
+# Progress: Ollama Manager for Orca
+
+Plan: plan.md
+Spec: spec.md (sha256 1518d4556ab7)
+Plan status: Approved 2026-12-21
+Plan review: codex gpt-6.3-astra high (cross-vendor); antigravity gemini-4-neon-high (cross-vendor), two rounds, reviews/plan-review-1.md and plan-review-2.md
+Written by: claude
+Executor: mstack-build
+Code writer: claude
+Branch: feat/ollama-manager-plugin
+
+| Task | Title | Phase | State | Owner | Note |
+|---|---|---|---|---|---|
+| 1.1 | Ollama client | 1 | In progress | claude | |
+| 1.2 | Certificates are trusted as the computer trusts them | 1 | Open | | |
+| 1.3 | Server list, addresses and tokens | 1 | Open | | |
+| 1.4 | Worker that watches servers while a panel is open | 1 | Open | | |
+| 1.5 | Panel with servers and forms | 1 | Open | | |
+| 1.6 | Panel with models, details and models in memory | 1 | Open | | |
+| 2.1 | Pull models | 2 | Open | | |
+| 2.2 | Update and delete models | 2 | Open | | |
+| 2.3 | Load and unload models | 2 | Open | | |
+| 2.4 | Status bar and notifications | 2 | Open | | |
+| 3.1 | SSH command that nothing can loosen | 3 | Open | | |
+| 3.2 | SSH servers in the panel | 3 | Open | | |
+| 3.3 | Start and stop Ollama on this computer | 3 | Open | | |
+| 4.1 | README, images and tests on three systems | 4 | Open | | |
+| 4.2 | Seen working in Orca on three systems | 4 | Open | | |
+
+## Log
+
+- 2026-12-21 21:00 Plan drafted in Claude Code.
+- 2026-12-21 21:31 Two review rounds by Codex and Antigravity, all findings handled.
+- 2026-12-21 21:31 Plan approved by Codex, delegated by the user.
+- 2026-12-21 21:32 Executor: mstack-build. Code writer: claude, one branch, tasks one after another.
