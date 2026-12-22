@@ -449,3 +449,41 @@ Antigravity:
 | 7: a server that was being connected when the panel closed stays Not checked | fixed | |
 | 8: a finished pull starts a connection for a list that nobody sees | fixed | |
 | 9: a status bar update without an answer is logged after the worker ended | fixed | |
+
+## Task 3.2, the page (round 1), and the fixes of the part of the worker
+
+Date: 2026-12-22. Reviewers: Codex `gpt-6.3-astra` high and Antigravity `gemini-4-neon-high`, read only, on the same frozen copy. Each review was processed on its own. Every fix has a test that fails without it.
+
+Codex:
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| 1: some proxy commands still leave the way open | fixed in part | The way is always named now. With `CanonicalizeHostname yes`, `always` is added where a trial with `ssh -G` shows that it is needed, and a configuration that changed meanwhile is refused. What is left: a jump host's own proxy command that no quotes can hold stays in the configuration. A condition would have to change in the moment between the last look and the start, and refusing would break setups that work |
+| 2: on Windows what an SSH process started stays when that process ends normally | fixed | |
+| 3: closing and opening the panel while SSH is prepared fails an operation, or leaves the server Not checked | fixed | Connections that are being prepared count now |
+| 4: an answer that broke off can still give an update a result | rejected | The second read is also made from the server, directly after the pull. So the condition of R18-S3, that the list cannot be read, does not hold, and the result is true |
+| 5: a late status bar update can stay over a newer one | fixed | |
+| 6: opening the panel in another window checks nothing | fixed | |
+| 7: a typed token is lost when the kind is switched | fixed | |
+| 8: Connect in the menu of a server that is not selected hides why it failed | fixed | It selects the server |
+| 9: a test result can appear after another window changed the server | rejected | The result is about what stands in the form, and Save is refused when the saved server changed meanwhile |
+| 10: the timer of Copy brings an old command back | fixed | |
+| 11: the busy Connect button still sends requests | fixed | |
+| 12: changing the port leaves the error about a duplicate | fixed | |
+| 13: the keyboard test does not see a missing focus ring | fixed | |
+
+Antigravity:
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| 1: as Codex 3 | fixed | |
+| 2: as Codex 7 | fixed | |
+| 3: as Codex 11 | fixed | |
+| 4: on Windows, processes stay when the parent ends in the moment it is ended, as Codex 2, and the window of time is too narrow | fixed, one part rejected | 1 ms more is enough. A second would take in processes that are not its own, because Windows uses numbers again |
+| 5: an old reason stays when a later connection is refused | fixed | |
+| 6: as Codex 10, and Copied disappears at the next redraw | fixed | |
+| 7: a screen reader does not hear that the command was copied, or was not | fixed | |
+| 8: an open menu keeps Connect when the state changed, and offers Check again while connecting | fixed | |
+| 9: a test depends on a slow connection, and as Codex 13 | fixed | |
+| 10: as Codex 5 | fixed | |
+| 11: the focus ring of a section is cut off | fixed | |
