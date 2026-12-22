@@ -69,6 +69,8 @@ ul { list-style: none; }
 main { flex: 1; min-height: 0; overflow: hidden auto; padding-bottom: 16px; }
 .section { padding: 12px 12px 0; }
 .section + .section { margin-top: 12px; border-top: 1px solid var(--line); }
+.section > .section { margin-inline: -12px; }
+.section > .section:first-child { padding-top: 0; }
 .section-head { display: flex; align-items: center; gap: 8px; min-height: 28px; margin-bottom: 4px; }
 .section-head h2 { font-size: 12px; font-weight: 600; color: var(--quiet); }
 .count { padding: 0 7px; border-radius: 9px; background: var(--high); color: var(--quiet); font-size: 11px; line-height: 17px; font-variant-numeric: tabular-nums; }
@@ -102,9 +104,10 @@ main { flex: 1; min-height: 0; overflow: hidden auto; padding-bottom: 16px; }
 .server-main { flex: 1; min-width: 0; display: flex; gap: 10px; padding: 7px 4px 7px 9px; border-radius: var(--radius); text-align: left; }
 .server-text { min-width: 0; display: grid; gap: 1px; }
 .server-name { font-weight: 600; overflow-wrap: anywhere; }
-.meta { display: flex; flex-wrap: wrap; column-gap: 5px; color: var(--quiet); font-size: 11.5px; font-variant-numeric: tabular-nums; }
-.meta > * { min-width: 0; overflow-wrap: anywhere; }
-.meta > * + *::before { content: '·' / ''; margin-right: 5px; }
+.meta { display: flex; flex-wrap: wrap; margin-left: -12px; clip-path: inset(0 0 0 12px); color: var(--quiet); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+/* The dot before the first fact of each line lies in the part that is cut off. */
+.meta > * { position: relative; min-width: 0; padding-left: 12px; overflow-wrap: anywhere; }
+.meta > *::before { content: '·' / ''; position: absolute; left: 4px; }
 .dot { width: 8px; height: 8px; margin-top: 5px; flex: none; border-radius: 50%; border: 1.5px solid var(--edge); }
 .dot.good { background: var(--good); border-color: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 20%, transparent); }
 .dot.warn { background: var(--warn); border-color: var(--warn); }
@@ -113,6 +116,36 @@ main { flex: 1; min-height: 0; overflow: hidden auto; padding-bottom: 16px; }
 .warn { color: var(--warn); }
 .bad { color: var(--bad); }
 @media (hover: hover) { .server:not(.chosen):hover { background: var(--raised); } }
+
+/* Models */
+.total { margin-left: auto; color: var(--quiet); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.tools { display: flex; gap: 6px; margin: 4px 0 6px; }
+.search, .select { position: relative; display: grid; align-items: center; }
+.search { flex: 1; min-width: 0; }
+.search .icon, .select .icon { position: absolute; left: 8px; width: 13px; height: 13px; color: var(--quiet); pointer-events: none; }
+.search input, .select select { width: 100%; height: 30px; padding: 0 8px 0 27px; border: 1px solid var(--edge); border-radius: var(--small); background: var(--raised); appearance: none; }
+.search input::placeholder { color: var(--quiet); opacity: 1; }
+.search input::-webkit-search-cancel-button { display: none; }
+.select option { background: var(--card); color: var(--text); }
+.model { display: flex; align-items: center; gap: 2px; padding-right: 4px; border-radius: var(--radius); content-visibility: auto; contain-intrinsic-height: auto 44px; }
+.model-main { flex: 1; min-width: 0; display: grid; gap: 1px; padding: 6px 4px 6px 9px; border: 0; border-radius: var(--radius); background: none; text-align: left; }
+button.model-main { cursor: pointer; touch-action: manipulation; }
+.model-main:focus-visible { outline-offset: -2px; }
+.model-name { font-weight: 600; overflow-wrap: anywhere; }
+.badge { display: inline-block; padding: 0 6px; border: 1px solid var(--line); border-radius: 9px; background: var(--high); color: var(--quiet); font-size: 11px; font-weight: 500; line-height: 16px; overflow-wrap: anywhere; }
+.model-name .badge { margin-left: 6px; vertical-align: 1px; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (hover: hover) { .model:hover { background: var(--raised); } }
+
+/* Details */
+.details, .details section { display: grid; gap: 6px; }
+.details { gap: 16px; }
+.details h3, dt { font-size: 11.5px; font-weight: 600; color: var(--quiet); }
+dl { display: grid; gap: 8px; margin: 0; }
+dl > div { display: grid; grid-template-columns: 104px 1fr; gap: 8px; }
+dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.badges { display: flex; flex-wrap: wrap; gap: 4px; }
+pre { max-height: 260px; margin: 0; padding: 9px 11px; overflow: auto; border: 1px solid var(--line); border-radius: var(--small); background: var(--raised); font: 11.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
 
 /* Notes, empty and loading */
 .hint { color: var(--quiet); font-size: 11.5px; overflow-wrap: anywhere; }
@@ -155,6 +188,7 @@ dialog::backdrop { background: var(--shade); }
 }
 .field input:focus-visible { outline-offset: -1px; }
 .field input[aria-invalid] { border-color: var(--bad); }
+.hint.warn { color: var(--warn); }
 .hint.error { color: var(--bad); font-weight: 550; }
 .saved { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 5px 5px 9px; border: 1px solid var(--line); border-radius: var(--small); background: var(--raised); }
 .saved > span { flex: 1; min-width: 100px; }
@@ -217,6 +251,22 @@ const TEXT = {
     start: 'Start Ollama on this computer, then try again.'
   },
   enterToken: 'Enter token',
+  modelsTitle: 'Models', inMemory: 'In memory', noneInMemory: 'No model is in memory.',
+  remote: 'Remote', details: 'Details', pull: 'Pull a model',
+  filter: 'Filter models', sortBy: 'Sort by', sorts: { name: 'Name', size: 'Size', modified: 'Modified' },
+  noMatch: text => `No model has “${text}” in its name.`,
+  noModels: 'No models are installed', noModelsText: name => `Pull a model to use it on ${name}.`,
+  modelsFailed: 'The models cannot be read', detailsFailed: 'The details cannot be read', modelGone: 'This model is no longer installed',
+  detailsShown: 'The details are shown.',
+  outOfDate: time => `Out of date, read at ${time}.`,
+  onGpu: (size, percent) => `${size} in GPU memory${percent === undefined ? '' : ` (${percent}%)`}`,
+  context: count => `${number(count)} tokens`,
+  untilUnloaded: 'Until unloaded', unloadsSoon: 'Unloads in under a minute', unloadsIn: minutes => `Unloads in ${number(minutes)} min`,
+  cut: 'This is only the first part. The rest was left out, because it is too long.',
+  detail: {
+    family: 'Family', parameterSize: 'Parameters', quantization: 'Quantization', format: 'Format', context: 'Context length', capabilities: 'Capabilities',
+    parameters: 'Settings', template: 'Template', license: 'License'
+  },
   form: {
     address: 'Address', addressHint: 'For example 192.0.2.7:11434 or https://ollama.example.com',
     name: 'Name', nameHint: 'Shown in the list. Without a name, the host is shown.', optional: 'optional',
@@ -268,6 +318,11 @@ const ICONS = {
   trash: ['M4 7h16', 'M9 7V4h6v3', 'm6 7 1 13h10l1-13', 'M10 11v5', 'M14 11v5'],
   key: ['M14.5 14a5 5 0 1 0-4.6-3L3 18v3h4v-2h2v-2h2l1.500-3', 'M16 8h.01'],
   plug: ['M9 3v5', 'M15 3v5', 'M6 8h12v3a6 6 0 0 1-12 0z', 'M12 17v4'],
+  info: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'M12 11v5', 'M12 8h.01'],
+  search: ['M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z', 'm20 20-4-4'],
+  sort: ['M7 5v14', 'm4 16 3 3 3-3', 'M13 6h7', 'M13 11h5', 'M13 16h3'],
+  box: ['m12 3 8 4.500v9L12 21l-8-4.500v-9z', 'm4 7.500 8 4.500 8-4.500', 'M12 12v9'],
+  download: ['M12 4v11', 'm7 11 5 5 5-5', 'M5 20h14'],
   power: ['M12 3v9', 'M6.500 7a8 8 0 1 0 11 0']
 }
 
@@ -292,12 +347,14 @@ let menuOf // the button whose menu is open
 let menuHolds // whether what the menu is about is still there
 
 // Makes `old` look like `next` but keeps its elements, so that the focus, a selection and a click
-// that has begun survive a redraw. Children with a `data-key` are found again by it.
+// that has begun survive a redraw. Children with a `data-key` are found again by it, and an element
+// with the same `data-made` is left as it is.
 function morph(old, next) {
   if (old.nodeType === Node.TEXT_NODE) {
     if (old.data !== next.data) old.data = next.data
     return
   }
+  if (old.dataset?.made && old.dataset.made === next.dataset.made) return
   const kept = name => old === menuOf && ['aria-expanded', 'popovertarget'].includes(name) // these belong to the open menu
   for (const { name } of [...old.attributes]) if (!next.hasAttribute(name) && !kept(name)) old.removeAttribute(name)
   for (const { name, value } of next.attributes) if (old.getAttribute(name) !== value && !kept(name)) old.setAttribute(name, value)
@@ -340,7 +397,8 @@ function keepFocus(event) {
   to.focus()
 }
 
-function openDialog({ title, body, actions, kind = 'dialog', message }) {
+// It closes when what it is about is gone, see `holds`.
+function openDialog({ title, body, actions, kind = 'dialog', message, holds }) {
   const opener = document.activeElement
   const id = `dialog-${++ids}`
   const dialog = el('dialog', { class: kind, 'aria-labelledby': `${id}-title`, role: message && 'alertdialog', 'aria-describedby': message && `${id}-text`, onkeydown: keepFocus },
@@ -352,6 +410,7 @@ function openDialog({ title, body, actions, kind = 'dialog', message }) {
     const target = opener?.isConnected && opener !== document.body ? opener : document.querySelector('#app button')
     target?.focus()
   })
+  dialog.holds = holds
   document.body.append(dialog)
   dialog.showModal()
   return dialog
@@ -359,7 +418,8 @@ function openDialog({ title, body, actions, kind = 'dialog', message }) {
 const openSheet = options => openDialog({ ...options, kind: 'sheet' })
 
 // After every redraw.
-function updateMenu() {
+function updateOverlays() {
+  for (const dialog of document.querySelectorAll('dialog')) if (dialog.holds?.() === false) dialog.close()
   if (!menuOf) return
   const menu = document.querySelector('.menu:popover-open')
   if (menuOf.isConnected && menuHolds()) menu.setAttribute('aria-label', menuOf.getAttribute('aria-label'))
@@ -368,7 +428,7 @@ function updateMenu() {
 
 // `items`: { label, icon, danger, run }
 function openMenu(anchor, items, holds = () => true) {
-  if (menuOf === anchor) return // the browser closes it, see popoverTargetElement
+  if (menuOf === anchor || !holds()) return // the browser closes an open one, see popoverTargetElement
   const menu = el('div', {
     class: 'menu', role: 'menu', popover: 'auto', 'aria-label': anchor.getAttribute('aria-label'),
     onkeydown(event) {
@@ -441,7 +501,7 @@ const rest = tries => new Promise(resolve => {
 const app = {
   state: null, // the last answer to `state`, and the number of the request it came for
   turn: 0,
-  lists: {}, // per kind the last complete list: { version, at, items }
+  lists: {}, // per kind the last complete list: { at, items, head }
   offline: false,
   listeners: [],
   on(fn) { app.listeners.push(fn) },
@@ -450,6 +510,11 @@ const app = {
   items(kind) {
     const list = app.lists[kind]
     return list && list.at === place(kind) ? list.items : null
+  },
+  // What is known about the items on the page. The state can already be about newer ones.
+  head(kind) {
+    const head = app.state.lists[kind]
+    return app.items(kind) && app.lists[kind].head.version !== head.version ? app.lists[kind].head : head
   }
 }
 
@@ -479,7 +544,7 @@ async function readList(kind, onDone) {
     version = part.version
     items.push(...part.items)
     from = part.next
-    if (from === null) onDone({ version, at, items })
+    if (from === null) onDone({ at, items, head: part })
   }
   reading[kind] = undefined
 }
@@ -488,7 +553,7 @@ function update(kind) {
   const at = place(kind)
   const { version } = app.state.lists[kind]
   const has = app.lists[kind]
-  if (reading[kind]?.at === at || (has?.at === at && has.version === version)) return
+  if (reading[kind]?.at === at || (has?.at === at && has.head.version === version)) return
   readList(kind, list => {
     app.lists[kind] = list
     app.changed()
@@ -510,7 +575,10 @@ async function readState(input) {
   app.state = answer
   app.turn = turn
   app.offline = false
-  for (const kind of Object.keys(answer.lists)) update(kind)
+  for (const [kind, head] of Object.entries(answer.lists)) {
+    if (app.lists[kind]?.head.version === head.version) app.lists[kind].head = head
+    update(kind)
+  }
   app.changed()
 }
 
@@ -635,7 +703,7 @@ function serverContent() {
   if (!server) return skeleton(3)
   return el('section', { class: 'section', 'data-key': `content ${server.id} ${server.dest}`, 'aria-label': server.name },
     server.state === 'not-checked' ? [el('p', { class: 'hint pad' }, TEXT.checking(server.name)), skeleton(3)]
-      : server.state !== 'running' && serverProblem(server))
+      : server.state === 'running' ? runningContent(server) : [serverProblem(server), app.items('memory') && app.head('memory').total > 0 && memorySection()])
 }
 
 function confirmRemove(server) {
@@ -814,6 +882,137 @@ function openServerForm(server, focus) {
   else field('address').focus()
 }
 
+// The installed models of the selected server, those in its memory, and the details of one.
+let filter = ''
+let sort = 'name'
+const SORTS = {
+  name: (a, b) => a.name.localeCompare(b.name),
+  size: (a, b) => (b.size ?? 0) - (a.size ?? 0),
+  modified: (a, b) => (Date.parse(b.modified) || 0) - (Date.parse(a.modified) || 0)
+}
+
+// What the menu of a model offers. Each function gives the items for one model.
+const modelActions = Object.assign(model => modelActions.from.flatMap(fn => fn(model)), {
+  from: [model => [{ label: TEXT.details, icon: 'info', run: () => openDetails(model) }]],
+  add(fn) { modelActions.from.push(fn) }
+})
+
+// As Ollama writes them: 1 GB is 1,000,000,000 bytes.
+function bytes(value) {
+  const at = Math.min(4, Math.floor(Math.log10(Math.max(1, value)) / 3))
+  return `${(value / 1000 ** at).toLocaleString(undefined, { maximumSignificantDigits: 3 })} ${['B', 'kB', 'MB', 'GB', 'TB'][at]}`
+}
+
+const meta = facts => el('span', { class: 'meta' }, facts.filter(Boolean).map(fact => el('span', {}, fact)))
+
+function modelRow(model) {
+  const { name, size, parameters, quantization, family, modified, remote } = model
+  const date = Date.parse(modified) // the year 1 when the server does not know
+  return el('li', { class: 'model', 'data-key': name },
+    el('button', { type: 'button', class: 'model-main', onclick: () => openDetails(model) },
+      el('span', { class: 'model-name' }, name, remote && el('span', { class: 'badge' }, TEXT.remote)),
+      meta([size && !remote && bytes(size), parameters, quantization, family, date >= 0 && new Date(date).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })])),
+    iconButton('more', TEXT.actionsOf(name), event => openMenu(event.currentTarget, modelActions(model)), { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }))
+}
+
+function untilUnload(expires) {
+  if (expires === null) return TEXT.untilUnloaded
+  if (!expires) return
+  const minutes = (Date.parse(expires) - Date.now()) / 60_000
+  return minutes < 1 ? TEXT.unloadsSoon : TEXT.unloadsIn(Math.ceil(minutes))
+}
+
+const memoryRow = ({ name, size, vram, context, expires }) => el('li', { class: 'model', 'data-key': name },
+  el('div', { class: 'model-main' },
+    el('span', { class: 'model-name' }, name),
+    meta([size && bytes(size), vram !== undefined && TEXT.onGpu(bytes(vram), size && Math.round(vram / size * 100)), context && TEXT.context(context), untilUnload(expires)])))
+
+// When a list was read, if that is no longer now, and what is wrong with it.
+function listNote({ stale, readAt, note }) {
+  const text = [stale && readAt && TEXT.outOfDate(time(readAt)), note].filter(Boolean).join(' ')
+  return text && el('p', { class: stale && note ? 'hint warn' : 'hint' }, text)
+}
+
+function memorySection() {
+  const head = app.head('memory')
+  const items = app.items('memory')
+  if (!items || head.readAt === null) return head.note && el('section', { class: 'section', 'data-key': 'memory' }, sectionHead(TEXT.inMemory), listNote({ ...head, stale: true }))
+  return el('section', { class: 'section', 'data-key': 'memory' },
+    sectionHead(TEXT.inMemory, head.total), listNote(head),
+    head.total ? el('ul', { class: 'rows' }, items.map(memoryRow)) : el('p', { class: 'hint' }, TEXT.noneInMemory))
+}
+
+let made = {} // what the rows on the page were made from, because 2,000 of them take a while
+
+function modelRows(items) {
+  const same = made.items === items && made.filter === filter && made.sort === sort && document.querySelector(`[data-made="${made.id}"]`)
+  if (same) return el('div', { 'data-key': 'rows', 'data-made': made.id })
+  made = { items, filter, sort, id: ++ids }
+  const wanted = filter.trim().toLowerCase()
+  const shown = items.filter(({ name }) => name.toLowerCase().includes(wanted)).sort(SORTS[sort])
+  return el('div', { 'data-key': 'rows', 'data-made': made.id },
+    shown.length ? el('ul', { class: 'rows' }, shown.map(modelRow)) : el('p', { class: 'hint pad' }, TEXT.noMatch(filter.trim())),
+    el('p', { class: 'unseen', role: 'status', 'data-key': 'found' }, wanted && TEXT.models(shown.length)))
+}
+
+function modelSection(server) {
+  const head = app.head('models')
+  const items = app.items('models')
+  const failed = head.note && (head.readAt === null || (head.stale && !head.total))
+  const pull = () => button(TEXT.pull, () => openPull(), { icon: 'download', tone: 'primary' })
+  if (failed) {
+    return emptyState({
+      icon: 'alert', tone: 'bad', title: TEXT.modelsFailed, text: head.note,
+      actions: button(TEXT.tryAgain, () => refresh(server), { icon: 'refresh', busy: refreshing })
+    })
+  }
+  if (!items || head.readAt === null) return skeleton(3)
+  if (!head.total) return [listNote(head), emptyState({ icon: 'box', title: TEXT.noModels, text: TEXT.noModelsText(server.name), actions: pull() })]
+  return [
+    sectionHead(TEXT.modelsTitle, head.total, head.size !== null && el('span', { class: 'total' }, bytes(head.size))),
+    listNote(head),
+    items.length > 0 && el('div', { class: 'tools', 'data-key': 'tools' },
+      el('label', { class: 'search' }, icon('search'),
+        el('input', { type: 'search', name: 'filter', placeholder: TEXT.filter, 'aria-label': TEXT.filter, autocomplete: 'off', spellcheck: 'false', value: filter, oninput(event) { filter = event.target.value; app.changed() } })),
+      el('label', { class: 'select' }, icon('sort'),
+        el('select', { name: 'sort', 'aria-label': TEXT.sortBy, onchange(event) { sort = event.target.value; app.changed() } },
+          Object.keys(SORTS).map(name => el('option', { value: name, selected: name === sort }, TEXT.sorts[name]))))),
+    items.length > 0 && modelRows(items)
+  ]
+}
+
+const runningContent = server => [memorySection(), el('section', { class: 'section', 'data-key': 'models' }, modelSection(server))]
+
+async function openDetails({ name }) {
+  const server = selectedServer()
+  const said = el('p', { class: 'unseen', role: 'status' })
+  const body = el('div', { class: 'details' }, skeleton(4))
+  const sheet = openSheet({ title: name, body: [said, body], holds: () => server.id === app.state.selected && server.dest === app.state.lists.models.dest })
+  let answer
+  for (let tries = 0; sheet.open && !answer;) {
+    try { answer = await ask('model.show', { ...at(server), model: name }) } catch { await rest(tries++) }
+  }
+  if (!sheet.open) return
+  const { ok, error } = answer
+  const gone = error?.kind === 'missing'
+  body.replaceChildren(...ok ? details(answer) : [emptyState(gone ? { icon: 'box', title: TEXT.modelGone } : { icon: 'alert', tone: 'bad', title: TEXT.detailsFailed, text: error.message })])
+  said.textContent = ok ? TEXT.detailsShown : gone ? TEXT.modelGone : `${TEXT.detailsFailed}. ${error.message}`
+  if (gone) run('refresh', at(server))
+}
+
+function details({ details, cut }) {
+  const names = TEXT.detail
+  const { capabilities, context, parameters, template, license, ...facts } = { ...details }
+  const short = { ...facts, context: context && TEXT.context(context) }
+  const left = name => cut.includes(name) && el('p', { class: 'hint warn' }, TEXT.cut)
+  return [
+    el('dl', {}, ['family', 'parameterSize', 'quantization', 'format', 'context'].filter(name => short[name]).map(name => el('div', {}, el('dt', {}, names[name]), el('dd', {}, short[name], left(name)))),
+      capabilities?.length > 0 && el('div', {}, el('dt', {}, names.capabilities), el('dd', { class: 'badges' }, capabilities.map(text => el('span', { class: 'badge' }, text)), left('capabilities')))),
+    ...Object.entries({ parameters, template, license }).filter(([, text]) => text).map(([name, text]) => el('section', {},
+      el('h3', {}, names[name]), el('pre', { tabindex: '0', role: 'region', 'aria-label': names[name] }, text), left(name)))
+  ]
+}
+
 const root = document.querySelector('#app')
 
 function render() {
@@ -823,7 +1022,7 @@ function render() {
       app.offline && notice(TEXT.offline),
       app.state?.problem && notice(app.state.problem),
       app.state ? [serverSection(), serverContent()] : skeleton(3))))
-  updateMenu()
+  updateOverlays()
 }
 
 app.on(render)

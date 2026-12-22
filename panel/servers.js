@@ -86,7 +86,7 @@ function serverContent() {
   if (!server) return skeleton(3)
   return el('section', { class: 'section', 'data-key': `content ${server.id} ${server.dest}`, 'aria-label': server.name },
     server.state === 'not-checked' ? [el('p', { class: 'hint pad' }, TEXT.checking(server.name)), skeleton(3)]
-      : server.state !== 'running' && serverProblem(server))
+      : server.state === 'running' ? runningContent(server) : [serverProblem(server), app.items('memory') && app.head('memory').total > 0 && memorySection()])
 }
 
 function confirmRemove(server) {

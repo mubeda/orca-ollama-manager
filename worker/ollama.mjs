@@ -304,7 +304,7 @@ export function createClient({ base, agent, token, limits = LIMITS }) {
     async version({ signal } = {}) {
       let version
       try {
-        version = string((await shared.json({ method: 'GET', path: '/api/version', signal })).version)
+        version = string((await shared.json({ method: 'GET', path: '/api/version', signal })).version)?.slice(0, 100)
       } catch (error) {
         if (error.kind !== 'server' || error.status >= 500) throw error
       }

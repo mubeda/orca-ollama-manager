@@ -10,7 +10,7 @@ export const TIMINGS = {
   memoryMs: 5_000,
   checkMs: 30_000
 }
-const PART = { bytes: 510 * 1024, items: 1990 }
+const PART = { bytes: 498 * 1024, items: 1990 }
 const VERSIONS = 8
 const MOST_MODELS = 2000
 const MOST_TEXT = 2000
@@ -23,7 +23,7 @@ const AWAY = ['unreachable', 'timeout', 'lost', 'signin', 'redirect', 'certifica
 
 const cut = item => Object.fromEntries(Object.entries(item).map(([key, value]) => [key, typeof value === 'string' ? value.slice(0, MOST_TEXT) : value]))
 const pause = (ms, signal) => delay(Math.max(0, ms), undefined, { signal }).catch(() => {})
-const nothing = () => ({ items: [], total: 0, readAt: null, stale: false, note: null, read: 0 })
+const nothing = () => ({ items: [], total: 0, size: null, readAt: null, stale: false, note: null, read: 0 })
 
 // Waits for `promise`, but no longer than until `signal` aborts.
 export function unless(signal, promise, reason = cancelled) {
@@ -113,7 +113,9 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
       named.length > MOST_MODELS && `Only the first 2,000 of ${named.length.toLocaleString('en')} models are shown.`,
       left > 0 && `${left} ${left > 1 ? 'models are' : 'model is'} left out, because the name cannot be used.`
     ].filter(Boolean).join(' ') || null
-    entry[kind] = { items: named.slice(0, MOST_MODELS).map(cut), total: items.length + (items.hidden ?? 0), readAt: now(), stale: false, note, read: number }
+    const local = items.filter(item => !item.remote)
+    const size = items.hidden || local.some(item => item.size === undefined) ? null : local.reduce((sum, item) => sum + item.size, 0)
+    entry[kind] = { items: named.slice(0, MOST_MODELS).map(cut), total: items.length + (items.hidden ?? 0), size, readAt: now(), stale: false, note, read: number }
     changed()
     return true
   }
@@ -173,7 +175,7 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
     try {
       const client = await clientFor(server.id, server.dest)
       if (!counts(entry, signal)) return
-      status = { state: 'running', reason: null, next: null, version: (await client.version({ signal })).slice(0, MOST_TEXT) }
+      status = { state: 'running', reason: null, next: null, version: await client.version({ signal }) }
     } catch (error) {
       status = failure(server, error)
     }
@@ -194,8 +196,11 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
   function examine(server) {
     const entry = entryOf(server)
     if (!entry.visit) {
-      entry.visitedAt = Date.now()
-      const going = entry.visit = visit(server, entry, open.signal).finally(() => { if (entry.visit === going) entry.visit = undefined })
+      const start = entry.visitedAt = Date.now()
+      const going = entry.visit = visit(server, entry, open.signal).finally(() => {
+        if (entry.visit === going) entry.visit = undefined
+        if (Date.now() - start >= timings.checkMs) entry.visitedAt = Date.now() // it waited or took too long, so there is a pause
+      })
     }
     return entry.visit
   }
@@ -214,7 +219,7 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
       if (Date.now() >= visitDue() || entry.visit) await examine(server) // goes on when another server is selected meanwhile
       else if (Date.now() >= memoryDue()) {
         const error = await read('memory', server, signal)
-        if (AWAY.includes(error?.kind)) {
+        if (AWAY.includes(error?.kind) && !entry.visit) {
           setStatus(entry, failure(server, error))
           entry.visitedAt = Date.now() + timings.memoryMs - timings.checkMs // it is asked again soon
         }
@@ -312,7 +317,7 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
   // The newest version of a list. It gets a new one only when its items are others.
   function head(kind) {
     const server = kind === 'models' || kind === 'memory' ? selected() : undefined
-    const { items, readAt, stale, note } = server ? entryOf(server)[kind] : { ...nothing(), items: kind === 'servers' ? servers.list().map(item) : shown[kind] }
+    const { items, total, size, readAt, stale, note } = server ? entryOf(server)[kind] : { ...nothing(), items: kind === 'servers' ? servers.list().map(item) : shown[kind] }
     const at = { serverId: server?.id ?? null, dest: server?.dest ?? null }
     const kept = versions[kind]
     const last = kept.at(-1)
@@ -320,7 +325,8 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
       kept.push({ version: randomUUID(), ...at, items })
       if (kept.length > VERSIONS) kept.shift()
     }
-    return { version: kept.at(-1).version, ...at, count: items.length, readAt, stale, note }
+    const { items: _, ...about } = Object.assign(kept.at(-1), { count: items.length, total, size, readAt, stale, note })
+    return about
   }
 
   // A part of a list. A version that is no longer kept is answered with the start of the newest one.
@@ -336,7 +342,7 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
       bytes += Buffer.byteLength(JSON.stringify(items[end])) + 1
       if (bytes > PART.bytes && end > start) break
     }
-    return { ...at, count: items.length, items: items.slice(start, end), next: end < items.length ? end : null }
+    return { ...at, items: items.slice(start, end), next: end < items.length ? end : null }
   }
 
   const answer = () => ({

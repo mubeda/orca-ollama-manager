@@ -7,7 +7,7 @@ function render() {
       app.offline && notice(TEXT.offline),
       app.state?.problem && notice(app.state.problem),
       app.state ? [serverSection(), serverContent()] : skeleton(3))))
-  updateMenu()
+  updateOverlays()
 }
 
 app.on(render)

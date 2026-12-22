@@ -25,6 +25,22 @@ const TEXT = {
     start: 'Start Ollama on this computer, then try again.'
   },
   enterToken: 'Enter token',
+  modelsTitle: 'Models', inMemory: 'In memory', noneInMemory: 'No model is in memory.',
+  remote: 'Remote', details: 'Details', pull: 'Pull a model',
+  filter: 'Filter models', sortBy: 'Sort by', sorts: { name: 'Name', size: 'Size', modified: 'Modified' },
+  noMatch: text => `No model has “${text}” in its name.`,
+  noModels: 'No models are installed', noModelsText: name => `Pull a model to use it on ${name}.`,
+  modelsFailed: 'The models cannot be read', detailsFailed: 'The details cannot be read', modelGone: 'This model is no longer installed',
+  detailsShown: 'The details are shown.',
+  outOfDate: time => `Out of date, read at ${time}.`,
+  onGpu: (size, percent) => `${size} in GPU memory${percent === undefined ? '' : ` (${percent}%)`}`,
+  context: count => `${number(count)} tokens`,
+  untilUnloaded: 'Until unloaded', unloadsSoon: 'Unloads in under a minute', unloadsIn: minutes => `Unloads in ${number(minutes)} min`,
+  cut: 'This is only the first part. The rest was left out, because it is too long.',
+  detail: {
+    family: 'Family', parameterSize: 'Parameters', quantization: 'Quantization', format: 'Format', context: 'Context length', capabilities: 'Capabilities',
+    parameters: 'Settings', template: 'Template', license: 'License'
+  },
   form: {
     address: 'Address', addressHint: 'For example 192.0.2.7:11434 or https://ollama.example.com',
     name: 'Name', nameHint: 'Shown in the list. Without a name, the host is shown.', optional: 'optional',
@@ -76,6 +92,11 @@ const ICONS = {
   trash: ['M4 7h16', 'M9 7V4h6v3', 'm6 7 1 13h10l1-13', 'M10 11v5', 'M14 11v5'],
   key: ['M14.5 14a5 5 0 1 0-4.6-3L3 18v3h4v-2h2v-2h2l1.500-3', 'M16 8h.01'],
   plug: ['M9 3v5', 'M15 3v5', 'M6 8h12v3a6 6 0 0 1-12 0z', 'M12 17v4'],
+  info: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'M12 11v5', 'M12 8h.01'],
+  search: ['M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z', 'm20 20-4-4'],
+  sort: ['M7 5v14', 'm4 16 3 3 3-3', 'M13 6h7', 'M13 11h5', 'M13 16h3'],
+  box: ['m12 3 8 4.500v9L12 21l-8-4.500v-9z', 'm4 7.500 8 4.500 8-4.500', 'M12 12v9'],
+  download: ['M12 4v11', 'm7 11 5 5 5-5', 'M5 20h14'],
   power: ['M12 3v9', 'M6.500 7a8 8 0 1 0 11 0']
 }
 
@@ -100,12 +121,14 @@ let menuOf // the button whose menu is open
 let menuHolds // whether what the menu is about is still there
 
 // Makes `old` look like `next` but keeps its elements, so that the focus, a selection and a click
-// that has begun survive a redraw. Children with a `data-key` are found again by it.
+// that has begun survive a redraw. Children with a `data-key` are found again by it, and an element
+// with the same `data-made` is left as it is.
 function morph(old, next) {
   if (old.nodeType === Node.TEXT_NODE) {
     if (old.data !== next.data) old.data = next.data
     return
   }
+  if (old.dataset?.made && old.dataset.made === next.dataset.made) return
   const kept = name => old === menuOf && ['aria-expanded', 'popovertarget'].includes(name) // these belong to the open menu
   for (const { name } of [...old.attributes]) if (!next.hasAttribute(name) && !kept(name)) old.removeAttribute(name)
   for (const { name, value } of next.attributes) if (old.getAttribute(name) !== value && !kept(name)) old.setAttribute(name, value)
@@ -148,7 +171,8 @@ function keepFocus(event) {
   to.focus()
 }
 
-function openDialog({ title, body, actions, kind = 'dialog', message }) {
+// It closes when what it is about is gone, see `holds`.
+function openDialog({ title, body, actions, kind = 'dialog', message, holds }) {
   const opener = document.activeElement
   const id = `dialog-${++ids}`
   const dialog = el('dialog', { class: kind, 'aria-labelledby': `${id}-title`, role: message && 'alertdialog', 'aria-describedby': message && `${id}-text`, onkeydown: keepFocus },
@@ -160,6 +184,7 @@ function openDialog({ title, body, actions, kind = 'dialog', message }) {
     const target = opener?.isConnected && opener !== document.body ? opener : document.querySelector('#app button')
     target?.focus()
   })
+  dialog.holds = holds
   document.body.append(dialog)
   dialog.showModal()
   return dialog
@@ -167,7 +192,8 @@ function openDialog({ title, body, actions, kind = 'dialog', message }) {
 const openSheet = options => openDialog({ ...options, kind: 'sheet' })
 
 // After every redraw.
-function updateMenu() {
+function updateOverlays() {
+  for (const dialog of document.querySelectorAll('dialog')) if (dialog.holds?.() === false) dialog.close()
   if (!menuOf) return
   const menu = document.querySelector('.menu:popover-open')
   if (menuOf.isConnected && menuHolds()) menu.setAttribute('aria-label', menuOf.getAttribute('aria-label'))
@@ -176,7 +202,7 @@ function updateMenu() {
 
 // `items`: { label, icon, danger, run }
 function openMenu(anchor, items, holds = () => true) {
-  if (menuOf === anchor) return // the browser closes it, see popoverTargetElement
+  if (menuOf === anchor || !holds()) return // the browser closes an open one, see popoverTargetElement
   const menu = el('div', {
     class: 'menu', role: 'menu', popover: 'auto', 'aria-label': anchor.getAttribute('aria-label'),
     onkeydown(event) {
@@ -249,7 +275,7 @@ const rest = tries => new Promise(resolve => {
 const app = {
   state: null, // the last answer to `state`, and the number of the request it came for
   turn: 0,
-  lists: {}, // per kind the last complete list: { version, at, items }
+  lists: {}, // per kind the last complete list: { at, items, head }
   offline: false,
   listeners: [],
   on(fn) { app.listeners.push(fn) },
@@ -258,6 +284,11 @@ const app = {
   items(kind) {
     const list = app.lists[kind]
     return list && list.at === place(kind) ? list.items : null
+  },
+  // What is known about the items on the page. The state can already be about newer ones.
+  head(kind) {
+    const head = app.state.lists[kind]
+    return app.items(kind) && app.lists[kind].head.version !== head.version ? app.lists[kind].head : head
   }
 }
 
@@ -287,7 +318,7 @@ async function readList(kind, onDone) {
     version = part.version
     items.push(...part.items)
     from = part.next
-    if (from === null) onDone({ version, at, items })
+    if (from === null) onDone({ at, items, head: part })
   }
   reading[kind] = undefined
 }
@@ -296,7 +327,7 @@ function update(kind) {
   const at = place(kind)
   const { version } = app.state.lists[kind]
   const has = app.lists[kind]
-  if (reading[kind]?.at === at || (has?.at === at && has.version === version)) return
+  if (reading[kind]?.at === at || (has?.at === at && has.head.version === version)) return
   readList(kind, list => {
     app.lists[kind] = list
     app.changed()
@@ -318,7 +349,10 @@ async function readState(input) {
   app.state = answer
   app.turn = turn
   app.offline = false
-  for (const kind of Object.keys(answer.lists)) update(kind)
+  for (const [kind, head] of Object.entries(answer.lists)) {
+    if (app.lists[kind]?.head.version === head.version) app.lists[kind].head = head
+    update(kind)
+  }
   app.changed()
 }
 

@@ -904,6 +904,30 @@ test('a check by hand puts the next regular one off', async t => {
   assert.ok(page)
 })
 
+test('a check by hand during a refresh that fails counts, too', async t => {
+  const { ollama, worker } = await setup(t, { timings: { ...FAST, memoryMs: 100, checkMs: 700 } })
+  await until(() => paths(ollama, '/api/ps') === 1)
+  const held = Promise.withResolvers()
+  ollama.behavior['/api/ps'] = { until: held.promise, status: 401 }
+  await until(() => paths(ollama, '/api/ps') === 2)
+  const refreshed = worker.state.refresh(LOCAL_ID)
+  delete ollama.behavior['/api/ps']
+  held.resolve()
+  await refreshed
+  const visits = paths(ollama, '/api/version')
+  const at = Date.now()
+  await until(() => paths(ollama, '/api/version') > visits)
+  assert.ok(Date.now() - at > 400, `${Date.now() - at} ms`)
+})
+
+test('a check that took longer than the time between two is followed by a pause', async t => {
+  const { ollama } = await setup(t, { timings: { ...FAST, memoryMs: 60_000, checkMs: 200 }, local: { behavior: { '/api/ps': { delay: 300 } } } })
+  await until(() => paths(ollama, '/api/tags') === 1)
+  const at = Date.now()
+  await until(() => paths(ollama, '/api/version') === 2)
+  assert.ok(Date.now() - at > 150, `${Date.now() - at} ms`)
+})
+
 test('the memory is read 5 s after it was read last, whoever read it', async t => {
   const times = []
   const { page, ollama, worker } = await setup(t, { timings: { ...FAST, memoryMs: 200, checkMs: 60_000 } })
@@ -1166,10 +1190,64 @@ test('the models in memory are read in time also when everything is due', async 
 })
 
 test('an answer that Orca would drop becomes an error', async t => {
-  const { page } = await setup(t, { local: { models: [model('one', { show: { license: 'x'.repeat(2_000_000) } })] } })
+  const client = { version: async () => '0.40.25', tags: async () => [], ps: async () => [], show: async () => ({ parts: Array.from({ length: 10_001 }, () => ({})) }) }
+  const { page } = await setup(t, { connect: async () => ({ client, close() {} }) })
   await page.server(running, LOCAL_ID)
   const answer = await page.ask('model.show', { serverId: LOCAL_ID, dest: LOCAL_ID, model: 'one' })
   assert.equal(answer.error.kind, 'too-large')
+})
+
+test('a version without an end is cut before it is shown', async t => {
+  const other = await another(t, { version: `0.40.25-${'x'.repeat(2_000_000)}` })
+  const { page } = await setup(t)
+  const { ok, version } = await page.ask('server.test', { id: null, dest: null, input: { kind: 'address', name: '', address: other.url } })
+  assert.deepEqual([ok, version], [true, `0.40.25-${'x'.repeat(92)}`])
+})
+
+test('details are cut by characters, and capabilities by what they take together', async t => {
+  const show = { capabilities: [...Array.from({ length: 60 }, (_, i) => `able-${i}`), '€'.repeat(3000)] }
+  const { page } = await setup(t, { local: { models: [model('one', { show, details: { family: '€'.repeat(2000), format: '\u0001'.repeat(2001) } })] } })
+  await page.server(running, LOCAL_ID)
+  const { details, cut } = await page.ask('model.show', { serverId: LOCAL_ID, dest: LOCAL_ID, model: 'one' })
+  assert.deepEqual([details.family.length, details.format.length, details.capabilities.length, details.capabilities[60].length], [2000, 2000, 61, 2000])
+  assert.deepEqual(cut.sort(), ['capabilities', 'format'])
+})
+
+test('the size counts all models on the disk, and is left out when one is not known', async t => {
+  const { page, ollama } = await setup(t, { local: { models: [...many(2100, { size: 1000 }), model('cloud', { size: 7, remote_host: 'https://ollama.example.com' })] } })
+  await until(async () => (await page.state()).lists.models.count === 2000)
+  const { total, size } = (await page.state()).lists.models
+  assert.deepEqual([total, size], [2101, 2_100_000])
+  ollama.models.push(model('new', { size: undefined }))
+  await page.ask('refresh', { serverId: LOCAL_ID, dest: LOCAL_ID })
+  assert.deepEqual([(await page.state()).lists.models.total, (await page.state()).lists.models.size], [2102, null])
+})
+
+test('an older version of a list keeps what was known about it', async t => {
+  let clock = 1000
+  const { page, ollama } = await setup(t, { now: () => clock, local: { models: [model('one', { size: 5 })] }, timings: { ...FAST, memoryMs: 60_000, checkMs: 60_000 } })
+  await until(async () => (await page.state()).lists.models.count === 1)
+  const { version } = (await page.state()).lists.models
+  ollama.models.push(model('two', { size: 6 }))
+  clock = 2000
+  await page.ask('refresh', { serverId: LOCAL_ID, dest: LOCAL_ID })
+  const part = async wanted => {
+    const { total, size, readAt, items } = await page.ask('list', { kind: 'models', serverId: LOCAL_ID, dest: LOCAL_ID, version: wanted, from: 0 })
+    return [total, size, readAt, items.length]
+  }
+  assert.deepEqual(await part(version), [1, 5, 1000, 1])
+  assert.deepEqual(await part((await page.state()).lists.models.version), [2, 11, 2000, 2])
+})
+
+test('a part of a list stays below its limit also with a long reason beside it', async t => {
+  const { page, ollama, orca, worker } = await setup(t, { local: { models: Array.from({ length: 2000 }, (_, i) => model(`${i}-`.padEnd(254, 'x'))) }, timings: { ...FAST, memoryMs: 60_000, checkMs: 60_000 } })
+  await until(async () => (await page.state()).lists.models.count === 2000)
+  ollama.behavior['/api/tags'] = { status: 500, body: { error: '\u0001'.repeat(3000) } }
+  await worker.state.refresh(LOCAL_ID)
+  assert.equal((await page.state()).lists.models.note.length, 2000)
+  assert.equal((await page.list('models')).length, 2000)
+  const largest = Math.max(...orca.sizes.filter(({ name }) => name === 'list').map(({ size }) => size))
+  assert.ok(largest > 490 * 1024 && largest <= 512 * 1024, `${largest}`)
 })
 
 // Token

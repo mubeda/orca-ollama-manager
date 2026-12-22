@@ -1,4 +1,4 @@
-import { LIMITS, OllamaError, cancelled, createClient } from './ollama.mjs'
+import { LIMITS, OllamaError, cancelled, createClient, cutText } from './ollama.mjs'
 import { InputError, openServers } from './servers.mjs'
 import { createState, unless } from './state.mjs'
 import { createTlsAgent } from './trust.mjs'
@@ -6,6 +6,26 @@ import { createTlsAgent } from './trust.mjs'
 const MOST = { bytes: 1024 * 1024, objects: 10_000 } // Orca drops a larger answer
 
 const objects = value => value && typeof value === 'object' ? 1 + Object.values(value).reduce((sum, part) => sum + objects(part), 0) : 0
+
+const LONG_TEXTS = ['license', 'template', 'parameters']
+
+// The whole answer has to stay below Orca's limit, however the characters are written in JSON.
+function cutDetails({ capabilities, ...details }) {
+  const cut = new Set()
+  const short = (name, text, kept) => {
+    if (kept !== text) cut.add(name)
+    return kept
+  }
+  const shown = Object.fromEntries(Object.entries(details).map(([name, value]) => [name,
+    typeof value !== 'string' ? value : short(name, value, LONG_TEXTS.includes(name) ? cutText(value, 250_000) : value.slice(0, 2000))]))
+  if (capabilities) {
+    let left = 20_000
+    const all = capabilities.map(text => short('capabilities', text, text.slice(0, 2000)))
+    shown.capabilities = all.filter(text => (left -= Buffer.byteLength(JSON.stringify(text))) >= 0)
+    if (left < 0) cut.add('capabilities')
+  }
+  return { details: shown, cut: [...cut] }
+}
 
 export async function start(orca, { now, connect, tlsAgent = createTlsAgent, timings, limits = LIMITS, localUrl } = {}) {
   const report = error => {
@@ -71,7 +91,12 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
   })
   handle('server.save', form => servers.save(form))
   handle('server.remove', ({ serverId, dest }) => servers.remove(serverId, dest))
-  handle('model.show', (input, { signal }) => withServer(input, async client => ({ details: await client.show(input.model, { signal }) })))
+  handle('model.show', (input, { signal }) => withServer(input, async client => {
+    try { return cutDetails(await client.show(input.model, { signal })) } catch (error) {
+      if (error.status === 404) error.kind = 'missing'
+      throw error
+    }
+  }))
 
   return {
     state,
