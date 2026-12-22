@@ -1,7 +1,7 @@
 import http from 'node:http'
 import https from 'node:https'
 
-export const LIMITS = { answerBytes: 16 * 1024 * 1024, lineBytes: 1024 * 1024, checkMs: 8000, requestMs: 30_000, longMs: 600_000 }
+export const LIMITS = { answerBytes: 16 * 1024 * 1024, lineBytes: 1024 * 1024, checkMs: 8000, sshMs: 20_000, requestMs: 30_000, longMs: 600_000 }
 export const IDLE_MS = 60_000 // an unused connection is closed, so none is found dead after a pause
 const OLDEST = [0, 5, 0]
 const MASK = '[token]'
@@ -15,6 +15,9 @@ export class OllamaError extends Error {
     if (status) this.status = status
   }
 }
+
+// Some errors come with a command that a person can run in a terminal.
+export const inWords = ({ message, command }) => command ? `${message} ${command}` : message
 
 export function canonicalName(name) {
   const path = name.trim().toLowerCase().replace(/^https?:\/\//, '')

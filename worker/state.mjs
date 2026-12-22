@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { cancelled, canonicalName } from './ollama.mjs'
+import { OllamaError, cancelled, canonicalName, inWords } from './ollama.mjs'
 import { InputError, LOCAL_ID, sshAddress } from './servers.mjs'
 
 export const TIMINGS = {
@@ -22,6 +22,12 @@ const NEXT = { signin: 'token', 'not-ollama': 'address', 'too-old': 'update', re
 
 // These say something about the server, any other failure only about one answer.
 const AWAY = ['unreachable', 'timeout', 'lost', 'signin', 'redirect', 'certificate']
+// Whether an SSH server is connected is told by its processes, not by a request that failed with them.
+const TOLD = ['ssh', 'resting']
+
+const NOTHING_KNOWN = { reason: null, command: null, next: null, version: null, checkedAt: null, stale: false }
+const NOT_CHECKED = { ...NOTHING_KNOWN, state: 'not-checked' }
+const NOT_CONNECTED = { ...NOTHING_KNOWN, state: 'not-connected', reason: 'There is no SSH connection to it at the moment.', next: 'connect' }
 
 // `is` is the full name of a model, a little longer than the name, and has to stay whole to tell two models apart.
 const cut = item => Object.fromEntries(Object.entries(item).map(([key, value]) => [key, typeof value === 'string' ? value.slice(0, key === 'is' ? MOST_TEXT + 100 : MOST_TEXT) : value]))
@@ -71,13 +77,15 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
     entry?.gone.abort()
   }
 
-  function entryOf({ id, dest }) {
+  function entryOf({ id, dest, kind }) {
     const known = entries.get(id)
     if (known?.dest === dest) return known
     drop(id)
     const entry = {
       id, dest, gone: new AbortController(), reads: 0, changed: 0, memoryAt: 0, visitedAt: 0, models: nothing(), memory: nothing(),
-      status: { state: 'not-checked', reason: null, next: null, version: null, checkedAt: null, stale: false }
+      rests: true, // no SSH process starts before a person does something that needs the server
+      lost: undefined, // why its SSH connection for reading is gone
+      status: { ...kind === 'ssh' ? NOT_CONNECTED : NOT_CHECKED }
     }
     entries.set(id, entry)
     return entry
@@ -88,15 +96,64 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
     const server = servers.get(id, dest)
     const entry = entryOf(server)
     if (!entry.client) {
-      entry.connection ??= connect(server)
+      entry.connection ??= connect(server, linkOf(server, entry))
       const { connection } = entry
-      try { entry.client = (await unless(entry.gone.signal, connection)).client } catch (error) {
+      try {
+        const { client, connected, linked } = await unless(entry.gone.signal, connection)
+        Object.assign(entry, { client, connected, linked })
+      } catch (error) {
         if (entry.connection === connection) entry.connection = undefined
         if (entries.get(id) === entry) throw error
       }
     }
     // The destination or the token can have changed meanwhile.
     return entries.get(id) === entry ? entry.client : clientFor(id, dest)
+  }
+
+  // SSH servers. An operation has a connection of its own, so the one for reading can be lost while the server runs.
+
+  const linkOf = (server, entry) => ({
+    // Whoever asks next hears why there is no connection, and not only that there is none.
+    held() {
+      if (!entry.rests) return
+      const { reason, command } = entry.lost ? failure(server, entry.lost) : entry.status
+      return Object.assign(new OllamaError('resting', reason ?? NOT_CONNECTED.reason), command && { command })
+    },
+    onAnswer(role) {
+      if (role !== 'shared') runs(entry)
+    },
+    onEnd({ how, role, left, error }) {
+      if (entries.get(entry.id) !== entry) return
+      const last = role === 'shared' || !left
+      if (how === 'refused' && last) return setStatus(entry, failure(server, error))
+      const lost = how === 'lost' || how === 'failed'
+      if (lost && last) {
+        entry.lost = error
+        entry.rests = true
+      }
+      if (entry.lost && !left) setStatus(entry, failure(server, entry.lost))
+      else if (lost && role === 'shared') {
+        for (const kind of ['models', 'memory']) entry[kind] = { ...entry[kind], stale: true }
+        changed()
+      } else if (how === 'ended' && !left && follow?.id !== entry.id && ['running', 'not-checked'].includes(entry.status.state)) disconnected(entry)
+    }
+  })
+
+  function runs(entry) {
+    if (['not-connected', 'not-checked'].includes(entry.status.state)) setStatus(entry, { ...NOTHING_KNOWN, state: 'running' })
+  }
+
+  function disconnected(entry) {
+    setStatus(entry, NOT_CONNECTED)
+    entry.status.checkedAt = null
+  }
+
+  // A person did something that needs this server. Gives whether that has to start a connection.
+  function wanted(entry) {
+    const { rests } = entry
+    entry.rests = false
+    entry.lost = undefined
+    return rests
   }
 
   // Reading. An answer counts only while its entry is there and somebody still waits for it.
@@ -136,11 +193,11 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
   function removedModel(id, name) {
     const entry = entries.get(id)
     if (!entry) return
-    const { items, total, size, stale } = entry.models
+    const { items, total, size, stale, note } = entry.models
     const whole = items.length === total
-    const gone = items.find(item => item.is === canonicalName(name))
+    const gone = items.find(item => item.is === canonicalName(name)) ?? (whole ? undefined : {}) // it can be one that was left out
     entry.changed = ++entry.reads
-    if (gone) entry.models = { ...entry.models, items: items.filter(item => item !== gone), total: total - 1, size: size === null || gone.remote ? size : size - gone.size, stale: stale || !whole }
+    if (gone) entry.models = { ...entry.models, items: items.filter(item => item !== gone), total: total - 1, size: size === null || gone.remote ? size : gone.size === undefined ? null : size - gone.size, stale: stale || !whole, note: whole ? note : null }
     changed()
     if (!whole) readAgain('models', id, entry.dest) // one of those that were left out takes its place
   }
@@ -158,9 +215,10 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
         if (!counts(entry, signal) || publish(turn, kind, items) || turn.number > entry.changed) return
       } catch (error) {
         if (!counts(entry, signal)) return
+        if (error.kind === 'resting') return error
         if (turn.number < entry.changed) continue
         if (turn.number > entry[kind].read) {
-          entry[kind] = { ...entry[kind], stale: true, note: error.message.slice(0, MOST_TEXT), read: turn.number }
+          entry[kind] = { ...entry[kind], stale: true, note: inWords(error).slice(0, MOST_TEXT), read: turn.number }
           changed()
         }
         return error
@@ -176,8 +234,9 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
     if (open) background(read(kind, servers.get(id, dest), open.signal))
   }
 
-  function failure(server, { kind, message }) {
+  function failure(server, { kind, message, command = null }) {
     const reason = message.slice(0, MOST_TEXT)
+    if (kind === 'ssh') return { state: 'not-connected', reason, command, version: null, next: 'connect' }
     if (server.kind === LOCAL_ID && kind === 'unreachable') return { state: 'not-running', reason, version: null, next: 'start' }
     if (kind === 'signin' && !server.url?.startsWith('https:')) {
       return { state: 'sign-in', reason: `${reason} A token can only be used with an address that starts with https://.`, version: null, next: 'address' }
@@ -186,8 +245,11 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
   }
 
   function setStatus(entry, status) {
-    entry.status = { ...status, checkedAt: now(), stale: false }
-    if (status.state !== 'running') for (const kind of ['models', 'memory']) entry[kind] = { ...entry[kind], stale: true }
+    entry.status = { command: null, ...status, checkedAt: now(), stale: false }
+    entry.rests = status.state !== 'running' || entry.lost !== undefined
+    if (status.state !== 'running') {
+      for (const kind of ['models', 'memory']) entry[kind] = { ...entry[kind], stale: true }
+    }
     changed()
   }
 
@@ -198,6 +260,7 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
       if (!counts(entry, signal)) return
       status = { state: 'running', reason: null, next: null, version: await client.version({ signal }) }
     } catch (error) {
+      if (TOLD.includes(error.kind)) return
       status = failure(server, error)
     }
     if (!counts(entry, signal)) return
@@ -207,7 +270,7 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
     if (status.state !== 'running') return
     for (const kind of ['memory', 'models']) {
       const error = await read(kind, server, signal)
-      if (!counts(entry, signal)) return
+      if (!counts(entry, signal) || TOLD.includes(error?.kind)) return
       if (AWAY.includes(error?.kind)) return setStatus(entry, failure(server, error))
     }
     if (turns) setStatus(entry, status)
@@ -217,6 +280,10 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
   function examine(server) {
     const entry = entryOf(server)
     if (!entry.visit) {
+      if (server.kind === 'ssh' && !entry.rests && entry.status.state === 'not-connected') {
+        entry.status = { ...NOT_CHECKED } // while it connects
+        changed()
+      }
       const start = entry.visitedAt = Date.now()
       const going = entry.visit = visit(server, entry, open.signal).finally(() => {
         if (entry.visit === going) entry.visit = undefined
@@ -253,17 +320,24 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
   function followSelected() {
     follow?.controller.abort()
     const server = selected()
+    wanted(entryOf(server))
     follow = { id: server.id, controller: new AbortController() }
     background(keepReading(server, follow.controller.signal))
   }
 
   async function check(id) {
     const server = servers.list().find(server => server.id === id)
-    if (open && server) await examine(server)
+    if (!open || !server) return
+    wanted(entryOf(server))
+    await examine(server)
+  }
+
+  // For what a person does with a server. One that has no SSH connection gets it, and is read again.
+  function connectNow(server) {
+    if (server.kind === 'ssh' && wanted(entryOf(server)) && open) background(examine(server))
   }
 
   // The list of servers was written. `moved` has another destination or token now, or is gone.
-  // An SSH host is not contacted because it was saved.
   function sync(moved) {
     if (moved) drop(moved)
     if (open) {
@@ -282,11 +356,17 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
       }
       followSelected()
       for (const server of others(follow.id)) background(examine(server))
+      for (const server of servers.list()) {
+        const entry = entryOf(server)
+        if (server.kind !== 'ssh' || server.id === follow.id) continue
+        if (entry.connected?.()) runs(entry)
+        else if (!entry.lost && !(entry.status.state === 'running' && entry.linked?.())) disconnected(entry)
+      }
       changed()
     } else if (!pages.size && open) {
-      open.abort()
-      follow.controller.abort()
-      open = follow = undefined
+      const stops = [open, follow.controller]
+      open = follow = undefined // first, because it counts when a connection ends by this
+      for (const stop of stops) stop.abort()
       for (const entry of entries.values()) entry.visit = undefined
     }
     for (const fn of listeners.pages) fn()
@@ -303,6 +383,7 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
         if (page.waiting.size > 1) [...page.waiting][0]()
       }, timings.presentMs)
       pages.set(name, page)
+      if (open) connectNow(selected()) // the panel was opened in another window, too
       pagesChanged()
     }
     return new Promise(resolve => {
@@ -385,7 +466,21 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
   }
 
   return {
-    enter, wait, list, clientFor, beginRead, publish, changedModels, removedModel, readAgain, check, sync, changed,
+    enter, wait, list, beginRead, publish, changedModels, removedModel, readAgain, check, sync, changed,
+    // The client of a server, for something that a person does there.
+    async clientFor(id, dest) {
+      connectNow(servers.get(id, dest))
+      return clientFor(id, dest)
+    },
+    connect(id) {
+      const server = servers.list().find(server => server.id === id)
+      if (server) connectNow(server)
+    },
+    // Whether an SSH server has no connection, and gets none before a person needs it.
+    rests(id, dest) {
+      const server = servers.get(id, dest)
+      return server.kind === 'ssh' && entryOf(server).rests
+    },
     models: id => entries.get(id)?.models.items ?? [],
     signal: ended.signal,
     // Aborts when the server is removed or gets another destination or token, and when the worker ends.

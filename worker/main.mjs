@@ -1,6 +1,8 @@
 import { LIMITS, OllamaError, cancelled, createClient, cutText } from './ollama.mjs'
 import { openOperations } from './operations.mjs'
 import { InputError, openServers } from './servers.mjs'
+import { hostSuggestions } from './ssh-command.mjs'
+import { createSshConnection } from './ssh.mjs'
 import { TIMINGS, createState, unless } from './state.mjs'
 import { createStatus } from './status.mjs'
 import { createTlsAgent } from './trust.mjs'
@@ -30,7 +32,7 @@ function cutDetails({ capabilities, ...details }) {
   return { details: shown, cut: [...cut] }
 }
 
-export async function start(orca, { now, connect, tlsAgent = createTlsAgent, timings = TIMINGS, limits = LIMITS, localUrl, runOrca } = {}) {
+export async function start(orca, { now, connect, tlsAgent = createTlsAgent, timings = TIMINGS, limits = LIMITS, localUrl, runOrca, ssh: { home, ...ssh } = {} } = {}) {
   const report = error => {
     try { orca.log(error.stack) } catch {}
   }
@@ -47,7 +49,7 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
       }
     } catch (error) {
       if (!error.kind && !(error instanceof InputError)) report(error)
-      answer = { ok: false, error: { field: error.field ?? null, kind: error.kind ?? (error.field ? 'input' : 'failed'), message: error.message.slice(0, 2000) } }
+      answer = { ok: false, error: { field: error.field ?? null, kind: error.kind ?? (error.field ? 'input' : 'failed'), message: error.message.slice(0, 2000), ...error.command && { command: error.command } } }
     }
     return answer
   })
@@ -61,12 +63,17 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
     protection: async () => (await unless(AbortSignal.timeout(limits.checkMs), orca.host.call('secrets.protection', {}))).status
   })
 
-  function open(server, token) {
+  function open(server, token, link) {
+    if (server.kind === 'ssh') {
+      const { agent, ...about } = createSshConnection({ server, ...ssh, ...link })
+      const client = createClient({ base: `http://127.0.0.1:${server.port}`, agent, limits: { ...limits, checkMs: limits.sshMs } })
+      return { client, ...about, close: client.close }
+    }
     const client = createClient({ base: server.url, token, limits, agent: server.url.startsWith('https:') ? () => tlsAgent() : undefined })
     return { client, close: client.close }
   }
   const noKeyStore = () => new OllamaError('timeout', 'This computer’s key store did not answer in time.')
-  connect ??= async server => open(server, await unless(AbortSignal.timeout(limits.checkMs), servers.tokenFor(server.id, server.url), noKeyStore))
+  connect ??= async (server, link) => open(server, server.url && await unless(AbortSignal.timeout(limits.checkMs), servers.tokenFor(server.id, server.url), noKeyStore), link)
   const state = createState({ servers, connect, now, timings, problem: () => [servers.problem(), operations.problem()].filter(Boolean).join(' ') || null, onError: report })
   const operations = await openOperations({ storage: orca.storage, servers, state, now, onError: report })
 
@@ -80,7 +87,12 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
   handle('present', async ({ page }, { signal }) => { await state.enter(page, signal) })
   handle('state', ({ worker, since }, { signal }) => state.wait(worker, since, signal))
   handle('list', ({ kind, serverId, dest, version, from }) => state.list(kind, serverId, dest, version, from))
-  handle('select', ({ serverId, dest }) => servers.select(serverId, dest))
+  handle('select', async ({ serverId, dest }) => {
+    await servers.select(serverId, dest)
+    state.connect(serverId) // also when it was selected already
+  })
+  handle('connect', at => during(at, () => state.check(at.serverId)))
+  handle('ssh.hosts', async () => ({ hosts: await hostSuggestions({ home }) }))
   handle('refresh', at => during(at, () => state.refresh(at.serverId, at.dest)))
   handle('server.test', (form, { signal }) => {
     const at = { serverId: form.id, dest: form.dest }
@@ -88,7 +100,7 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
     const test = async () => {
       const gone = form.id ? state.gone(form.id, form.dest) : state.signal
       const { server, token, same } = await unless(gone, servers.trial(form))
-      if (same) return ask(await unless(gone, state.clientFor(form.id, form.dest)))
+      if (same && !state.rests(form.id, form.dest)) return ask(await unless(gone, state.clientFor(form.id, form.dest)))
       if (gone.aborted) throw cancelled()
       const { client, close } = open(server, token)
       gone.addEventListener('abort', close)
@@ -99,7 +111,11 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
     }
     return form.id ? during(at, test) : test()
   })
-  handle('server.save', form => servers.save(form))
+  handle('server.save', async form => {
+    const saved = await servers.save(form)
+    state.connect(saved.id)
+    return saved
+  })
   handle('server.remove', ({ serverId, dest }) => servers.remove(serverId, dest))
   handle('model.show', (input, { signal }) => withServer(input, async client => {
     try { return cutDetails(await client.show(input.model, { signal })) } catch (error) {

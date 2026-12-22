@@ -12,14 +12,18 @@ import { createTlsAgent } from '../worker/trust.mjs'
 import { makeAuthority } from './certificates.mjs'
 import { startOllama } from './fake-ollama.mjs'
 import { fakeOrca } from './fake-orca.mjs'
+import { NO_SSH } from './fake-ssh.mjs'
 
 export const TOKEN = 'Secret-Token-123'
 const folder = mkdtempSync(join(tmpdir(), 'ollama-manager-worker-'))
 after(() => rmSync(folder, { recursive: true, force: true }))
-export const authority = makeAuthority()
-const bundle = join(folder, 'bundle.crt')
-writeFileSync(bundle, authority.cert)
-export const tlsAgent = () => createTlsAgent({ platform: 'linux', bundles: [bundle] })
+let made // only for tests that use https, because it needs `openssl`
+export const authority = { issue: names => (made ??= makeAuthority()).issue(names) }
+export function tlsAgent() {
+  const bundle = join(folder, 'bundle.crt')
+  writeFileSync(bundle, (made ??= makeAuthority()).cert)
+  return createTlsAgent({ platform: 'linux', bundles: [bundle] })
+}
 
 // The times of the plugin, a hundred times faster: a second takes 10 ms here.
 export const FAST = { presentMs: 500, stateMs: 250, gapMs: 3, memoryMs: 50, checkMs: 300, startMs: 100, barMs: 600 }
@@ -35,7 +39,7 @@ export async function until(check, what = 'waited 3 s in vain') {
 }
 
 // A page as the panel is one: two requests say that it is there, and it has no timer.
-function openPage(orca, name = randomUUID()) {
+export function openPage(orca, name = randomUUID()) {
   const stop = new AbortController()
   const errors = []
   const keep = async () => {
@@ -82,7 +86,7 @@ function openPage(orca, name = randomUUID()) {
 
 export async function setup(t, { local = {}, orca = fakeOrca(), page = true, ...deps } = {}) {
   const ollama = await startOllama(local)
-  const worker = await start(orca, { timings: FAST, localUrl: ollama.url, tlsAgent, runOrca: async () => { throw new Error('no Orca here') }, ...deps }).catch(async error => {
+  const worker = await start(orca, { ssh: NO_SSH, timings: FAST, localUrl: ollama.url, tlsAgent, runOrca: async () => { throw new Error('no Orca here') }, ...deps }).catch(async error => {
     await ollama.close()
     throw error
   })

@@ -59,20 +59,23 @@ function quoted(value, platform) {
 
 // The arguments of the one connection to the Ollama port of an SSH server. `ssh -G` tells first what they
 // amount to together with the person's configuration, so nothing connects under looser rules.
-export async function sshArguments({ server, program = sshProgram(), configFile, platform = process.platform, run = ask, signal = AbortSignal.timeout(ASK_MS) }) {
+export async function sshArguments({ server, program = sshProgram(), configFile, platform = process.platform, run = ask, signal = new AbortController().signal }) {
+  const limit = AbortSignal.any([signal, AbortSignal.timeout(ASK_MS)])
   const host = { host: server.sshHost, user: server.sshUser, port: server.sshPort }
   const ollama = `127.0.0.1:${server.port}`
   const line = ({ host, user, port }, options, target) => [
     ...configFile ? ['-F', configFile] : [], ...options.flatMap(option => ['-o', option]), '-W', target,
     ...user ? ['-l', user] : [], ...port ? ['-p', String(port)] : [], '--', host
   ]
-  const effective = async args => new Map(lines(await run(program, ['-G', ...args], signal)).map(text => {
+  const effective = async args => new Map(lines(await run(program, ['-G', ...args], limit)).map(text => {
     const [, key, value] = /^(\S+)\s*(.*)$/.exec(text)
     return [key, value]
   }))
 
-  // A condition in the configuration can bring a jump host in later. Next to a proxy command the option would replace that.
-  const noJump = config => config.has('proxycommand') ? [] : ['ProxyJump=none']
+  // A condition in the configuration can change between the last look and the start, and bring a jump host in. So the way
+  // there is named, too, except where naming a proxy command changes more: `ssh` completes the host's name differently then.
+  const completes = config => ['yes', 'true'].includes(config.get('canonicalizehostname'))
+  const way = config => !config.has('proxycommand') ? ['ProxyJump=none'] : completes(config) ? [] : [`ProxyCommand=${config.get('proxycommand')}`]
 
   const first = await effective(line(host, STRICT, ollama))
   const strict = [...STRICT, ...WHERE_KNOWN.filter(option => first.has(optionName(option).toLowerCase()))]
@@ -86,11 +89,12 @@ export async function sshArguments({ server, program = sshProgram(), configFile,
     check(strict, config, hop.host)
     // `ssh` would start the jump host's process without these options, so the plugin writes that command itself.
     const target = '[%h]:%p'
-    const command = [program, ...line(hop, [...strict, ...noJump(config)], target)].map(part => part === target ? `"${part}"` : quoted(part, platform)).join(' ')
+    const known = way(config).filter(option => !READ_IN_QUOTES(platform).test(option)) // a command with quotes of its own stays in the configuration
+    const command = [program, ...line(hop, [...strict, ...known], target)].map(part => part === target ? `"${part}"` : quoted(part, platform)).join(' ')
     own.push(`ProxyCommand=${command}`, 'ProxyUseFdpass=no')
     // With a proxy command `ssh` completes the host's name only when it is told to do so always.
-    if (['yes', 'true'].includes(first.get('canonicalizehostname'))) own.push('CanonicalizeHostname=always')
-  } else own.push(...noJump(first))
+    if (completes(first)) own.push('CanonicalizeHostname=always')
+  } else own.push(...way(first))
   const args = line(host, own, ollama)
   const last = await effective(args)
   check(own, last, host.host)
@@ -126,7 +130,8 @@ export function explain(stderr, { host, hop, port }, platform = process.platform
   if (unreachable) return show(`${name} could not reach ${host.host}: ${unreachable[1]}.`)
   const away = /^ssh: (?:connect to host .* port \d+|Could not resolve hostname [^:]*): (.*)$/m.exec(text)
   if (away) return show(`${name} could not be reached: ${away[1]}.`)
-  if (/^kex_exchange_identification/m.test(text)) return show(`${name} ended the connection before the login.`)
+  // Behind a jump host the host's process can say this, too, but it names no address.
+  if (/^kex_exchange_identification/m.test(text) && (!hop || /^Connection (?:closed|reset) by /m.test(text))) return show(`${name} ended the connection before the login.`)
 
   // Here the text does not tell which of the two it was, and it can hold a greeting of the jump host.
   const both = `${host.host}${hop ? ` through ${hop.host}` : ''}`

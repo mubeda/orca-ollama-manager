@@ -1,5 +1,5 @@
 // Plays `ssh`. As a module it makes a program of that name; run by that program, it is the program.
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -7,6 +7,9 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const OWN = fileURLToPath(import.meta.url)
+
+// For every other test, so that none uses the person's own client and configuration.
+export const NO_SSH = { program: join(tmpdir(), 'no ssh here', 'ssh'), home: join(tmpdir(), 'no ssh here') }
 
 // What OpenSSH writes. `@` stands for the host it is about.
 export const TEXTS = {
@@ -21,7 +24,9 @@ const THROUGH_JUMP = 'Connection closed by UNKNOWN port 65535'
 export const says = (kind, host, jump) => [...TEXTS[kind], ...jump ? [THROUGH_JUMP] : []].join('\r\n').replace(/@@|@/g, sign => sign === '@@' ? '@' : host)
 
 // `settings.hosts[name]` holds what `-G` prints for that host (`config`), what no option can change
-// (`fixed`), how long that takes (`slow`), and with which text a connection is refused (`refuse`).
+// (`fixed`), how long that takes (`slow`), and with which text a connection is refused (`refuse`, and by
+// the jump host with `there`). With `helper` it starts a process, as `ssh` does for a jump host,
+// and with `mute` it never comes to the port. `pidAt` gives the process whose connection there comes from a port.
 export function fakeSsh(settings = {}) {
   const folder = mkdtempSync(join(tmpdir(), 'ollama fake ssh '))
   const set = next => writeFileSync(join(folder, 'settings.json'), JSON.stringify(next))
@@ -30,6 +35,7 @@ export function fakeSsh(settings = {}) {
   return {
     folder, set, program: process.platform === 'win32' ? windowsProgram(folder) : shellProgram(folder),
     runs: () => readFileSync(join(folder, 'log'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)),
+    pidAt: port => Number(readFileSync(join(folder, `port ${port}`), 'utf8')),
     remove: () => rmSync(folder, { recursive: true, force: true, maxRetries: 20 })
   }
 }
@@ -69,10 +75,11 @@ function play([folder, ...args]) {
     if (args[i] === '-F') i++
   }
   const host = args.at(-1)
-  const { config, fixed, slow = 0, refuse } = hosts[host] ?? {}
+  const { config, fixed, slow = 0, refuse, there, helper, mute } = hosts[host] ?? {}
   // A process that leads its own group has no controlling terminal: only a new session gives it that here.
-  const group = process.platform === 'win32' ? undefined : Number(execFileSync('ps', ['-o', 'pgid=', '-p', String(process.pid)]))
-  appendFileSync(join(folder, 'log'), `${JSON.stringify({ args, pid: process.pid, ownSession: group === process.pid, askpass: process.env.SSH_ASKPASS_REQUIRE })}\n`)
+  const group = query || process.platform === 'win32' ? undefined : Number(execFileSync('ps', ['-o', 'pgid=', '-p', String(process.pid)]))
+  const helps = helper && !query ? spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 'ignore', 'inherit'] }).pid : undefined
+  appendFileSync(join(folder, 'log'), `${JSON.stringify({ args, query, pid: process.pid, helps, ownSession: group === process.pid, askpass: process.env.SSH_ASKPASS_REQUIRE })}\n`)
 
   if (query) {
     const all = { hostname: host, port: port ?? '22', user: user ?? 'me', ...config, ...Object.fromEntries(options), ...fixed }
@@ -80,11 +87,12 @@ function play([folder, ...args]) {
     setTimeout(() => { for (const [key, value] of Object.entries(all)) if (value !== 'none') console.log(`${key} ${value}`) }, slow)
     return
   }
-  const end = kind => { process.stderr.write(`${says(kind, host, false)}\r\n`); process.exitCode = 255 }
+  const end = kind => process.stderr.write(`${says(kind, there ?? host, Boolean(there))}\r\n`, () => process.exit(255))
   if (refuse) return end(refuse)
-  const socket = connect(Number(target.slice(target.lastIndexOf(':') + 1)), '127.0.0.1')
-  socket.on('error', () => { end('refused'); process.exit() })
-  socket.on('close', () => process.exit())
+  if (mute) return process.stdin.resume().on('end', () => process.exit(0))
+  const socket = connect(Number(target.slice(target.lastIndexOf(':') + 1)), '127.0.0.1', () => writeFileSync(join(folder, `port ${socket.localPort}`), String(process.pid)))
+  socket.on('error', () => end('refused'))
+  socket.on('close', () => process.exit(0))
   process.stdin.pipe(socket).pipe(process.stdout)
 }
 

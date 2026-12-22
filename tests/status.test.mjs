@@ -199,6 +199,29 @@ test('what Orca did not take is told after the next start', async t => {
   await until(() => last.notifications.length === 1)
 })
 
+test('a download that ended while the setting was read is not told as interrupted', async t => {
+  const orca = kept(record(1))
+  const setting = Promise.withResolvers()
+  const { get } = orca.settings
+  let asked
+  orca.settings.get = async key => {
+    asked = true
+    await setting.promise
+    return get(key)
+  }
+  const { worker, open } = await setup(t, { orca, page: false, local: { behavior: { pull: DONE } } })
+  await until(() => asked)
+  const page = open()
+  await until(() => worker.state.pages())
+  assert.ok((await page.ask('operation.resume', { id: orca.data.storage.get('operations').operations[0].id })).ok)
+  await until(() => !worker.operations.running())
+  page.close()
+  await until(() => !worker.state.pages())
+  setting.resolve()
+  await wait(50)
+  assert.ok(!orca.notifications.some(({ body }) => /interrupted/.test(body)))
+})
+
 test('with notifications off, what was interrupted counts as told', async t => {
   const orca = kept(record(1))
   orca.data.settings.set('notifyWhenPullEnds', false)
@@ -296,6 +319,39 @@ test('updates of the item follow one another, so an older one never comes last',
   await until(() => orca.statusBar.some(({ text }) => text === '1') && bar(orca).text === '')
   await wait(100)
   assert.deepEqual([most, bar(orca).text], [1, ''])
+})
+
+test('an update that Orca takes too late does not stay over a newer one', async t => {
+  const orca = fakeOrca()
+  const { call } = orca.host
+  const held = Promise.withResolvers()
+  let first = true
+  orca.host.call = async (method, params) => {
+    if (params?.text === '1' && first) {
+      first = false
+      await held.promise
+    }
+    return call(method, params)
+  }
+  const { worker } = await setup(t, { orca, page: false, timings: { ...FAST, barMs: 300 }, local: { behavior: { pull: RUNS } } })
+  const { id } = await pull(worker)
+  await until(() => !first)
+  worker.operations.cancel(id)
+  const { length } = orca.statusBar
+  await until(() => orca.statusBar.length > length)
+  held.resolve()
+  await until(() => orca.statusBar.some(({ text }) => text === '1'))
+  await wait(50) // sooner than it is sent again anyway
+  assert.equal(bar(orca).text, '')
+})
+
+test('an Orca that does not answer logs nothing once the worker ended', async t => {
+  const orca = fakeOrca()
+  orca.host.call = () => new Promise(() => {})
+  const { worker } = await setup(t, { orca, page: false, timings: { ...FAST, barMs: 100 } })
+  await worker.close()
+  await wait(200)
+  assert.ok(!orca.log.lines.some(line => /status bar/.test(line)))
 })
 
 test('an Orca without a window has no status bar, and one that does not answer stops nothing', async t => {

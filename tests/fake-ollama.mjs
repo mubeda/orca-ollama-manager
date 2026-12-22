@@ -1,7 +1,8 @@
 // A stand-in for an Ollama server. `behavior['/api/tags']`, or `behavior['*']`, changes how a path
 // answers: { silent }, { endless }, { redirect }, { status, body }, { text }, { delay }, { until: a promise }.
 // `behavior.pull` is the script of a pull, or gives it for a model: an object is a line, a string is sent as it is, a number
-// waits, and 'close' ends the connection.
+// waits, as a promise does, and 'close' ends the connection. With `{ close }` it ends after the answer, with `{ drop }`
+// before one and with `{ half }` within one. `once` is for one request.
 import http from 'node:http'
 import https from 'node:https'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -21,7 +22,7 @@ export async function startOllama({ version = '0.40.25', models = [], tls, token
   const requests = []
   const sockets = new Set()
   const loaded = []
-  const stats = { connections: 0, active: 0, most: 0 }
+  const stats = { connections: 0, open: 0, active: 0, most: 0 }
 
   const answer = async (request, response, body) => {
     const path = new URL(request.url, 'http://host').pathname
@@ -33,6 +34,10 @@ export async function startOllama({ version = '0.40.25', models = [], tls, token
     }
     if (rule.delay) await wait(rule.delay)
     await rule.until
+    if (rule.once) delete behavior[api]
+    if (rule.close) response.setHeader('connection', 'close')
+    if (rule.drop) return request.socket.destroy()
+    if (rule.half) return response.writeHead(200, { 'content-length': 100 }).write('{', () => request.socket.destroy())
     if (rule.silent) return
     if (rule.endless) {
       response.writeHead(200, { 'content-type': 'application/json' })
@@ -79,7 +84,8 @@ export async function startOllama({ version = '0.40.25', models = [], tls, token
       for (const step of script ?? [{ status: 'pulling manifest' }, { status: 'success' }]) {
         if (response.destroyed) return
         if (step === 'close') return request.socket.destroy()
-        if (typeof step === 'number') await wait(step, undefined, { ref: false })
+        if (step instanceof Promise) await step
+        else if (typeof step === 'number') await wait(step, undefined, { ref: false })
         else {
           if (step.status === 'success' && !find()) models.push(model(body.model))
           await new Promise(resolve => response.write(typeof step === 'string' ? step : `${JSON.stringify(step)}\n`, resolve))
@@ -107,10 +113,12 @@ export async function startOllama({ version = '0.40.25', models = [], tls, token
   server.on(tls ? 'secureConnection' : 'connection', () => stats.connections++)
   server.on('connection', socket => {
     sockets.add(socket)
+    stats.open = Math.max(stats.open, sockets.size)
     socket.on('error', () => {})
     socket.on('close', () => sockets.delete(socket))
   })
   server.on('tlsClientError', () => {})
+  server.keepAliveTimeout = 0 // Ollama closes no idle connection
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const { port } = server.address()
   return {

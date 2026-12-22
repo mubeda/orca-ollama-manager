@@ -893,6 +893,32 @@ test('a deleted model leaves a list that is not whole at once, also when the lis
   assert.ok(!(await page.list('models')).some(({ name }) => name === 'm0'))
 })
 
+test('until a list that is not whole is read again, it says nothing that a deletion made wrong', async t => {
+  for (const moved of [false, true]) { // it can be one of those that are left out by now
+    const { page, ollama } = await setup(t, { local: { models: Array.from({ length: 2001 }, (_, i) => model(`m${i}`)) }, timings: SLOW })
+    await shown(page, 2000)
+    const held = Promise.withResolvers(), late = Promise.withResolvers()
+    t.after(late.resolve)
+    ollama.behavior['/api/delete'] = { until: held.promise }
+    if (moved) await page.ask('refresh', { serverId: 'local', dest: 'local', ...ollama.models.push(ollama.models.shift()) && {} })
+    const deleted = change(page, 'm0', 'delete', { digest: digest('m0') })
+    await until(() => deletions(ollama).length)
+    ollama.behavior['/api/tags'] = { until: late.promise }
+    held.resolve()
+    assert.ok((await deleted).ok)
+    const { count, total, stale, note } = (await page.state()).lists.models
+    assert.deepEqual([count, total, stale, note], [moved ? 2000 : 1999, 2000, true, null])
+  }
+})
+
+test('the size of a list from which the last model is deleted is known', async t => {
+  const { page } = await setup(t, { local: { models: [model('one')] }, timings: SLOW })
+  await shown(page, 1)
+  assert.ok((await change(page, 'one', 'delete', { digest: digest('one') })).ok)
+  const { total, size, stale } = (await page.state()).lists.models
+  assert.deepEqual([total, size, stale], [0, 0, false])
+})
+
 test('a deletion that had to wait shows what it found, also when it refuses', async t => {
   const { page, ollama } = await setup(t, { local: { models: [model('one'), model('two')] }, timings: SLOW })
   await shown(page, 2)

@@ -52,7 +52,10 @@ export function createStatus({ orca, state, operations, timings, runOrca = orcaR
     }
   }
 
-  const NO_ANSWER = () => new Error('Orca did not take the status bar item in time.')
+  const again = () => {
+    sent = undefined
+    show()
+  }
 
   // One after another, so that an older one never comes last. One that failed is sent again with the next change, or after a while.
   async function show() {
@@ -63,25 +66,31 @@ export function createStatus({ orca, state, operations, timings, runOrca = orcaR
       const text = JSON.stringify(next)
       if (text === sent) break
       try {
-        await unless(AbortSignal.timeout(timings.barMs), orca.host.call('statusBar.update', next), NO_ANSWER)
+        const call = orca.host.call('statusBar.update', next)
+        await unless(AbortSignal.timeout(timings.barMs), call, () => {
+          call.then(again, () => {}) // when it is done after all, it can have replaced a newer one
+          return new Error('Orca did not take the status bar item in time.')
+        })
         sent = text
       } catch (error) {
         sent = undefined
-        onError(error)
+        if (!closed) onError(error)
         if (JSON.stringify(item()) === text) break
       }
     }
     sending = false
   }
 
-  // For what no panel shows. Gives whether there is nothing left to tell.
-  async function notify(title, body) {
+  // For what no panel shows. `text` gives the title and the body, or nothing when it is out of date by then.
+  // Gives whether there is nothing left to tell.
+  async function notify(text) {
     const quiet = () => closed || state.pages() > 0
     try {
       if (quiet()) return false
       const wanted = await orca.settings.get('notifyWhenPullEnds') !== false
       if (quiet()) return false
-      if (wanted) await orca.host.call('notifications.show', { title, body: body.slice(0, 500) })
+      const [title, body] = text() ?? []
+      if (wanted && title) await orca.host.call('notifications.show', { title, body: body.slice(0, 500) })
       return true
     } catch (error) {
       onError(error)
@@ -118,21 +127,24 @@ export function createStatus({ orca, state, operations, timings, runOrca = orcaR
   })
 
   // Orca can lose the item when its window is loaded again.
-  const again = setInterval(() => { sent = undefined; show() }, timings.barMs)
+  const repeat = setInterval(again, timings.barMs)
 
   // Orca draws a panel that was open only after the worker runs.
   const telling = setTimeout(async () => {
-    const lost = operations.untold()
-    if (!lost.length) return
-    const [{ model, serverName }] = lost
-    const told = await notify(manifest.name, lost.length > 1
-      ? `${lost.length} downloads were interrupted. Open the panel to resume them.`
-      : `${model.slice(0, 150)} on ${serverName.slice(0, 100)} was interrupted. Open the panel to resume it.`)
+    if (!operations.untold().length) return
+    const told = await notify(() => {
+      const lost = operations.untold()
+      if (!lost.length) return
+      const [{ model, serverName }] = lost
+      return [manifest.name, lost.length > 1
+        ? `${lost.length} downloads were interrupted. Open the panel to resume them.`
+        : `${model.slice(0, 150)} on ${serverName.slice(0, 100)} was interrupted. Open the panel to resume it.`]
+    })
     if (told) operations.told()
   }, timings.startMs)
 
   operations.onEnded(({ model, serverName, state: end, result, reason }) => {
-    if (end !== 'cancelled') notify(`${model.slice(0, 150)}: ${RESULTS[result] ?? ENDS[end]}`, `On ${serverName.slice(0, 100)}. ${reason ?? ''}`.trim())
+    if (end !== 'cancelled') notify(() => [`${model.slice(0, 150)}: ${RESULTS[result] ?? ENDS[end]}`, `On ${serverName.slice(0, 100)}. ${reason ?? ''}`.trim()])
   })
   state.onChange(show)
   state.onPages(() => {
@@ -147,7 +159,7 @@ export function createStatus({ orca, state, operations, timings, runOrca = orcaR
   return {
     close() {
       closed = true
-      clearInterval(again)
+      clearInterval(repeat)
       clearTimeout(telling)
     }
   }

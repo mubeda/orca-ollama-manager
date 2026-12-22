@@ -1,0 +1,800 @@
+import assert from 'node:assert/strict'
+import { execFileSync, fork } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import http from 'node:http'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { setTimeout as wait } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { LIMITS, OllamaError } from '../worker/ollama.mjs'
+import { createSshConnection } from '../worker/ssh.mjs'
+import { sshProgram } from '../worker/ssh-command.mjs'
+import { model } from './fake-ollama.mjs'
+import { fakeSsh } from './fake-ssh.mjs'
+import { FAST, add, another, paths, setup } from './plugin.mjs'
+import { at, configuration, startSshd } from './sshd.mjs'
+
+const WINDOWS = process.platform === 'win32'
+const RUNS = [{ status: 'pulling' }, 60_000]
+const SILENT = { silent: true }
+const LOOKS = 500 // in this time the plugin's timers look for work more than once
+
+async function soon(check, what = 'waited 15 s in vain', ms = 15_000) {
+  for (const end = Date.now() + ms; Date.now() < end; await wait(10)) {
+    const value = await check()
+    if (value) return value
+  }
+  assert.fail(what)
+}
+
+const lives = pid => { try { return process.kill(pid, 0) } catch { return false } }
+const end = pid => { try { process.kill(pid, 'SIGKILL') } catch {} }
+
+function processes() {
+  if (WINDOWS) {
+    return JSON.parse(execFileSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress'], { encoding: 'utf8', maxBuffer: 1e8 }))
+      .map(({ ProcessId, ParentProcessId, CommandLine }) => ({ pid: ProcessId, parent: ParentProcessId, line: CommandLine ?? '' }))
+  }
+  return execFileSync('ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8', maxBuffer: 1e8 }).split('\n').filter(Boolean)
+    .map(text => /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(text)).map(([, pid, parent, line]) => ({ pid: Number(pid), parent: Number(parent), line }))
+}
+const below = (pid, all = processes()) => all.filter(({ parent }) => parent === pid).flatMap(one => [one.pid, ...below(one.pid, all)])
+
+function listening(pids) {
+  const lines = (...command) => { try { return execFileSync(...command, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split(/\r?\n/).filter(Boolean) } catch { return [] } }
+  if (WINDOWS) return lines('netstat', ['-ano', '-p', 'TCP']).filter(line => /LISTENING/.test(line) && pids.includes(Number(line.trim().split(/\s+/).at(-1))))
+  if (process.platform === 'linux') return lines('ss', ['-Hltnp']).filter(line => pids.some(pid => line.includes(`pid=${pid},`)))
+  return lines('lsof', ['-nP', '-a', '-iTCP', '-sTCP:LISTEN', '-p', pids.join()]).slice(1)
+}
+
+// The client: the stand-in, or the real one with an sshd of the test, where the host is behind a jump host.
+
+function standIn({ hosts }) {
+  const ssh = fakeSsh({ hosts: { 'gpu-box': { helper: true }, ...hosts } })
+  const runs = () => ssh.runs().filter(({ query }) => !query)
+  return {
+    ssh: { program: ssh.program, home: ssh.folder }, all: ssh.runs, runs, remove: ssh.remove, pidAt: ssh.pidAt,
+    alive: () => runs().flatMap(({ pid, helps }) => [pid, helps]).filter(pid => pid && lives(pid))
+  }
+}
+
+const sshd = await startSshd()
+test.after(() => sshd?.close())
+
+function folder(t) {
+  const path = mkdtempSync(join(tmpdir(), 'ollama ssh '))
+  t.after(() => rmSync(path, { recursive: true, force: true }))
+  return path
+}
+
+const hosts = () => ({ 'Host hop': at(sshd), 'Host gpu-box': at(sshd, { ProxyJump: 'hop' }) })
+
+function realClient() {
+  const path = mkdtempSync(join(tmpdir(), 'ollama ssh '))
+  const configFile = configuration(join(path, 'config'), hosts())
+  return {
+    ssh: { configFile, home: path }, remove: () => rmSync(path, { recursive: true, force: true }),
+    alive: () => processes().filter(({ line }) => line.includes(configFile)).map(({ pid }) => pid)
+  }
+}
+
+function each(name, run) {
+  test(name, t => run(t, standIn))
+  if (sshd) test(`${name}, with the real client`, t => run(t, realClient))
+  else test(`${name}, with the real client (not executed: no sshd on this system)`, { skip: true })
+}
+
+const reached = async (page, { serverId }, state) => soon(async () => {
+  const found = await page.server(() => true, serverId)
+  return found.state === state && found
+}, `the server never became ${state}`)
+const operations = async page => (await page.list('operations')).map(({ kind, model, state, reason, result, resumable }) => ({ kind, model, state, reason, result, resumable }))
+const ended = (page, model) => soon(async () => (await operations(page)).find(op => op.model === model && op.state !== 'running'))
+const heads = async page => (await page.state()).lists
+
+// An SSH server that was added, selected and has answered, unless `state` says what else becomes of it.
+async function behind(t, { client = standIn, hosts, far = {}, port, idleMs, state = 'running', ...options } = {}) {
+  const ollama = await another(t, far)
+  const { ssh, remove, ...about } = client({ hosts })
+  const made = await setup(t, { ssh: { ...ssh, idleMs }, ...options })
+  t.after(remove)
+  const { page } = made
+  const { id: serverId, dest } = await add(page, { kind: 'ssh', host: 'gpu-box', port: String(port ?? ollama.port) })
+  const here = { serverId, dest }
+  assert.ok((await page.ask('select', here)).ok)
+  const server = await reached(page, here, state)
+  if (state === 'running') await soon(async () => { const { models, memory } = await heads(page); return !models.stale && models.readAt && memory.readAt })
+  return { ...made, ...about, far: ollama, here, server, endOf: path => end(about.pidAt(ollama.requests.findLast(request => request.path === path).port)), ask: async (name, more) => {
+    const answer = await page.ask(name, { ...here, ...more })
+    assert.ok(answer.ok, JSON.stringify(answer.error))
+    return answer
+  } }
+}
+
+// Connections
+
+each('an Ollama that listens on its own machine only gives its models, and ten requests use one connection', async (t, client) => {
+  const { page, far, server } = await behind(t, { client, far: { models: [model('gemma3')] } })
+  assert.deepEqual([server.address, server.installed], ['gpu-box', 1])
+  assert.deepEqual((await page.list('models')).map(({ name }) => name), ['gemma3'])
+  await soon(() => far.requests.length >= 10)
+  assert.equal(far.stats.connections, 1)
+})
+
+each('a pull and a load have a connection each, and all end with the worker within 2 s', async (t, client) => {
+  const { worker, far, ask, alive } = await behind(t, { client, far: { models: [model('one')], behavior: { pull: RUNS, '/api/generate': SILENT } } })
+  await ask('model.pull', { model: 'new' })
+  await ask('model.load', { model: 'one', keepAlive: null })
+  await soon(() => paths(far, '/api/pull') && paths(far, '/api/generate'))
+  assert.equal(far.stats.connections, 3)
+  assert.ok(alive().length >= 3)
+  const start = Date.now()
+  await worker.close()
+  await soon(() => !alive().length)
+  assert.ok(Date.now() - start < 2000)
+})
+
+test('every process leads a session of its own, without a terminal and without a way to ask', async t => {
+  const { all, runs } = await behind(t)
+  assert.ok(all().every(({ askpass }) => askpass === 'never'))
+  if (!WINDOWS) assert.ok(runs().every(({ ownSession }) => ownSession))
+})
+
+each('an unused connection ends after its time, with all that it started, and is not reported as lost', async (t, client) => {
+  const { page, worker, far, ask, alive } = await behind(t, { client, idleMs: 300, far: { behavior: { pull: RUNS } } })
+  const { id } = await ask('model.pull', { model: 'new' })
+  await soon(() => paths(far, '/api/pull'))
+  page.close()
+  await soon(() => far.sockets.size === 1)
+  await wait(LOOKS)
+  assert.equal(far.sockets.size, 1, 'the pull still uses its own')
+  worker.operations.cancel(id)
+  await soon(() => !alive().length && !far.sockets.size)
+  const { length } = far.requests
+  await wait(LOOKS)
+  assert.deepEqual([far.requests.length, alive().length], [length, 0])
+  const { state, reason, checkedAt } = worker.state.selected()
+  assert.deepEqual([state, checkedAt], ['not-connected', null])
+  assert.doesNotMatch(reason, /lost/)
+})
+
+test('a worker that ends while the client is asked leaves nothing behind', async t => {
+  const far = await another(t)
+  const { ssh, all, remove } = standIn({ hosts: { 'gpu-box': { slow: 20_000 } } })
+  const { page, worker } = await setup(t, { ssh })
+  t.after(() => {
+    for (const { pid } of all()) end(pid)
+    remove()
+  })
+  await add(page, { kind: 'ssh', host: 'gpu-box', port: String(far.port) })
+  await soon(() => all().length)
+  const start = Date.now()
+  await worker.close()
+  // On Windows the stand-in is two processes, and only the first is what the plugin started.
+  await soon(() => WINDOWS ? !processes().some(({ line }) => line.includes(ssh.program)) : all().every(({ pid }) => !lives(pid)))
+  assert.ok(Date.now() - start < (WINDOWS ? 6000 : 2000)) // where it takes a while to look
+})
+
+test('what a lost connection had started ends with it', async t => {
+  const { page, here, runs } = await behind(t)
+  const [{ pid, helps }] = runs()
+  // On Windows the stand-in is two processes, and the first is the one that the plugin started.
+  end(WINDOWS ? processes().find(one => one.pid === pid).parent : pid)
+  await reached(page, here, 'not-connected')
+  await soon(() => !lives(pid) && !lives(helps))
+})
+
+// The connection alone, without the plugin around it
+
+async function alone(t, { hosts, ...options } = {}) {
+  const far = await another(t)
+  const { ssh, remove, ...about } = standIn({ hosts })
+  t.after(remove)
+  const connection = createSshConnection({ server: { sshHost: 'gpu-box', port: far.port }, program: ssh.program, ...options })
+  const get = path => http.get({ agent: connection.agent('own'), path, cancel: new AbortController().signal }).on('error', () => {})
+  return { far, get, ...connection, ...about }
+}
+
+test('what was still in the pipe of an ended connection says nothing', async t => {
+  const answers = [], held = Promise.withResolvers()
+  const { far, get, linked } = await alone(t, { onAnswer: role => answers.push(role) })
+  far.behavior['/api/ps'] = { until: held.promise }
+  const request = get('/api/ps')
+  await soon(() => paths(far, '/api/ps'))
+  held.resolve()
+  await new Promise(setImmediate)
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300) // the answer arrives while nobody looks
+  request.destroy()
+  await wait(200)
+  assert.deepEqual([answers, linked()], [[], false])
+})
+
+test('no process starts when the last connection is lost while the client is asked', async t => {
+  let reason
+  const { get, all, runs } = await alone(t, { hosts: { 'gpu-box': { slow: 300 } }, held: () => reason })
+  const failed = once(get('/api/ps'), 'error')
+  await soon(() => all().length)
+  reason = new OllamaError('resting', 'lost')
+  assert.equal((await failed)[0], reason)
+  await wait(100)
+  assert.equal(runs().length, 0)
+})
+
+test('a process whose request is cancelled in the moment it starts is ended', async t => {
+  const stop = new AbortController()
+  let looks = 0
+  const { agent, alive, linked } = await alone(t, { held() { if (++looks === 2) queueMicrotask(() => stop.abort()) } })
+  const link = await new Promise(resolve => agent('own').createConnection({ cancel: stop.signal }, (error, link) => resolve(link)))
+  assert.deepEqual([link, linked()], [undefined, false])
+  await soon(() => !alive().length)
+})
+
+// A worker in a process of its own
+
+async function elsewhere(t, input) {
+  const { NODE_TEST_CONTEXT, ...env } = process.env
+  const child = fork(fileURLToPath(new URL('ssh-worker.mjs', import.meta.url)), [JSON.stringify(input)], { env, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
+  t.after(() => { for (const pid of [...below(child.pid), child.pid]) end(pid) })
+  const idle = new Promise(resolve => child.once('message', resolve))
+  return { child, idle }
+}
+
+each('neither the worker nor its SSH processes listen on a port', async (t, client) => {
+  const far = await another(t, { behavior: { pull: RUNS } })
+  const { ssh, remove, alive } = client({})
+  const { child } = await elsewhere(t, { ssh, host: 'gpu-box', port: far.port, pull: 'new' })
+  t.after(remove)
+  await soon(() => paths(far, '/api/pull') && paths(far, '/api/ps'))
+  const all = [child.pid, ...below(child.pid)]
+  assert.ok(alive().length >= 2 && alive().every(pid => all.includes(pid)))
+  assert.ok(listening([process.pid]).length, 'the check finds a port that is open')
+  assert.deepEqual(listening(all), [])
+})
+
+const hasClient = (() => { try { execFileSync(sshProgram(), ['-V'], { stdio: 'ignore' }); return true } catch { return false } })()
+const withSshd = sshd ? test : (name, run) => test(`${name} (not executed: no sshd on this system)`, { skip: true }, run)
+const withClient = hasClient ? test : (name, run) => test(`${name} (not executed: no ssh on this system)`, { skip: true }, run)
+
+// Ends the worker by force and gives how long its SSH processes lived on.
+async function orphans({ child }, ms) {
+  const all = below(child.pid)
+  assert.ok(all.length)
+  const start = Date.now()
+  child.kill('SIGKILL')
+  await soon(() => !all.some(lives), `left after ${ms} ms`, ms)
+  return Date.now() - start
+}
+
+withSshd('a worker that is killed leaves no connection behind, whatever it was doing', async t => {
+  for (const [name, behavior, input, ready] of [
+    ['idle', {}, { idle: true }],
+    ['a silent request', { '/api/version': SILENT }, {}, far => paths(far, '/api/version')],
+    ['a pull', { pull: RUNS }, { pull: 'new' }, far => paths(far, '/api/pull') && paths(far, '/api/ps')]
+  ]) {
+    const far = await another(t, { behavior })
+    const { ssh, remove } = realClient()
+    t.after(remove)
+    const worker = await elsewhere(t, { ssh, host: 'gpu-box', port: far.port, ...input })
+    await (ready ? soon(() => ready(far)) : worker.idle)
+    t.diagnostic(`${name}: ${await orphans(worker, 5000)} ms`)
+    await soon(() => !far.sockets.size)
+  }
+})
+
+// Accepts and says nothing, as a host behind a firewall can.
+async function silent(t) {
+  const sockets = []
+  const server = createServer(socket => { sockets.push(socket.on('error', () => {})) }).listen(0, '127.0.0.1')
+  await new Promise(resolve => server.once('listening', resolve))
+  t.after(() => { for (const socket of sockets) socket.destroy(); server.close() })
+  return { port: server.address().port, sockets }
+}
+
+withClient(`a worker that is killed leaves nothing after 20 s where a host does not answer${sshd ? '' : ' (without a jump host that answers: no sshd on this system)'}`, { timeout: 60_000 }, async t => {
+  const mute = async () => {
+    const { port, sockets } = await silent(t)
+    return { sockets, host: { HostName: '127.0.0.1', Port: port } }
+  }
+  await Promise.all(Object.entries({
+    'the host': host => ({ 'Host gpu-box': host }),
+    'the jump host': host => ({ 'Host hop': host, 'Host gpu-box': { ...host, ProxyJump: 'hop' } }),
+    ...sshd && { 'the host behind a jump host': host => ({ 'Host hop': at(sshd), 'Host gpu-box': { ...host, ProxyJump: 'hop' } }) }
+  }).map(async ([name, blocks]) => {
+    const { sockets, host } = await mute()
+    const worker = await elsewhere(t, { ssh: { configFile: configuration(join(folder(t), 'config'), blocks(host)) }, host: 'gpu-box', port: 1 })
+    await soon(() => sockets.length)
+    t.diagnostic(`${name}: ${await orphans(worker, 20_000)} ms`)
+  }))
+})
+
+// Lost connections
+
+each('when the only connection is lost, what was asked ends within 2 s, and only a person brings it back', async (t, client) => {
+  const { page, far, here, ask, alive } = await behind(t, { client, far: { models: [model('one')] } })
+  const held = Promise.withResolvers()
+  far.behavior['/api/show'] = { until: held.promise }
+  const shown = page.ask('model.show', { ...here, model: 'one' })
+  await soon(() => paths(far, '/api/show'))
+  const start = Date.now()
+  end(alive()[0])
+  assert.match((await shown).error.message, /^The SSH connection to gpu-box.* was lost\.$/)
+  const { reason, next, checkedAt } = await reached(page, here, 'not-connected')
+  assert.ok(Date.now() - start < 2000)
+  assert.match(reason, /^The SSH connection to gpu-box.* was lost\.$/)
+  assert.equal(next, 'connect')
+  assert.ok(checkedAt)
+  await wait(LOOKS)
+  assert.equal(far.stats.connections, 1)
+  assert.equal((await page.server(() => true, here.serverId)).state, 'not-connected')
+
+  // What the lost connection was asked for comes too late, and says nothing about the new one.
+  far.behavior['/api/show'] = {}
+  far.models[0].name = 'other'
+  await ask('connect')
+  await reached(page, here, 'running')
+  held.resolve()
+  await wait(100)
+  assert.equal(far.stats.connections, 2)
+  assert.deepEqual([(await page.list('models')).map(({ name }) => name), (await heads(page)).models.stale], [['other'], false])
+})
+
+// The connection for reading, and an update and a load with one each.
+async function busy(t, options = {}) {
+  const pull = Promise.withResolvers(), load = Promise.withResolvers()
+  const made = await behind(t, { far: { models: [model('one'), model('two')], behavior: { pull: [{ status: 'pulling' }, pull.promise, { status: 'success' }], '/api/generate': { until: load.promise } } }, ...options })
+  const { ask, far, runs, page } = made
+  const { id: pullId } = await ask('model.update', { model: 'one' })
+  await soon(() => paths(far, '/api/pull'))
+  const { id: loadId } = await ask('model.load', { model: 'two', keepAlive: null })
+  await soon(() => paths(far, '/api/generate'))
+  assert.equal(runs().length, 3)
+  return {
+    ...made, pull, load, pullId, loadId,
+    async loseReading() {
+      made.endOf('/api/ps')
+      return soon(async () => { const now = await heads(page); return now.models.stale && now.memory.stale && now })
+    }
+  }
+}
+
+test('a lost connection for reading leaves the operations alone, and only a person brings it back', async t => {
+  const { page: first, open, worker, here, runs, endOf } = await busy(t)
+  let page = first
+  const acts = {
+    refresh: () => page.ask('refresh', here),
+    connect: () => page.ask('connect', here),
+    'the selection again': () => page.ask('select', here),
+    'an action': () => page.ask('model.show', { ...here, model: 'one' }),
+    async 'an opened panel'() {
+      page.close()
+      await soon(() => !worker.state.pages())
+      page = open()
+      return { ok: true }
+    }
+  }
+  for (const [name, act] of Object.entries(acts)) {
+    const { length } = runs()
+    endOf('/api/ps')
+    const { models } = await soon(async () => { const now = await heads(page); return now.models.stale && now.memory.stale && now }, name)
+    const { revision } = await page.state()
+    await wait(LOOKS)
+    assert.equal(runs().length, length, `${name}: nothing starts by itself`)
+    assert.equal((await page.state()).revision, revision, `${name}: nothing is new`)
+    const server = await page.server(() => true, here.serverId)
+    assert.deepEqual([server.state, server.stale, server.checkedAt <= models.readAt], ['running', true, true])
+    assert.equal((await heads(page)).models.readAt, models.readAt)
+    assert.deepEqual((await operations(page)).map(({ state }) => state), ['running', 'running'])
+    assert.ok((await act()).ok, name)
+    await soon(async () => { const now = await heads(page); return !now.models.stale && !now.memory.stale }, name)
+    assert.equal(runs().length, length + 1, name)
+  }
+})
+
+test('an operation that loses its connection ends alone', async t => {
+  const { page, far, here, runs, endOf } = await busy(t)
+  endOf('/api/pull')
+  const pull = await ended(page, 'one')
+  assert.deepEqual([pull.state, pull.reason, pull.resumable], ['interrupted', 'The SSH connection to gpu-box was lost.', true])
+  assert.equal((await operations(page)).find(({ kind }) => kind === 'load').state, 'running')
+  endOf('/api/generate')
+  const load = await ended(page, 'two')
+  assert.deepEqual([load.state, load.reason], ['failed', 'The SSH connection to gpu-box was lost.'])
+  await wait(LOOKS)
+  assert.equal((await page.server(() => true, here.serverId)).state, 'running')
+  assert.equal((await heads(page)).models.stale, false)
+  assert.equal(runs().length, 3)
+  for (const socket of far.sockets) socket.end() // the connection for reading was not lost, so another one follows it
+  await soon(() => runs().length === 4)
+  await reached(page, here, 'running')
+})
+
+for (const [name, { reading = 'lost', rules = {}, refuses, result, stale }] of Object.entries({
+  'reads the list over its own connection when the other one was lost': { result: 'current', stale: false },
+  'is done without a list when its own connection has closed, too': { rules: { '/api/pull': { close: true } }, result: 'unknown', stale: true },
+  'is done without a list when its own connection closes at the question': { rules: { '/api/tags': { drop: true } }, result: 'unknown', stale: true },
+  'reads the list over the other connection when only its own has closed': { reading: 'open', rules: { '/api/pull': { close: true } }, result: 'current', stale: false },
+  'does not ask the other connection when the server refused its own question': { reading: 'open', refuses: true, result: 'unknown', stale: false }
+})) {
+  test(`an update ${name}`, async t => {
+    const pull = Promise.withResolvers()
+    const { page, far, here, ask, runs, endOf } = await behind(t, { far: { models: [model('one'), model('two')], behavior: { pull: [{ status: 'pulling' }, pull.promise, { status: 'success' }], '/api/generate': SILENT } } })
+    if (rules['/api/pull']) far.behavior['/api/pull'] = rules['/api/pull']
+    await ask('model.update', { model: 'one' })
+    await soon(() => paths(far, '/api/pull'))
+    await ask('model.load', { model: 'two', keepAlive: null }) // keeps the server running
+    await soon(() => paths(far, '/api/generate'))
+    if (reading === 'lost') {
+      endOf('/api/ps')
+      await soon(async () => (await heads(page)).memory.stale)
+    }
+    if (rules['/api/tags']) far.behavior['/api/tags'] = rules['/api/tags']
+    const { port } = far.requests.findLast(({ path }) => path === '/api/pull')
+    if (refuses) far.behavior['/api/tags'] = { get status() { return far.requests.at(-1).port === port ? 500 : 0 } }
+    far.models.push(model('three'))
+    pull.resolve()
+    const { state, result: got } = await ended(page, 'one')
+    assert.deepEqual([state, got], ['done', result])
+    await wait(LOOKS)
+    const { models, memory } = await heads(page)
+    assert.deepEqual([models.stale, memory.stale, models.count], [stale, reading === 'lost', stale ? 2 : 3])
+    assert.equal((await page.server(() => true, here.serverId)).state, 'running')
+    assert.equal(runs().length, 3)
+  })
+}
+
+for (const [name, { act, op }] of Object.entries({
+  cancelled: { act: ({ page, pullId }) => page.ask('operation.cancel', { id: pullId }), op: { state: 'cancelled', reason: null } },
+  done: { act: ({ pull }) => pull.resolve(), op: { state: 'done', reason: null } },
+  failed: { act: ({ pull, far }) => { far.behavior.pull.splice(2, 1, { error: 'no space left' }); pull.resolve() }, op: { state: 'failed', reason: 'no space left' } },
+  loaded: { act: ({ load }) => load.resolve(), op: { state: 'done', reason: null } }
+})) {
+  test(`when the last connection ends with an operation that is ${name}, the server is not connected, and the operation keeps its result`, async t => {
+    const made = await busy(t)
+    const { page, here, runs, loseReading, loadId, pullId } = made
+    await loseReading()
+    // The other one is cancelled first, so the one that this is about is the last.
+    const last = name === 'loaded' ? 'two' : 'one'
+    await page.ask('operation.cancel', { id: name === 'loaded' ? pullId : loadId })
+    await ended(page, name === 'loaded' ? 'one' : 'two')
+    assert.equal((await page.server(() => true, here.serverId)).state, 'running')
+    await act(made)
+    const { state, reason } = await ended(page, last)
+    assert.deepEqual({ state, reason }, op)
+    const server = await reached(page, here, 'not-connected')
+    assert.equal(server.reason, 'The SSH connection to gpu-box was lost.')
+    await wait(LOOKS)
+    assert.equal(runs().length, 3)
+  })
+}
+
+test('what a new connection has found stays when the last operation ends', async t => {
+  const { page, far, here, ask, loseReading, pullId, loadId } = await busy(t)
+  await loseReading()
+  far.behavior['/api/version'] = { status: 401 }
+  await ask('refresh')
+  await reached(page, here, 'sign-in')
+  for (const id of [pullId, loadId]) await page.ask('operation.cancel', { id })
+  await soon(() => !far.sockets.size)
+  await wait(LOOKS)
+  assert.equal((await page.server(() => true, here.serverId)).state, 'sign-in')
+})
+
+test('a pull whose connection has closed starts none for a list that nobody sees', async t => {
+  const pull = Promise.withResolvers()
+  const { page, worker, far, ask, runs } = await behind(t, { idleMs: 300, far: { behavior: { pull: [{ status: 'pulling' }, pull.promise, { status: 'success' }], '/api/pull': { close: true } } } })
+  await ask('model.pull', { model: 'new' })
+  await soon(() => paths(far, '/api/pull'))
+  page.close()
+  await soon(() => far.sockets.size === 1 && !worker.state.pages())
+  const { length } = runs()
+  pull.resolve()
+  await soon(() => !worker.operations.running())
+  await wait(LOOKS)
+  assert.equal(runs().length, length)
+})
+
+test('an operation that is answered after the reading was lost makes the server Running, and nothing else starts', async t => {
+  const pull = Promise.withResolvers()
+  const { page, far, here, ask, runs, endOf } = await behind(t)
+  endOf('/api/ps')
+  await reached(page, here, 'not-connected')
+  far.behavior['/api/version'] = SILENT
+  far.behavior['/api/pull'] = { until: pull.promise }
+  far.behavior.pull = RUNS
+  await ask('model.pull', { model: 'new' })
+  await soon(() => paths(far, '/api/pull') && far.requests.at(-1).path !== '/api/ps' && far.stats.connections === 3)
+  assert.equal((await page.server(() => true, here.serverId)).state, 'not-checked')
+  endOf('/api/version')
+  await soon(() => far.sockets.size === 1)
+  await wait(100) // the loss is noticed
+  pull.resolve()
+  await reached(page, here, 'running')
+  await wait(LOOKS)
+  assert.equal(runs().length, 3)
+  assert.equal((await heads(page)).models.stale, true)
+})
+
+test('a question that a person gave up is no loss', async t => {
+  const { orca, page, far, here, runs } = await behind(t, { far: { models: [model('one')], behavior: { '/api/show': SILENT } } })
+  const stop = new AbortController()
+  orca.request('model.show', { ...here, model: 'one' }, { signal: stop.signal, timeoutMs: 60_000 }).catch(() => {})
+  await soon(() => paths(far, '/api/show'))
+  stop.abort()
+  await soon(() => runs().length === 2)
+  await wait(LOOKS)
+  assert.equal((await page.server(() => true, here.serverId)).state, 'running')
+  assert.equal(runs().length, 2)
+})
+
+test('a cancelled operation is no loss', async t => {
+  const { page, here, pullId, loadId, runs, alive } = await busy(t)
+  for (const id of [pullId, loadId]) assert.ok((await page.ask('operation.cancel', { id })).ok)
+  for (const name of ['one', 'two']) assert.deepEqual(Object.values(await ended(page, name)).slice(2, 4), ['cancelled', null])
+  await soon(() => alive().length === 2) // the connection for reading and what it started
+  await wait(LOOKS)
+  const { state, stale } = await page.server(() => true, here.serverId)
+  assert.deepEqual([state, stale, runs().length], ['running', false, 3])
+})
+
+// Ends that are no loss
+
+each('a port on which nothing listens is no failure of SSH, and is not tried again by itself', async (t, client) => {
+  const far = await another(t)
+  await far.close()
+  const { page, here, server, runs, alive } = await behind(t, { client, port: far.port, state: 'not-answering' })
+  assert.equal(server.reason, `SSH works, but nothing listens on port ${far.port} of gpu-box. Start Ollama there.`)
+  await wait(LOOKS)
+  assert.deepEqual(alive(), [])
+  if (runs) assert.equal(runs().length, 1)
+  assert.equal((await page.server(() => true, here.serverId)).state, 'not-answering')
+})
+
+test('an Ollama that something a person does finds stopped is not asked again by itself', async t => {
+  const { page, far, here, runs, alive } = await behind(t, { far: { models: [model('one')] }, timings: { ...FAST, memoryMs: 60_000, checkMs: 60_000 } })
+  for (const socket of far.sockets) socket.end()
+  await soon(() => !far.sockets.size && !alive().length)
+  await wait(LOOKS) // on Windows the stand-in ends in two steps
+  await far.close()
+  const { error } = await page.ask('model.show', { ...here, model: 'one' })
+  assert.match(error.message, /^SSH works, but nothing listens/)
+  const { reason, next } = await reached(page, here, 'not-answering')
+  assert.deepEqual([reason, next, runs().length], [error.message, 'retry', 2])
+})
+
+test('no other refusal is taken for a missing Ollama, and none is tried again by itself', async t => {
+  for (const [hosts, reason, command] of [
+    [{ refuse: 'forbidden' }, /^gpu-box does not pass connections on/, 'ssh gpu-box'],
+    [{ refuse: 'refused', there: '10.0.0.5', config: { proxyjump: 'hop' } }, /^hop could not reach gpu-box: Connection refused\.$/, 'ssh hop'],
+    [{ refuse: 'denied' }, /^gpu-box accepted no SSH key/, WINDOWS ? 'ssh gpu-box' : 'ssh-copy-id gpu-box']
+  ]) {
+    const { page, here, server, runs } = await behind(t, { hosts: { 'gpu-box': hosts }, state: 'not-connected' })
+    assert.match(server.reason, reason)
+    assert.deepEqual([server.command, server.next], [command, 'connect'])
+    await wait(LOOKS)
+    assert.equal(runs().length, 1)
+    assert.deepEqual((await page.server(() => true, here.serverId)).reason, server.reason)
+    const { error } = await page.ask('server.test', { id: null, dest: null, input: { kind: 'ssh', name: '', host: 'gpu-box', port: '1' } })
+    assert.match(error.message, reason)
+    assert.equal(error.command, command)
+  }
+})
+
+test('where the other side closes after each answer, the server keeps running over one connection at a time', async t => {
+  const { page, far, here, ask, runs } = await behind(t, { far: { models: [model('one')], behavior: { '*': { close: true } } } })
+  const { length } = runs()
+  await soon(() => runs().length > length + 5)
+  assert.equal(far.stats.open, 1)
+  assert.equal((await page.server(() => true, here.serverId)).state, 'running')
+  await ask('model.update', { model: 'one' })
+  const { state, result } = await ended(page, 'one')
+  assert.deepEqual([state, result], ['done', 'current'])
+})
+
+test('Connect works where the other side closes after each answer, for a server that is not selected', async t => {
+  const far = await another(t, { models: [model('one')], behavior: { '*': { close: true } } })
+  const { ssh, runs, remove } = standIn({})
+  const { worker, open } = await setup(t, { ssh, page: false })
+  t.after(remove)
+  const { id: serverId, dest } = await worker.servers.save({ id: null, dest: null, input: { kind: 'ssh', name: '', host: 'gpu-box', port: String(far.port) } })
+  const page = open()
+  assert.ok((await page.ask('connect', { serverId, dest })).ok)
+  const { state, installed } = await page.server(() => true, serverId)
+  assert.deepEqual([state, installed, runs().length], ['running', 1, 3])
+  await wait(LOOKS)
+  assert.deepEqual([(await page.server(() => true, serverId)).state, runs().length], ['running', 3])
+})
+
+test('what was found out about a server that is not selected stays while the panel is open', async t => {
+  const { page, worker, open, far, here } = await behind(t, { idleMs: 300, far: { behavior: { '*': { text: '<html>' } } }, state: 'not-ollama' })
+  await page.ask('select', { serverId: 'local', dest: worker.servers.list()[0].dest })
+  await soon(() => !far.sockets.size)
+  await wait(LOOKS)
+  assert.equal((await page.server(() => true, here.serverId)).state, 'not-ollama')
+  page.close()
+  await soon(() => !worker.state.pages())
+  assert.equal((await open().server(() => true, here.serverId)).state, 'not-connected')
+})
+
+test('where the other side closes an unused connection, the server keeps its state, and only the selected one is read again', async t => {
+  const { page, worker, far, here, runs } = await behind(t)
+  for (const socket of far.sockets) socket.end()
+  await soon(() => runs().length === 2)
+  await reached(page, here, 'running')
+  await soon(() => far.sockets.size === 1)
+  await page.ask('select', { serverId: 'local', dest: worker.servers.list()[0].dest })
+  await page.ask('connect', here)
+  const { length } = runs()
+  await soon(() => far.sockets.size === 1)
+  for (const socket of far.sockets) socket.end()
+  await soon(() => !far.sockets.size)
+  await wait(LOOKS)
+  assert.deepEqual([(await page.server(() => true, here.serverId)).state, runs().length], ['running', length])
+})
+
+test('where the other side closes, a server that does not run is left alone', async t => {
+  for (const [rule, state] of [[{ status: 401 }, 'sign-in'], [{ text: '<html>' }, 'not-ollama'], [{ drop: true }, 'not-answering']]) {
+    const { page, here, runs } = await behind(t, { far: { behavior: { '*': { close: true, ...rule } } }, state })
+    const { length } = runs()
+    await wait(LOOKS)
+    assert.equal(runs().length, length, state)
+    assert.equal((await page.server(() => true, here.serverId)).state, state)
+  }
+})
+
+test('a question that met the closing connection is asked again, and an answer that broke off is a loss', async t => {
+  const { page, far, here, runs } = await behind(t)
+  far.behavior['/api/ps'] = { drop: true, once: true }
+  await soon(() => !far.behavior['/api/ps'] && far.stats.connections === 2)
+  await wait(LOOKS)
+  assert.equal((await page.server(() => true, here.serverId)).state, 'running')
+  far.behavior['/api/ps'] = { half: true }
+  const { reason } = await reached(page, here, 'not-connected')
+  assert.equal(reason, 'Ollama on gpu-box closed the connection before its answer was complete.')
+  await wait(LOOKS)
+  assert.equal(runs().length, 2)
+
+  const early = await behind(t, { far: { behavior: { '/api/ps': { half: true } } }, state: 'not-connected' }) // its version is known by then
+  await wait(LOOKS)
+  assert.equal((await early.page.server(() => true, early.here.serverId)).state, 'not-connected')
+})
+
+// When it connects
+
+test('the panel in another window brings a lost connection back', async t => {
+  const { page, open, here, runs, endOf } = await behind(t)
+  endOf('/api/ps')
+  await reached(page, here, 'not-connected')
+  open()
+  await reached(page, here, 'running')
+  assert.equal(runs().length, 2)
+})
+
+test('a server that was still being connected when the panel closed is not connected', async t => {
+  const { page, worker, far, alive } = await behind(t, { far: { behavior: { '/api/version': SILENT } }, state: 'not-checked' })
+  await soon(() => paths(far, '/api/version'))
+  page.close()
+  await soon(() => !worker.state.pages() && !alive().length)
+  assert.equal(worker.state.selected().state, 'not-connected')
+})
+
+test('no process starts before a person needs the server', async t => {
+  const far = await another(t)
+  const { ssh, all, runs, remove } = standIn({})
+  mkdirSync(join(ssh.home, '.ssh'))
+  writeFileSync(join(ssh.home, '.ssh', 'config'), 'Host first second\n')
+  const { worker, open } = await setup(t, { ssh, page: false })
+  t.after(remove)
+  const saved = []
+  for (const host of ['first', 'second']) {
+    const { id: serverId, dest } = await worker.servers.save({ id: null, dest: null, input: { kind: 'ssh', name: '', host, port: String(far.port) } })
+    saved.push({ serverId, dest })
+  }
+  const page = open()
+  assert.deepEqual((await page.ask('ssh.hosts', {})).hosts, ['first', 'second'])
+  await wait(LOOKS)
+  for (const here of saved) {
+    const { state, reason, next, checkedAt } = await page.server(() => true, here.serverId)
+    assert.deepEqual([state, reason, next, checkedAt], ['not-connected', 'There is no SSH connection to it at the moment.', 'connect', null])
+  }
+  assert.equal(all().length, 0)
+  assert.ok((await page.ask('connect', saved[0])).ok)
+  await reached(page, saved[0], 'running')
+  assert.equal(runs().length, 1)
+  assert.ok((await page.ask('select', saved[1])).ok)
+  await reached(page, saved[1], 'running')
+  assert.equal(runs().length, 2)
+})
+
+test('Test connection and Save start one connection each, and the test ends its own', async t => {
+  const far = await another(t, { version: '1.2.3' })
+  const { ssh, runs, alive, remove } = standIn({})
+  const { page } = await setup(t, { ssh })
+  t.after(remove)
+  const input = { kind: 'ssh', name: '', host: 'gpu-box', port: String(far.port) }
+  assert.equal((await page.ask('server.test', { id: null, dest: null, input })).version, '1.2.3')
+  assert.equal(runs().length, 1)
+  await soon(() => !alive().length)
+  const { id: serverId, dest } = await add(page, input)
+  await reached(page, { serverId }, 'running')
+  assert.equal(runs().length, 2)
+  assert.equal((await page.ask('server.test', { id: serverId, dest, input })).version, '1.2.3')
+  assert.equal(runs().length, 2)
+})
+
+test('whatever a person does with a server that refuses the login shows why, and the command', async t => {
+  const { page, here, server, ask, far } = await behind(t, { hosts: { 'gpu-box': { refuse: 'denied' } }, state: 'not-connected' })
+  assert.match(server.reason, /^gpu-box accepted no SSH key/)
+  for (const [name, more] of [['server.test', { id: here.serverId, input: { kind: 'ssh', name: '', host: 'gpu-box', port: String(far.port) } }], ['model.show', { model: 'one' }]]) {
+    const { error } = await page.ask(name, { ...here, ...more })
+    assert.deepEqual([error.message, error.command], [server.reason, server.command], name)
+  }
+  await ask('model.pull', { model: 'one' })
+  assert.equal((await ended(page, 'one')).reason, `${server.reason} ${server.command}`)
+})
+
+test('Test connection asks a saved server once, and leaves it as it was', async t => {
+  const far = await another(t, { version: '1.2.3' })
+  const { ssh, alive, remove } = standIn({})
+  const { worker, open } = await setup(t, { ssh, page: false })
+  t.after(remove)
+  const input = { kind: 'ssh', name: '', host: 'gpu-box', port: String(far.port) }
+  const { id, dest } = await worker.servers.save({ id: null, dest: null, input })
+  const page = open()
+  assert.equal((await page.ask('server.test', { id, dest, input })).version, '1.2.3')
+  await soon(() => !alive().length)
+  await wait(LOOKS)
+  assert.equal(far.requests.length, 1)
+  assert.equal((await page.server(() => true, id)).state, 'not-connected')
+})
+
+test('a server that is not selected keeps running when the panel opens while a load there says nothing yet', async t => {
+  const { page, worker, open, far, here, ask, runs } = await behind(t, { idleMs: 300, far: { models: [model('one')], behavior: { '/api/generate': SILENT } } })
+  await ask('model.load', { model: 'one', keepAlive: null })
+  await soon(() => paths(far, '/api/generate'))
+  await page.ask('select', { serverId: 'local', dest: worker.servers.list()[0].dest })
+  page.close()
+  await soon(() => far.sockets.size === 1 && !worker.state.pages())
+  const { length } = runs()
+  const later = open()
+  await wait(LOOKS)
+  assert.deepEqual([(await later.server(() => true, here.serverId)).state, runs().length], ['running', length])
+})
+
+test('a server that is not selected shows Running when the panel opens while an operation is connected to it', async t => {
+  const { page, worker, open, far, here, ask, runs } = await behind(t, { idleMs: 300, hosts: { mute: { mute: true } }, far: { behavior: { pull: RUNS } } })
+  const { id: serverId, dest } = await add(page, { kind: 'ssh', host: 'mute', port: String(far.port) })
+  assert.ok((await page.ask('model.pull', { serverId, dest, model: 'new' })).ok) // not connected yet
+  await ask('model.pull', { model: 'new' })
+  await soon(() => paths(far, '/api/pull'))
+  await page.ask('select', { serverId: 'local', dest: worker.servers.list()[0].dest })
+  page.close()
+  await soon(() => far.sockets.size === 1 && !worker.state.pages())
+  const { length } = runs()
+  const later = open()
+  await reached(later, here, 'running')
+  assert.equal((await later.server(() => true, serverId)).state, 'not-connected')
+  await wait(LOOKS)
+  assert.equal(runs().length, length)
+})
+
+test('a server is not Running before its lists have answered', async t => {
+  const { page, far, here } = await behind(t, { far: { behavior: { '/api/ps': SILENT } }, state: 'not-checked' })
+  await soon(() => paths(far, '/api/ps'))
+  await wait(50)
+  assert.equal((await page.server(() => true, here.serverId)).state, 'not-checked')
+})
+
+test('a slow connection has more time than an address, and a silent Ollama behind it is not answering', async t => {
+  const limits = { ...LIMITS, checkMs: 100 }
+  const { far, here, page, alive } = await behind(t, { hosts: { 'gpu-box': { slow: 200 } }, limits: { ...limits, sshMs: 15_000 } })
+  assert.equal(far.stats.connections, 1)
+  page.close()
+  const mute = await behind(t, { far: { behavior: { '*': SILENT } }, limits: { ...limits, sshMs: 3000 }, state: 'not-answering' })
+  assert.equal(mute.server.reason, 'The server did not answer in time.')
+  await soon(() => !mute.alive().length)
+  await wait(LOOKS)
+  assert.equal(mute.runs().length, 1)
+})

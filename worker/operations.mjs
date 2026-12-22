@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { cancelled, canonicalName } from './ollama.mjs'
+import { cancelled, canonicalName, inWords } from './ollama.mjs'
 import { InputError, keptKey } from './servers.mjs'
 import { unless } from './state.mjs'
 
@@ -132,20 +132,24 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
 
   function failure({ op, stop, own }, error) {
     if (stop.signal.aborted) return { state: 'cancelled', reason: null }
-    if (op.kind === 'load') return { state: 'failed', reason: own && error.kind === 'timeout' ? 'The server did not load the model within 10 minutes.' : error.message }
+    if (op.kind === 'load') return { state: 'failed', reason: own && error.kind === 'timeout' ? 'The server did not load the model within 10 minutes.' : inWords(error) }
     if (error.kind === 'server') return { state: 'failed', reason: error.message }
-    return { state: 'interrupted', reason: own && error.kind === 'timeout' ? 'The server sent nothing for 10 minutes.' : error.message }
+    return { state: 'interrupted', reason: own && error.kind === 'timeout' ? 'The server sent nothing for 10 minutes.' : inWords(error) }
   }
 
   // Gives what became of the model, by what the server reports directly before and after.
-  async function pullModel({ op, stop, own }, onEvent) {
+  async function pullModel({ op, stop, own, client, ssh }, onEvent) {
     const digest = models => models && find(models, op.model)?.digest
-    const tags = () => own.tags({ signal: stop.signal }).catch(() => {})
-    const before = op.kind === 'update' ? digest(await tags()) : undefined
+    const tags = client => client.tags({ signal: stop.signal })
+    const before = op.kind === 'update' ? digest(await tags(own).catch(() => {})) : undefined
     await own.pull(op.model, { signal: stop.signal, onEvent })
     state.changedModels(op.serverId)
     const turn = state.beginRead(op.serverId)
-    const models = await tags()
+    if (ssh) own.seal() // what is still open is used, before another process starts
+    const models = await tags(own).catch(error => {
+      // Its connection was closed after the pull. An answer that is an error counts, and is not asked for again.
+      if (ssh && op.kind === 'update' && ['lost', 'ssh'].includes(error.kind)) return tags(client)
+    }).catch(() => {})
     if (!models || !state.publish(turn, 'models', models)) state.readAgain('models', op.serverId, op.dest)
     // Only this answer counts, because a later one can know of other changes.
     const after = digest(models)
@@ -179,8 +183,8 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
         showProgress()
       }
       const client = await unless(stop.signal, state.clientFor(op.serverId, op.dest))
-      servers.get(op.serverId, op.dest)
-      mine.own = client.own()
+      const { kind } = servers.get(op.serverId, op.dest)
+      Object.assign(mine, { client, own: client.own(), ssh: kind === 'ssh' })
       end = { state: 'done', reason: null, result: await (op.kind === 'load' ? loadModel : pullModel)(mine, onEvent) }
     } catch (error) {
       if (!error.kind && !(error instanceof InputError)) onError(error)

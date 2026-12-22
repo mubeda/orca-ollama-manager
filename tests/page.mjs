@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import puppeteer from 'puppeteer-core'
 import { start } from '../worker/main.mjs'
 import { fakeOrca } from './fake-orca.mjs'
+import { NO_SSH } from './fake-ssh.mjs'
 
 const SHOW = process.argv.includes('--show')
 
@@ -47,7 +48,7 @@ export async function openPage({ width = 320, height = 720, theme = 'dark', orca
   await page.setViewport({ width, height })
   await page.emulateTimezone('UTC')
   await (await page.createCDPSession()).send('Emulation.setLocaleOverride', { locale: 'en-US' })
-  const box = { page, orca, worker: await start(orca, deps), requests: [], outside: [], errors: [], hold: undefined }
+  const box = { page, orca, worker: await start(orca, { ssh: NO_SSH, ...deps }), requests: [], outside: [], errors: [], hold: undefined }
   let life = new AbortController()
 
   page.on('pageerror', error => box.errors.push(error.message))
@@ -111,7 +112,7 @@ export async function openPage({ width = 320, height = 720, theme = 'dark', orca
       await old.close()
       await between()
       const next = fakeOrca({ data })
-      box.worker = await start(next, { ...deps, ...more })
+      box.worker = await start(next, { ssh: NO_SSH, ...deps, ...more })
       box.orca = next
     },
     async close() {

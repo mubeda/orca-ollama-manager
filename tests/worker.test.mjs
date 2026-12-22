@@ -23,7 +23,7 @@ test('nobody is asked before a panel is open, and then each server once', async 
   assert.equal(ollama.requests.length + other.requests.length, 0)
   const page = open()
   await wait(1000)
-  assert.equal((await page.list('servers')).find(s => s.kind === 'ssh').state, 'not-checked')
+  assert.equal((await page.list('servers')).find(s => s.kind === 'ssh').state, 'not-connected')
   assert.deepEqual(other.requests.map(r => r.path).sort(), ['/api/ps', '/api/tags', '/api/version'])
   const [version, tags, ps] = ['/api/version', '/api/tags', '/api/ps'].map(path => paths(ollama, path))
   assert.ok(version >= 3 && version <= 4, `${version} checks in 100 s`)
@@ -533,16 +533,14 @@ test('Test connection of a saved server that was not changed uses its connection
   assert.equal(other.stats.connections, connections)
 })
 
-test('an SSH host is not contacted because it was saved, and a new name checks nothing', async t => {
+test('a new name checks nothing', async t => {
   const { page } = await setup(t, { timings: { ...FAST, checkMs: 60_000 } })
-  const { id } = await add(page, { kind: 'ssh', host: 'gpu-box', port: '' })
   const other = await another(t)
   const at = await add(page, { address: other.url })
   await until(() => paths(other, '/api/ps') === 1)
   await page.ask('server.save', { ...at, input: { kind: 'address', name: 'Other', address: other.url } })
   await wait(50)
   assert.equal(paths(other, '/api/version'), 1)
-  assert.equal((await page.server(() => true, id)).state, 'not-checked')
 })
 
 test('a long address and name come back as they were saved', async t => {

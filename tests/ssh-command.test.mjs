@@ -7,10 +7,10 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 import { parseHost, parseServer } from '../worker/servers.mjs'
-import { WHERE_KNOWN, explain, hostSuggestions, sshArguments, sshEnvironment, sshProgram } from '../worker/ssh-command.mjs'
+import { explain, hostSuggestions, sshArguments, sshEnvironment, sshProgram } from '../worker/ssh-command.mjs'
 import { startOllama } from './fake-ollama.mjs'
 import { fakeSsh, says } from './fake-ssh.mjs'
-import { startSshd } from './sshd.mjs'
+import { at, configuration, startSshd } from './sshd.mjs'
 
 // Decision P8, written down here once more, so that an option that gets lost is missed.
 const STRICT = [
@@ -18,6 +18,7 @@ const STRICT = [
   'UpdateHostKeys=no', 'CheckHostIP=no', 'ControlMaster=no', 'ControlPath=none', 'PermitLocalCommand=no', 'ForwardAgent=no', 'ForwardX11=no',
   'Tunnel=no', 'RemoteCommand=none', 'AddKeysToAgent=no', 'ConnectionAttempts=1', 'LogLevel=INFO', 'ConnectTimeout=15'
 ]
+const WHERE_KNOWN = ['NoHostAuthenticationForProxyCommand=no', 'GSSAPIKeyExchange=no', 'ForkAfterAuthentication=no']
 const NO_JUMP = 'ProxyJump=none'
 
 const server = (host, port = 11434) => parseServer({ kind: 'ssh', host, port })
@@ -132,19 +133,28 @@ test('two jump hosts are refused, also when one is behind the other', async () =
   ]) await assert.rejects(sshArguments({ server: server('gpu-box'), program: 'ssh', run: client(hosts).run }), { kind: 'ssh', message: 'Only one jump host is supported.' })
 })
 
-test("a person's own proxy command stays as it is", async () => {
+test("a person's own proxy command stays, and no jump host can take its place", async () => {
   const { run } = client({ 'gpu-box': { config: { proxycommand: 'nc %h %p', proxyusefdpass: 'yes' } } })
   const { args } = await sshArguments({ server: server('gpu-box'), program: 'ssh', run })
-  assert.equal(option(args, 'ProxyCommand'), undefined)
+  assert.equal(option(args, 'ProxyCommand'), 'nc %h %p')
   assert.equal(option(args, 'ProxyUseFdpass'), undefined)
   assert.equal(option(args, 'ProxyJump'), undefined, 'it would replace the command')
   const behind = client({ 'gpu-box': { config: { proxyjump: 'hop' } }, hop: { config: { proxycommand: 'nc %h %p' } } })
   const { args: jump } = await sshArguments({ server: server('gpu-box'), program: 'ssh', run: behind.run })
+  assert.match(option(jump, 'ProxyCommand'), / "-o" "ProxyCommand=nc %%h %%p" /)
   assert.doesNotMatch(option(jump, 'ProxyCommand'), /ProxyJump/)
 })
 
+test('a proxy command is left to the configuration where naming it would change something', async () => {
+  const { args } = await sshArguments({ server: server('gpu-box'), program: 'ssh', run: client({ 'gpu-box': { config: { proxycommand: 'nc %h %p', canonicalizehostname: 'true' } } }).run })
+  assert.equal(option(args, 'ProxyCommand'), undefined, 'the name of the host would no longer be completed')
+  const quotes = client({ 'gpu-box': { config: { proxyjump: 'hop' } }, hop: { config: { proxycommand: 'sh -c "nc %h %p"' } } })
+  const { args: jump } = await sshArguments({ server: server('gpu-box'), program: 'ssh', run: quotes.run })
+  assert.doesNotMatch(option(jump, 'ProxyCommand'), /nc|ProxyJump/)
+})
+
 test('a jump host that a condition brings in between two looks is not used', async () => {
-  const { run } = client(look => ({ config: look === 1 ? { proxycommand: 'nc %h %p' } : { proxyjump: 'loose' } }))
+  const { run } = client(look => ({ config: { canonicalizehostname: 'yes', ...look === 1 ? { proxycommand: 'nc %h %p' } : { proxyjump: 'loose' } } }))
   await assert.rejects(sshArguments({ server: server('gpu-box'), program: 'ssh', run }), { kind: 'ssh', message: 'Only one jump host is supported.' })
 })
 
@@ -173,15 +183,12 @@ const OPPOSITE = {
   NoHostAuthenticationForProxyCommand: 'yes', GSSAPIKeyExchange: 'yes', ForkAfterAuthentication: 'yes'
 }
 
-const configuration = (path, blocks) => {
-  writeFileSync(path, Object.entries(blocks).map(([head, lines]) => `${head}\n${Object.entries(lines).map(([key, value]) => `  ${key} ${value}\n`).join('')}`).join(''))
-  return path
-}
-
 withClient('the real client keeps to every option against a configuration that says the opposite', async t => {
   const plain = configuration(join(folder(t), 'my config'), { 'Host nothing': {} })
   const { args: used } = await sshArguments({ server: server('gpu-box'), configFile: plain })
-  const all = Object.fromEntries([...STRICT, ...options(used).filter(text => WHERE_KNOWN.includes(text))].map(text => [nameOf(text), OPPOSITE[nameOf(text)]]))
+  const known = WHERE_KNOWN.filter(text => { try { return execFileSync(sshProgram(), ['-G', '-F', plain, '-o', text, '--', 'x'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).includes(`${nameOf(text).toLowerCase()} `) } catch { return false } })
+  assert.deepEqual(options(used).filter(text => WHERE_KNOWN.includes(text)), known)
+  const all = Object.fromEntries([...STRICT, ...known].map(text => [nameOf(text), OPPOSITE[nameOf(text)]]))
   const keeps = (text, where) => {
     const now = new Map(text.split(/\r?\n/).map(line => [line.split(' ')[0], line.slice(line.indexOf(' ') + 1)]))
     for (const name of Object.keys(all)) {
@@ -256,9 +263,6 @@ test('Windows takes its own client where there is one', t => {
 // A real sshd
 
 const withSshd = found && real.open ? test : (name, run) => test(`${name} (not executed: no sshd on this system)`, { skip: true }, run)
-
-const LOOSE = { StrictHostKeyChecking: 'accept-new', NoHostAuthenticationForLocalhost: 'yes', VerifyHostKeyDNS: 'yes', CheckHostIP: 'yes', BatchMode: 'no' }
-const at = (sshd, more) => ({ HostName: '127.0.0.1', Port: sshd.port, User: sshd.user, IdentityFile: `"${sshd.key}"`, IdentitiesOnly: 'yes', UserKnownHostsFile: `"${sshd.knownHosts}"`, ...LOOSE, ...more })
 
 // One request over the input and output of the SSH process, as the plugin's agent does it.
 async function request(target, { configFile, env } = {}) {
@@ -393,6 +397,7 @@ test('what the real client writes when a connection breaks off is read right', (
     [['kex_exchange_identification: read: Connection reset by peer', 'Connection reset by 10.0.0.1 port 22', outer], { host, hop }, 'hop ended the connection before the login.', 'ssh hop'],
     [['kex_exchange_identification: read: Connection reset by peer', 'Connection reset by 10.0.0.1 port 22'], { host, hop: null }, 'gpu-box ended the connection before the login.', 'ssh gpu-box'],
     [[outer], { host, hop }, `The SSH connection to gpu-box through hop failed. ${outer}`, 'ssh gpu-box'],
+    [['kex_exchange_identification: Connection closed by remote host', outer], { host, hop }, `The SSH connection to gpu-box through hop failed. kex_exchange_identification: Connection closed by remote host ${outer}`, 'ssh gpu-box'], // before 10
     [[greeting, outer], { host, hop }, `The SSH connection to gpu-box through hop failed. ${greeting} ${outer}`, 'ssh gpu-box'],
     [stalled('UNKNOWN port 65535'), { host, hop }, 'The SSH connection to gpu-box through hop took too long.', 'ssh gpu-box'],
     [[greeting, ...stalled('UNKNOWN port 65535')], { host, hop }, 'The SSH connection to gpu-box through hop took too long.', 'ssh gpu-box'],

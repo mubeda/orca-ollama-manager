@@ -54,3 +54,13 @@ export async function startSshd(lines = []) {
     port, user: userInfo().username, key: at('key'), knownHosts: at('known'), folder, log: () => log, close
   }
 }
+
+// A configuration of the client, `{ 'Host name': { Key: value } }`.
+export const configuration = (path, blocks) => {
+  writeFileSync(path, Object.entries(blocks).map(([head, lines]) => `${head}\n${Object.entries(lines).map(([key, value]) => `  ${key} ${value}\n`).join('')}`).join(''))
+  return path
+}
+
+// The keys to such an sshd, for a person whose configuration is as loose as it can be.
+const LOOSE = { StrictHostKeyChecking: 'accept-new', NoHostAuthenticationForLocalhost: 'yes', VerifyHostKeyDNS: 'yes', CheckHostIP: 'yes', BatchMode: 'no' }
+export const at = (sshd, more) => ({ HostName: '127.0.0.1', Port: sshd.port, User: sshd.user, IdentityFile: `"${sshd.key}"`, IdentitiesOnly: 'yes', UserKnownHostsFile: `"${sshd.knownHosts}"`, ...LOOSE, ...more })
