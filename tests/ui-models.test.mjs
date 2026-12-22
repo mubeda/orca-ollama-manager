@@ -231,7 +231,7 @@ test('details that hold nothing are left out, and the outcome is said', async t 
   await box.click('Details')
   await box.until(() => go)
   const said = () => box.page.$eval('dialog [role="status"]', node => [node === (window.first ??= node), node.textContent])
-  assert.deepEqual(await said(), [true, ''])
+  assert.deepEqual(await said(), [true, 'Loading…'])
   go()
   await box.waitFor('dialog', /Family/)
   assert.deepEqual(await said(), [true, 'The details are shown.'])

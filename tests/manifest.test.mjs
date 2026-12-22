@@ -52,4 +52,6 @@ test('the workflow runs on three systems, may only read, and takes no action tha
   for (const name of uses) assert.match(name, /^[\w-]+\/[\w-]+@[0-9a-f]{40}$/)
   assert.match(text, /^ +runs-on: \$\{\{ matrix\.os \}\}$/m)
   assert.deepEqual([...text.matchAll(/^ +- run: (.+)$/gm)].map(([, command]) => command), ['npm ci', 'npm test', 'node tests/trust-system.mjs'])
+  // No other step is left out, and none may fail.
+  assert.deepEqual([...text.matchAll(/^[ -]+(?:if|continue-on-error): .+$/gm)].map(([line]) => line.trim()), ["if: runner.os == 'Linux'"])
 })

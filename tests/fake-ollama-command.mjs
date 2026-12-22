@@ -59,13 +59,15 @@ if (process.argv[1] === OWN) {
   console.log(`settings ${JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(OLLAMA_|https?_proxy|no_proxy)/i.test(name))))}`)
   console.error('proxy http://me:se@cr/et@proxy.example:8080 HTTPS_PROXY:me:se@cret@proxy.example:8081')
   if (FAKE_OLLAMA === 'exit') {
+    console.error('x'.repeat(300_000)) // is read in no time
     console.error('Error: listen tcp 127.0.0.1:11434: bind: address already in use')
     process.exit(1)
   }
-  setTimeout(process.exit, 60_000) // when no test ends it
+  const most = 1000 * (process.env.FAKE_SECONDS ?? 60) // when no test ends it
+  setTimeout(process.exit, most)
   const ignore = ['stubborn', 'leaves'].includes(FAKE_OLLAMA) ? 'process.on("SIGTERM", () => {});' : ''
   if (FAKE_OLLAMA === 'stubborn') process.on('SIGTERM', () => {})
-  const { pid } = spawn(process.execPath, ['-e', `${ignore}setTimeout(() => {}, 60_000)`], { stdio: 'ignore' })
+  const { pid } = spawn(process.execPath, ['-e', `${ignore}setTimeout(() => {}, ${most})`], { stdio: 'ignore' })
   console.log(`runner ${pid}`)
   if (FAKE_OLLAMA !== 'mute') await startOllama({ port: Number(OLLAMA_HOST.split(':')[1]), behavior: process.env.FAKE_PULL ? { pull: [{ status: 'pulling' }, 60_000] } : {} })
 }

@@ -56,7 +56,7 @@ async function lastLines(file) {
     const { buffer, bytesRead } = await file.read({ buffer: Buffer.alloc(Math.min(size, MOST_READ)), position: Math.max(0, size - MOST_READ) })
     text = buffer.toString('utf8', 0, bytesRead)
   } catch {}
-  return text.replace(/\x1b\[[\d;]*m/g, '').replace(/\S*@/g, '…@').split(/\r?\n/).filter(line => line.trim())
+  return text.replace(/\x1b\[[\d;]*m/g, '').replace(/\S+/g, word => word.includes('@') ? `…${word.slice(word.lastIndexOf('@'))}` : word).split(/\r?\n/).filter(line => line.trim())
     .slice(-10).map(line => line.slice(0, 300)).join('\n').slice(-2000)
 }
 
@@ -162,9 +162,10 @@ export function createLocal({
 
   async function begin() {
     failed = undefined
-    if (await answers(closing.signal) !== 'unreachable' || closing.signal.aborted) return
+    let mine, open
+    const waits = () => !failed && !mine?.stopped && !closing.signal.aborted && (open = watched())
+    if (!waits() || await answers(AbortSignal.any([closing.signal, open])) !== 'unreachable' || closing.signal.aborted) return
     const { app, command } = detect()
-    let mine
     try {
       if (!app) mine = await serve(command)
       else if (windows) {
@@ -177,8 +178,6 @@ export function createLocal({
       return
     }
     const end = Date.now() + timings.upMs
-    let open
-    const waits = () => !failed && !mine?.stopped && !closing.signal.aborted && (open = watched())
     while (Date.now() < end && waits()) {
       if (!SILENT.includes(await answers(AbortSignal.any([closing.signal, open, AbortSignal.timeout(end - Date.now())])))) return runs()
       await delay(timings.askMs, undefined, { signal: closing.signal }).catch(() => {})
@@ -198,7 +197,7 @@ export function createLocal({
     const { port } = new URL(localUrl)
     // Each ends a program of this name only, because something else can use the port, for example the program that runs containers.
     const stop = windows ? `powershell -Command "taskkill /f /t /pid (Get-Process ollama | Where-Object Id -in (Get-NetTCPConnection -LocalPort ${port} -State Listen).OwningProcess).Id"`
-      : platform === 'darwin' ? `kill $(lsof -t -a -c ollama -iTCP:${port} -sTCP:LISTEN)`
+      : platform === 'darwin' ? `kill $(lsof -t -a -c '/^ollama$/' -iTCP:${port} -sTCP:LISTEN)`
         : `kill $(ss -Hltnp 'sport = :${port}' | sed -n 's/.*"ollama",pid=\\([0-9]*\\).*/\\1/p')`
     return { text: `${text} If this panel started it before Orca was started again, this command stops it:`, command: stop }
   }

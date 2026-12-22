@@ -90,7 +90,7 @@ The tests use stand-ins for Ollama and `ssh`. They never start your Ollama, chan
 | Start and Stop with a stand-in `ollama`, from the plugin in Orca | pending | pending | pending |
 | Start with the real Ollama | pending | not planned | not planned |
 
-"Pending" means that nobody has seen it work there yet.
+"Pending" means that nobody has seen it work there yet. [docs/verification.md](docs/verification.md) has the versions and dates.
 
 ## License
 

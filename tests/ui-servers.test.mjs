@@ -209,11 +209,12 @@ test('a test that is still running does not count for a token that was changed',
   assert.equal(sent('server.test'), 2)
 })
 
-test('a test result is not shown when another window changed the server meanwhile', async t => {
+for (const [what, typed] of [['result', other => other.url], ['error at a field', () => 'http://']]) test(`the ${what} of a test is not shown when another window changed the server meanwhile`, async t => {
   const other = await another(t)
-  const { box, edit, click, waitFor, text, until, row } = await open(t, { servers: [{ name: 'GPU box', address: other.url }] })
+  const { box, page, edit, type, click, waitFor, text, until, row } = await open(t, { servers: [{ name: 'GPU box', address: other.url }] })
   await until(async () => /Running/.test(await row('GPU box')))
   await edit('GPU box')
+  await type('address', typed(other))
   let go
   box.hold = name => name === 'server.test' ? new Promise(resolve => { go = resolve }) : undefined
   await click('Test connection')
@@ -224,6 +225,7 @@ test('a test result is not shown when another window changed the server meanwhil
   go()
   await waitFor('.result', /./)
   assert.equal(await text('.result'), 'This server was changed or removed in the meantime.')
+  assert.equal(await page.$('[aria-invalid]'), null)
 })
 
 test('a form that is being saved stays as it was sent, and a failure is seen without it', async t => {

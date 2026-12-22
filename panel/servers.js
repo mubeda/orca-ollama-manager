@@ -77,10 +77,12 @@ function serverSection() {
   const servers = app.items('servers')
   return el('section', { class: 'section', 'data-key': 'servers' },
     sectionHead(TEXT.servers, servers?.length),
-    servers ? el('ul', { class: 'rows' }, servers.map(serverRow)) : skeleton(2))
+    servers ? el('ul', { class: 'rows' }, servers.map(serverRow)) : skeleton(2, TEXT.loading))
 }
 
-const skeleton = rows => el('div', { class: 'skeleton', 'aria-hidden': 'true' }, Array.from({ length: rows }, () => el('div', {})))
+// The rows that are being read, with a dot and two lines each.
+const skeleton = (rows, words) => el('div', { class: 'skeleton' },
+  words && el('p', {}, el('span', {}), words), Array.from({ length: rows }, () => el('div', { 'aria-hidden': 'true' }, el('i', {}), el('i', {}), el('i', {}))))
 
 let seen // what was last seen of the selected server
 
@@ -117,7 +119,7 @@ function serverContent() {
   const server = selectedServer()
   if (!server) return skeleton(3)
   return el('section', { class: 'section', tabindex: '-1', 'data-key': `content ${server.id} ${server.dest}`, 'aria-label': server.name },
-    server.state === 'not-checked' && !connecting(server) ? [el('p', { class: 'hint pad' }, TEXT.checking(server.name)), skeleton(3)]
+    server.state === 'not-checked' && !connecting(server) ? skeleton(3, TEXT.checking(server.name))
       : server.state === 'running' ? [server.note && notice(server.note), runningContent(server)] : [serverProblem(server), app.items('memory') && app.head('memory').total > 0 && memorySection()])
 }
 
@@ -305,7 +307,10 @@ function openServerForm(server, focus) {
   async function test() {
     const answer = await send('test')
     if (!answer) return
-    if (server && !latest(server)) result = { ok: false, text: TEXT.changedElsewhere }
+    if (server && !latest(server)) {
+      errors = {}
+      result = { ok: false, text: TEXT.changedElsewhere }
+    }
     else if (answer.ok) result = { ok: true, text: texts.works(answer.version) }
     showErrors()
   }

@@ -8,7 +8,7 @@
 /* Surfaces go from --bg (page) over --raised (fields, buttons) to --card (rows, dialogs, menus).
    Everything is mixed from Orca's own background and foreground, so a theme change needs no script. */
 :root {
-  --bg: color-mix(in srgb, var(--orca-background, #111216) 78%, #2a2e38);
+  --bg: color-mix(in srgb, var(--orca-background, #111216) 72%, #2a2e38);
   --fg: var(--orca-foreground, #e6e7ea);
   --raised: color-mix(in srgb, var(--fg) 4%, var(--bg));
   --card: color-mix(in srgb, var(--fg) 7%, var(--bg));
@@ -37,7 +37,7 @@
   --high: color-mix(in srgb, var(--fg) 9%, var(--bg));
   --edge: color-mix(in srgb, var(--fg) 50%, var(--bg));
   --quiet: color-mix(in srgb, var(--fg) 74%, var(--bg));
-  --blue: #2559b8;
+  --blue: #2f66c9;
   --good: #2c6e20;
   --warn: #83560a;
   --bad: #b02a3b;
@@ -82,9 +82,10 @@ main { flex: 1; min-height: 0; overflow: hidden auto; padding-bottom: 16px; }
 .button, .icon-button, .menu-item, .server-main { border: 0; background: none; cursor: pointer; user-select: none; touch-action: manipulation; }
 .button {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 4px 12px;
-  border: 1px solid var(--line); border-radius: var(--small); background: var(--card); font-weight: 550; white-space: nowrap;
+  border: 1px solid var(--line); border-radius: var(--small); background: var(--card); font-weight: 500; white-space: nowrap;
 }
-.button.small { min-height: 24px; padding: 1px 8px; font-weight: 500; }
+.button.small { min-height: 24px; padding: 1px 8px; }
+.button:is(.primary, .danger) { font-weight: 550; }
 .button.primary { background: var(--blue); border-color: var(--blue); color: var(--on-blue); }
 .button.danger { background: color-mix(in srgb, var(--bad) 12%, var(--bg)); border-color: color-mix(in srgb, var(--bad) 50%, var(--bg)); color: var(--bad); }
 .icon-button { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: var(--small); color: var(--quiet); }
@@ -126,7 +127,8 @@ main { flex: 1; min-height: 0; overflow: hidden auto; padding-bottom: 16px; }
 .search, .select { position: relative; display: grid; align-items: center; }
 .search { flex: 1; min-width: 0; }
 .search .icon, .select .icon { position: absolute; left: 8px; width: 13px; height: 13px; color: var(--quiet); pointer-events: none; }
-.search input, .select select { width: 100%; height: 30px; padding: 0 8px 0 27px; border: 1px solid var(--edge); border-radius: var(--small); background: var(--raised); appearance: none; }
+/* The icon and the words show what these are, so that a quiet line is enough. An empty field of a form has only its border. */
+.search input, .select select { width: 100%; height: 30px; padding: 0 8px 0 27px; border: 1px solid var(--line); border-radius: var(--small); background: var(--card); appearance: none; }
 .search input::placeholder { color: var(--quiet); opacity: 1; }
 .search input::-webkit-search-cancel-button { display: none; }
 .select option { background: var(--card); color: var(--text); }
@@ -196,20 +198,28 @@ pre { max-height: 260px; margin: 0; padding: 9px 11px; overflow: auto; border: 1
 .empty.bad .empty-icon { color: var(--bad); }
 .reason { overflow-wrap: anywhere; max-height: 12em; overflow-y: auto; }
 .empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
-.skeleton { display: grid; gap: 6px; padding: 8px 0; animation: appear .3s .2s both; }
+.skeleton { display: grid; gap: 14px; padding: 8px 0; animation: appear .3s .2s both; }
 main > .skeleton { padding: 12px; }
-.skeleton div { height: 40px; border-radius: var(--radius); background: var(--card); animation: breathe 1.6s ease-in-out infinite alternate; }
+.skeleton p { display: flex; align-items: center; gap: 8px; }
+.skeleton span { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--blue); border-radius: 50%; animation: turn .8s linear infinite; }
+.skeleton div { display: grid; grid-template-columns: 8px 1fr; gap: 6px 10px; animation: breathe 1.6s ease-in-out infinite alternate; }
+.skeleton i { grid-column: 2; width: 45%; height: 8px; border-radius: 4px; background: var(--high); }
+.skeleton i:first-child { grid-column: 1; width: 8px; }
+.skeleton i:last-child { width: 100%; }
 @keyframes appear { from { opacity: 0; } }
 @keyframes breathe { to { opacity: .45; } }
 
 /* Dialogs, side sheets, menus, messages */
 dialog { padding: 0; border: 1px solid var(--line); background: var(--bg); color: var(--text); box-shadow: var(--shadow); }
-dialog::backdrop { background: var(--shade); }
-.dialog { width: min(440px, 100vw - 24px); max-width: none; max-height: calc(100dvh - 24px); border-radius: 12px; overflow: auto; }
+dialog::backdrop { background: var(--shade); backdrop-filter: blur(2px); }
+.dialog { width: min(440px, 100vw - 24px); max-width: none; max-height: calc(100dvh - 24px); margin: auto auto 12px; border-radius: 12px; background: var(--card); overflow: auto; }
 .sheet { width: min(520px, 100vw); max-width: none; height: 100dvh; max-height: none; margin: 0 0 0 auto; border-width: 0 0 0 1px; overflow: auto; }
 .dialog-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 10px 8px 10px 14px; border-bottom: 1px solid var(--line); background: var(--raised); }
+.dialog > .dialog-head { border-bottom: 0; background: inherit; }
 .dialog-head h2 { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 650; overflow-wrap: anywhere; }
 .dialog-body { padding: 14px; overflow-wrap: anywhere; }
+.dialog > .dialog-body { padding-top: 4px; }
+.dialog-body > p { color: var(--quiet); }
 .dialog-body > p + :is(.hint:not(:empty), .command) { margin-top: 10px; }
 .dialog-foot, .form-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .dialog-foot { padding: 0 14px 14px; }
@@ -813,10 +823,12 @@ function serverSection() {
   const servers = app.items('servers')
   return el('section', { class: 'section', 'data-key': 'servers' },
     sectionHead(TEXT.servers, servers?.length),
-    servers ? el('ul', { class: 'rows' }, servers.map(serverRow)) : skeleton(2))
+    servers ? el('ul', { class: 'rows' }, servers.map(serverRow)) : skeleton(2, TEXT.loading))
 }
 
-const skeleton = rows => el('div', { class: 'skeleton', 'aria-hidden': 'true' }, Array.from({ length: rows }, () => el('div', {})))
+// The rows that are being read, with a dot and two lines each.
+const skeleton = (rows, words) => el('div', { class: 'skeleton' },
+  words && el('p', {}, el('span', {}), words), Array.from({ length: rows }, () => el('div', { 'aria-hidden': 'true' }, el('i', {}), el('i', {}), el('i', {}))))
 
 let seen // what was last seen of the selected server
 
@@ -853,7 +865,7 @@ function serverContent() {
   const server = selectedServer()
   if (!server) return skeleton(3)
   return el('section', { class: 'section', tabindex: '-1', 'data-key': `content ${server.id} ${server.dest}`, 'aria-label': server.name },
-    server.state === 'not-checked' && !connecting(server) ? [el('p', { class: 'hint pad' }, TEXT.checking(server.name)), skeleton(3)]
+    server.state === 'not-checked' && !connecting(server) ? skeleton(3, TEXT.checking(server.name))
       : server.state === 'running' ? [server.note && notice(server.note), runningContent(server)] : [serverProblem(server), app.items('memory') && app.head('memory').total > 0 && memorySection()])
 }
 
@@ -1041,7 +1053,10 @@ function openServerForm(server, focus) {
   async function test() {
     const answer = await send('test')
     if (!answer) return
-    if (server && !latest(server)) result = { ok: false, text: TEXT.changedElsewhere }
+    if (server && !latest(server)) {
+      errors = {}
+      result = { ok: false, text: TEXT.changedElsewhere }
+    }
     else if (answer.ok) result = { ok: true, text: texts.works(answer.version) }
     showErrors()
   }
@@ -1166,7 +1181,7 @@ function modelSection(server) {
       actions: button(TEXT.tryAgain, () => refresh(server), { icon: 'refresh', busy: refreshing })
     })
   }
-  if (!items || head.readAt === null) return skeleton(3)
+  if (!items || head.readAt === null) return skeleton(3, TEXT.loading)
   if (!head.total) return [listNote(head), emptyState({ icon: 'box', title: TEXT.noModels, text: TEXT.noModelsText(server.name), actions: pull() })]
   return [
     sectionHead(TEXT.modelsTitle, head.total, el('span', { class: 'total' }, head.size !== null && bytes(head.size)),
@@ -1187,8 +1202,9 @@ const runningContent = server => [memorySection(), el('section', { class: 'secti
 async function openDetails({ name }) {
   const server = selectedServer()
   const said = el('p', { class: 'unseen', role: 'status' })
-  const body = el('div', { class: 'details' }, skeleton(4))
+  const body = el('div', { class: 'details' }, skeleton(4, TEXT.loading))
   const sheet = openSheet({ title: name, body: [said, body], holds: () => server.id === app.state.selected && server.dest === app.state.lists.models.dest })
+  said.textContent = TEXT.loading
   let answer
   for (let tries = 0; sheet.open && !answer;) {
     try { answer = await ask('model.show', { ...at(server), model: name }) } catch { await rest(tries++) }
@@ -1465,7 +1481,7 @@ function render() {
     el('main', {},
       app.offline && notice(TEXT.offline),
       app.state?.problem && notice(app.state.problem),
-      app.state ? [serverSection(), operationSection(), serverContent()] : skeleton(3))))
+      app.state ? [serverSection(), operationSection(), serverContent()] : skeleton(3, TEXT.loading))))
   // What had the focus can be gone, so that it goes to what is next to it. While a server's lists are read, that is their section.
   if (!focused.isConnected) {
     const next = near.find(node => node?.isConnected && (node.matches('[tabindex]') || node.querySelector('button')))

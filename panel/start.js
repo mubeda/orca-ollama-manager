@@ -9,7 +9,7 @@ function render() {
     el('main', {},
       app.offline && notice(TEXT.offline),
       app.state?.problem && notice(app.state.problem),
-      app.state ? [serverSection(), operationSection(), serverContent()] : skeleton(3))))
+      app.state ? [serverSection(), operationSection(), serverContent()] : skeleton(3, TEXT.loading))))
   // What had the focus can be gone, so that it goes to what is next to it. While a server's lists are read, that is their section.
   if (!focused.isConnected) {
     const next = near.find(node => node?.isConnected && (node.matches('[tabindex]') || node.querySelector('button')))

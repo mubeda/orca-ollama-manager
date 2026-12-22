@@ -12,7 +12,7 @@ import { NO_SSH } from './fake-ssh.mjs'
 const SHOW = process.argv.includes('--show')
 
 // Orca's own colors in its two standard themes.
-const THEMES = {
+export const THEMES = {
   dark: { background: '#0a0a0a', foreground: '#fafafa' },
   light: { background: '#ffffff', foreground: '#0a0a0a' }
 }

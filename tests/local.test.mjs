@@ -238,6 +238,19 @@ test('a question whether it is up that still waits for its turn is not sent afte
   await local.close()
 })
 
+test('nor is the first one, and then nothing is started', async () => {
+  const opened = new AbortController()
+  const pc = computer({})
+  const answers = signal => new Promise(resolve => signal.addEventListener('abort', () => resolve('cancelled')))
+  const local = createLocal({ ...pc, localUrl: 'http://127.0.0.1:1', answers, watched: () => opened.signal, timings: UP })
+  let over
+  local.start().then(() => { over = true })
+  opened.abort()
+  await until(() => over)
+  assert.deepEqual(pc.started, [])
+  await local.close()
+})
+
 test('what went wrong at a start is over once Ollama answers', async t => {
   const { server, act, port } = await begin(t, { acts: 'exit' })
   await server(({ next }) => next === 'start')
@@ -487,7 +500,7 @@ test('one that does not end when it is asked is ended', { skip: WINDOWS && 'noth
 
 test('a server that something else started has no Stop, and the panel says where to stop it', async t => {
   for (const [platform, found, text, command] of [
-    ['darwin', [APP, COMMAND], /menu bar/, null], ['darwin', [COMMAND], /where it was started/, port => `kill $(lsof -t -a -c ollama -iTCP:${port} -sTCP:LISTEN)`], ['darwin', [], /where it was started/, null],
+    ['darwin', [APP, COMMAND], /menu bar/, null], ['darwin', [COMMAND], /where it was started/, port => `kill $(lsof -t -a -c '/^ollama$/' -iTCP:${port} -sTCP:LISTEN)`], ['darwin', [], /where it was started/, null],
     ['linux', [UNIT, COMMAND], /service/, 'sudo systemctl stop ollama'], ['linux', [COMMAND], /where it was started/, port => `kill $(ss -Hltnp 'sport = :${port}' | sed -n 's/.*"ollama",pid=\\([0-9]*\\).*/\\1/p')`],
     ['win32', ['C:\\Me\\Programs\\Ollama\\ollama app.exe'], /taskbar/, null], ['win32', ['C:\\Me\\Programs\\Ollama\\ollama.exe'], /where it was started/, port => `powershell -Command "taskkill /f /t /pid (Get-Process ollama | Where-Object Id -in (Get-NetTCPConnection -LocalPort ${port} -State Listen).OwningProcess).Id"`]
   ]) {
@@ -554,5 +567,5 @@ test('the command that the panel gives finds such a server on this system, and n
   const own = platform === 'linux' ? readFileSync(`/proc/${pid}/comm`, 'utf8').trim() : 'node'
   const { stdout, stderr } = found(own)
   assert.equal(stdout.trim(), String(pid), stderr)
-  assert.equal(found('ollama').stdout.trim(), '')
+  for (const name of ['ollama', own.slice(0, 3)]) assert.equal(found(name).stdout.trim(), '')
 })

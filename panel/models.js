@@ -98,7 +98,7 @@ function modelSection(server) {
       actions: button(TEXT.tryAgain, () => refresh(server), { icon: 'refresh', busy: refreshing })
     })
   }
-  if (!items || head.readAt === null) return skeleton(3)
+  if (!items || head.readAt === null) return skeleton(3, TEXT.loading)
   if (!head.total) return [listNote(head), emptyState({ icon: 'box', title: TEXT.noModels, text: TEXT.noModelsText(server.name), actions: pull() })]
   return [
     sectionHead(TEXT.modelsTitle, head.total, el('span', { class: 'total' }, head.size !== null && bytes(head.size)),
@@ -119,8 +119,9 @@ const runningContent = server => [memorySection(), el('section', { class: 'secti
 async function openDetails({ name }) {
   const server = selectedServer()
   const said = el('p', { class: 'unseen', role: 'status' })
-  const body = el('div', { class: 'details' }, skeleton(4))
+  const body = el('div', { class: 'details' }, skeleton(4, TEXT.loading))
   const sheet = openSheet({ title: name, body: [said, body], holds: () => server.id === app.state.selected && server.dest === app.state.lists.models.dest })
+  said.textContent = TEXT.loading
   let answer
   for (let tries = 0; sheet.open && !answer;) {
     try { answer = await ask('model.show', { ...at(server), model: name }) } catch { await rest(tries++) }
