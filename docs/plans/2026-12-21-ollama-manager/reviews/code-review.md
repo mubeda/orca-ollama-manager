@@ -302,3 +302,39 @@ Antigravity:
 | 6: as Codex 14 | fixed | |
 | 7: the models are read again after every attempt | fixed | As Codex 9 |
 | 8: a pull says that it waits for a deletion that has ended | fixed | |
+
+## Task 2.3 (round 1), and the fixes of 2.2
+
+Codex:
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| 1: a deletion puts an old list over what changed meanwhile | fixed | It takes only its own model out of the list that is shown now, and older readings no longer count |
+| 2: a deletion confirmed for a server that moved asks the new one | fixed | The new place hears nothing. The next question comes from the list the panel shows of it anyway, and the model is looked at again before it is deleted |
+| 3: Unload is offered on a server that is Not Ollama or Too old | fixed | Nothing is offered there, Resume included, and open forms and questions close |
+| 4: Cancel does not end a load while the memory is read after it | fixed | A load is over with the server's answer. The memory is read after that |
+| 5: a repeated reading can turn an update around | fixed | The earlier rejection was wrong: another program can change the model between the two. Only the first answer after the pull counts |
+| 6: every deletion opens a connection, against P9 and the spec | fixed | Both requests go over the kept connection in one turn, with nothing between them |
+| 7: the panel takes two names of one model for two models | fixed | The worker gives every item the full name of its model, and the panel compares that |
+| 8: an open menu keeps what can no longer be done | fixed | It closes when its entries would be others |
+| 9: more than 1,000 parts, or parts with very long names, give a wrong percentage | fixed | Then no numbers are shown |
+| 10: a load pushes a saved pull out of the list, which comes back after a restart, and dismissing a load writes | fixed | The list is written exactly when what is saved changed |
+| 11: the time can be changed after the form was sent | fixed | |
+| 12: an end is announced twice when the answer to the start comes late | fixed | Each run is announced as ended once |
+| 13: the test of progress does not enforce the 2 s | fixed | It does, for the version that the answer named |
+| 14: the test of a load during an unload takes the claim by hand | fixed | A held unload and a held deletion, each ending well and badly |
+
+Antigravity:
+
+| Finding | Outcome | Reason or evidence |
+|---|---|---|
+| 1: as Codex 1 | fixed | |
+| 2: as Codex 3 | fixed | Unload is offered only while the server runs |
+| 3: as Codex 7 | fixed | |
+| 4: as Codex 4, also behind a slow request | fixed | Not over the connection of the load, as proposed, because the spec keeps that for the load. The load does not wait for the reading at all |
+| 5: as Codex 12, and of two runs of one pull the later one can be lost | fixed | |
+| 6: the same refusal twice is not read out in the forms | fixed | |
+| 7: as Codex 10, also with a list that cannot be read | fixed | |
+| 8: as Codex 13 | fixed | |
+
+Automated security review of the commits of 2.1 and 2.2: a server could fill the memory with parts of a pull. Fixed, at most 1,000 are kept.

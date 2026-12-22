@@ -19,8 +19,8 @@ Branch: feat/ollama-manager-plugin
 | 1.6 | Panel with models, details and models in memory | 1 | Closed | claude | |
 | 2.1 | Pull models | 2 | Closed | claude | |
 | 2.2 | Update and delete models | 2 | Closed | claude | |
-| 2.3 | Load and unload models | 2 | In progress | claude | |
-| 2.4 | Status bar and notifications | 2 | Open | | |
+| 2.3 | Load and unload models | 2 | Closed | claude | |
+| 2.4 | Status bar and notifications | 2 | In progress | claude | |
 | 3.1 | SSH command that nothing can loosen | 3 | Open | | |
 | 3.2 | SSH servers in the panel | 3 | Open | | |
 | 3.3 | Start and stop Ollama on this computer | 3 | Open | | |
@@ -42,3 +42,5 @@ Branch: feat/ollama-manager-plugin
 - 2026-12-22 00:12 2.1 In progress.
 - 2026-12-22 01:45 2.1 Closed. Executed by: claude. Evidence: npm test, 265 pass; reviewed by Codex and Antigravity in two rounds, reviews/code-review.md. Commits: d545dbb.
 - 2026-12-22 01:45 2.2 Closed. Executed by: claude. Evidence: npm test, 285 pass; reviewed by Codex and Antigravity, reviews/code-review.md. Commits: f10505a.
+- 2026-12-22 02:20 2.3 Closed. Executed by: claude. Evidence: npm test, 312 pass; reviewed by Codex and Antigravity, reviews/code-review.md. Commits: 56f5460.
+- 2026-12-22 02:20 2.4 In progress.
