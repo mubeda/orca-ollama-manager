@@ -379,7 +379,8 @@ export function createState({ servers, connect, local, now = Date.now, timings =
         const entry = entryOf(server)
         if (server.kind !== 'ssh' || server.id === follow.id) continue
         if (entry.connected?.()) runs(entry)
-        else if (!entry.lost && !(entry.status.state === 'running' && entry.linked?.())) disconnected(entry)
+        else if (!entry.lost && !entry.linked?.()) disconnected(entry)
+        else if (!entry.lost && entry.status.state !== 'running') entry.status = { ...NOT_CHECKED } // an operation connects, or waits for its answer
       }
       changed()
     } else if (!pages.size && open) {
@@ -510,6 +511,7 @@ export function createState({ servers, connect, local, now = Date.now, timings =
       return { name: server.name, ...entryOf(server).status }
     },
     pages: () => pages.size,
+    opened: () => open?.signal, // aborts when the last panel closes
     onPages: fn => on(listeners.pages, fn),
     onChange: fn => on(listeners.change, fn),
     show(kind, items) {

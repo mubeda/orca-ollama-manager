@@ -57,7 +57,7 @@ export async function stopped(t, about) {
 if (process.argv[1] === OWN) {
   const { OLLAMA_HOST, FAKE_OLLAMA } = process.env
   console.log(`settings ${JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(OLLAMA_|https?_proxy|no_proxy)/i.test(name))))}`)
-  console.error('proxy http://me:se@cret@proxy.example:8080')
+  console.error('proxy http://me:se@cr/et@proxy.example:8080 HTTPS_PROXY:me:se@cret@proxy.example:8081')
   if (FAKE_OLLAMA === 'exit') {
     console.error('Error: listen tcp 127.0.0.1:11434: bind: address already in use')
     process.exit(1)

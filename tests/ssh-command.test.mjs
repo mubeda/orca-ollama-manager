@@ -187,7 +187,7 @@ test('all questions about one connection have one time limit', async t => {
 // The SSH client of this system
 
 const found = (() => { try { execFileSync(sshProgram(), ['-V'], { stdio: 'ignore' }); return true } catch { return false } })()
-const withClient = found ? test : name => test(`${name} (not executed: no ssh on this system)`, { skip: true })
+const withClient = found || process.env.GITHUB_ACTIONS ? test : name => test(`${name} (not executed: no ssh on this system)`, { skip: true })
 
 const OPPOSITE = {
   ClearAllForwardings: 'no', StrictHostKeyChecking: 'accept-new', BatchMode: 'no', NoHostAuthenticationForLocalhost: 'yes', VerifyHostKeyDNS: 'yes',
@@ -195,6 +195,13 @@ const OPPOSITE = {
   Tunnel: 'yes', RemoteCommand: 'echo x', AddKeysToAgent: 'yes', ConnectionAttempts: '5', LogLevel: 'QUIET', ConnectTimeout: '99',
   NoHostAuthenticationForProxyCommand: 'yes', GSSAPIKeyExchange: 'yes', ForkAfterAuthentication: 'yes'
 }
+
+withClient('on Windows the client that is used is the one of the system', t => {
+  const { stderr } = spawnSync(sshProgram(), ['-V'], { encoding: 'utf8' })
+  t.diagnostic(`${sshProgram()}: ${stderr.trim()}`)
+  // Git brings another one, which comes first in the shell of a workflow.
+  if (process.platform === 'win32') assert.match(sshProgram(), /\\System32\\OpenSSH\\ssh\.exe$/)
+})
 
 withClient('the real client keeps to every option against a configuration that says the opposite', async t => {
   const plain = configuration(join(folder(t), 'my config'), { 'Host nothing': {} })

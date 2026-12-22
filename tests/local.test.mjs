@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync, execSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -10,7 +10,7 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { createLocal, runProgram } from '../worker/local.mjs'
 import { model, startOllama } from './fake-ollama.mjs'
 import { UP, computer, stopped } from './fake-ollama-command.mjs'
-import { setup, until } from './plugin.mjs'
+import { FAST, add, another, setup, until } from './plugin.mjs'
 
 const WINDOWS = process.platform === 'win32'
 const APP = '/Applications/Ollama.app'
@@ -29,9 +29,9 @@ function below(pid) {
 }
 
 // A worker on such a computer.
-async function begin(t, about) {
+async function begin(t, about, more) {
   const { options, ...pc } = await stopped(t, about)
-  const made = await setup(t, options)
+  const made = await setup(t, { ...options, ...more })
   const server = check => soon(() => made.page.server(check, 'local'))
   return { ...made, ...pc, server, act: async (name, which) => made.page.ask(`local.${name}`, name === 'stop' ? { which: which ?? (await server(() => true)).stop } : {}) }
 }
@@ -145,7 +145,7 @@ test('an Ollama that ends at once did not start, and its last lines are shown', 
   const { state, reason, next, output, stop } = await server(({ output }) => output)
   assert.deepEqual([state, reason, next, stop], ['not-running', 'Ollama did not start. It ended with code 1.', 'start', null])
   assert.match(output, /\nError: listen tcp 127\.0\.0\.1:11434: bind: address already in use$/)
-  assert.match(output, /proxy http:\/\/proxy\.example:8080/, 'without the password')
+  assert.match(output, /^proxy …@proxy\.example:8080 …@proxy\.example:8081$/m, 'without the password')
   await soon(() => outputs().every(name => before.includes(name)))
 })
 
@@ -173,6 +173,18 @@ test('an Ollama that ends after its time was over is not said to run any more', 
   const { reason, stop } = await server(({ next }) => next === 'start')
   assert.match(reason, /^Ollama did not start\. It ended with signal SIGKILL\.$/)
   assert.equal(stop, null)
+})
+
+test('what is shown of an Ollama that ended is current, also when another server is selected and nothing is checked again soon', async t => {
+  const { page, server, act, started } = await begin(t, { acts: 'mute', timings: { ...UP, upMs: 1000 } }, { timings: { ...FAST, checkMs: 60_000, memoryMs: 60_000 } })
+  const other = await another(t)
+  await server(({ next }) => next === 'start')
+  await act('start')
+  await server(({ reason }) => /It still runs/.test(reason))
+  const { id: serverId, dest } = await add(page, { kind: 'address', address: other.url })
+  assert.ok((await page.ask('select', { serverId, dest })).ok)
+  started[0].child.kill('SIGKILL')
+  assert.match((await server(({ next }) => next === 'start')).reason, /^Ollama did not start\. It ended with/)
 })
 
 test('an Ollama that ended after it had answered is not said to have failed to start', async t => {
@@ -207,6 +219,25 @@ test('nobody asks whether it is up any more once the panel is closed', async t =
   assert.equal(asked, before)
 })
 
+test('a question whether it is up that still waits for its turn is not sent after the panel closed', async () => {
+  const opened = new AbortController()
+  const asked = []
+  const answers = signal => {
+    asked.push(signal)
+    if (asked.length < 2) return 'unreachable'
+    return new Promise(resolve => signal.addEventListener('abort', () => resolve('cancelled')))
+  }
+  const pc = computer({ spawn: () => Object.assign(new EventEmitter(), { unref() {}, pid: undefined, exitCode: null, signalCode: null }) })
+  const local = createLocal({ ...pc, localUrl: 'http://127.0.0.1:1', answers, watched: () => opened.signal.aborted ? undefined : opened.signal, timings: UP })
+  let over
+  local.start().then(() => { over = true })
+  await until(() => asked.length === 2)
+  opened.abort()
+  await until(() => over)
+  assert.equal(asked.length, 2)
+  await local.close()
+})
+
 test('what went wrong at a start is over once Ollama answers', async t => {
   const { server, act, port } = await begin(t, { acts: 'exit' })
   await server(({ next }) => next === 'start')
@@ -227,42 +258,39 @@ test('a command that cannot be run says why', async t => {
   assert.match((await server(({ reason }) => /did not start/.test(reason))).reason, /ENOENT/)
 })
 
-test('only the person can read what Ollama prints', { skip: WINDOWS && 'file modes' }, async t => {
+test('only the person can read what Ollama prints, and it is not left in a file while it runs', async t => {
   const before = outputs()
-  const { server, act } = await begin(t, { acts: 'mute' })
+  const left = () => outputs().filter(name => !before.includes(name)).map(name => join(tmpdir(), name))
+  const modes = []
+  const pc = computer({ acts: 'mute' })
+  t.after(() => { for (const { child } of pc.started) child.kill('SIGKILL') })
+  const { server, act } = await begin(t, {
+    spawn(...how) {
+      const [folder] = left()
+      modes.push(...[folder, join(folder, readdirSync(folder)[0])].map(path => statSync(path).mode & 0o777))
+      return pc.spawn(...how)
+    }
+  })
   await server(({ next }) => next === 'start')
-  const start = act('start')
+  act('start').catch(() => {})
   await server(({ stop }) => stop)
-  const [folder] = outputs().filter(name => !before.includes(name))
-  const path = join(tmpdir(), folder)
-  assert.equal(statSync(path).mode & 0o777, 0o700)
-  assert.equal(statSync(join(path, readdirSync(path)[0])).mode & 0o777, 0o600)
-  await act('stop')
-  await start
-  await soon(() => !outputs().includes(folder))
-})
-
-test('what Ollama printed is deleted once it answers, or when the worker ends before', async t => {
-  const before = outputs()
-  const left = () => outputs().filter(name => !before.includes(name))
-  const { server, act, started } = await begin(t)
-  await server(({ next }) => next === 'start')
-  await act('start')
   await soon(() => !left().length)
-  assert.ok(lives(started[0].child.pid))
-
-  const mute = await begin(t, { acts: 'mute' })
-  await mute.server(({ next }) => next === 'start')
-  mute.act('start').catch(() => {})
-  await mute.server(({ stop }) => stop)
-  assert.equal(left().length, 1)
-  await mute.worker.close()
-  assert.deepEqual(left(), [])
-  assert.ok(lives(mute.started[0].child.pid))
+  assert.ok(lives(pc.started[0].child.pid))
+  if (!WINDOWS) assert.deepEqual(modes, [0o700, 0o600])
 })
 
 test('a worker that ends while Ollama is about to be started starts nothing', async () => {
   const before = outputs()
+  for (const [platform, found] of [['darwin', COMMAND], ['darwin', APP], ['win32', 'C:\\Me\\Programs\\Ollama\\ollama app.exe']]) {
+    const answer = Promise.withResolvers()
+    const pc = computer({ platform, found: [found], env: { LOCALAPPDATA: 'C:\\Me' } })
+    const local = createLocal({ ...pc, localUrl: 'http://127.0.0.1:1', answers: () => answer.promise, timings: UP })
+    const start = local.start()
+    await local.close()
+    answer.resolve('unreachable') // in the moment in which the worker ended
+    await start
+    assert.deepEqual([pc.started, pc.ran], [[], []])
+  }
   for (const found of [COMMAND, APP]) {
     const asked = Promise.withResolvers()
     let given
@@ -283,6 +311,7 @@ test('a program that was ended did not succeed, and it is ended when nobody wait
   assert.equal(await run('console.log(1)'), '1\n')
   await assert.rejects(run('console.log(1); process.exitCode = 3'), /ended with code 3/)
   await assert.rejects(run('process.kill(process.pid, "SIGKILL")'), /ended with/)
+  await assert.rejects(run('', { signal: AbortSignal.abort() }), { name: 'AbortError' })
   const controller = new AbortController()
   const asked = Date.now()
   setTimeout(() => controller.abort(), 100)
@@ -458,9 +487,9 @@ test('one that does not end when it is asked is ended', { skip: WINDOWS && 'noth
 
 test('a server that something else started has no Stop, and the panel says where to stop it', async t => {
   for (const [platform, found, text, command] of [
-    ['darwin', [APP, COMMAND], /menu bar/, null], ['darwin', [COMMAND], /where it was started/, port => `kill $(lsof -t -iTCP:${port} -sTCP:LISTEN)`], ['darwin', [], /where it was started/, null],
-    ['linux', [UNIT, COMMAND], /service/, 'sudo systemctl stop ollama'], ['linux', [COMMAND], /where it was started/, port => `fuser -k -TERM ${port}/tcp`],
-    ['win32', ['C:\\Me\\Programs\\Ollama\\ollama app.exe'], /taskbar/, null], ['win32', ['C:\\Me\\Programs\\Ollama\\ollama.exe'], /where it was started/, port => `powershell -Command "taskkill /f /t /pid (Get-NetTCPConnection -LocalPort ${port} -State Listen).OwningProcess"`]
+    ['darwin', [APP, COMMAND], /menu bar/, null], ['darwin', [COMMAND], /where it was started/, port => `kill $(lsof -t -a -c ollama -iTCP:${port} -sTCP:LISTEN)`], ['darwin', [], /where it was started/, null],
+    ['linux', [UNIT, COMMAND], /service/, 'sudo systemctl stop ollama'], ['linux', [COMMAND], /where it was started/, port => `kill $(ss -Hltnp 'sport = :${port}' | sed -n 's/.*"ollama",pid=\\([0-9]*\\).*/\\1/p')`],
+    ['win32', ['C:\\Me\\Programs\\Ollama\\ollama app.exe'], /taskbar/, null], ['win32', ['C:\\Me\\Programs\\Ollama\\ollama.exe'], /where it was started/, port => `powershell -Command "taskkill /f /t /pid (Get-Process ollama | Where-Object Id -in (Get-NetTCPConnection -LocalPort ${port} -State Listen).OwningProcess).Id"`]
   ]) {
     const { page, ollama } = await setup(t, { computer: computer({ platform, found, env: { LOCALAPPDATA: 'C:\\Me' } }) })
     const { stop, stopHint } = await page.server(({ state }) => state === 'running', 'local')
@@ -510,15 +539,20 @@ test('a pull there is interrupted by Stop', async t => {
   assert.equal((await soon(async () => (await page.list('operations')).find(({ state }) => state !== 'running'))).state, 'interrupted')
 })
 
-test('the command that the panel gives stops such a server on this system', async t => {
+test('the command that the panel gives finds such a server on this system, and no program of another name', async t => {
   const [platform, command] = WINDOWS ? ['win32', 'C:\\Me\\Programs\\Ollama\\ollama.exe'] : [process.platform, COMMAND]
   const { server, act, started, port } = await begin(t, { platform, found: [command], env: { LOCALAPPDATA: 'C:\\Me' }, ...WINDOWS && { run: async () => '[{},{}]' } })
   await server(({ next }) => next === 'start')
   await act('start')
-  const local = createLocal({ ...computer({ platform, found: [command], env: { LOCALAPPDATA: 'C:\\Me' } }), localUrl: `http://127.0.0.1:${port}` })
-  try { execSync(local.about(true).stopHint.command, { stdio: 'pipe' }) } catch (error) {
-    if (/not found/.test(error.stderr)) return t.diagnostic(`not executed: ${error.stderr}`)
-    throw error
-  }
-  await soon(() => !lives(started[0].child.pid))
+  const [{ child: { pid } }] = started
+  const pc = computer({ platform, found: [command], env: { LOCALAPPDATA: 'C:\\Me' } })
+  const text = createLocal({ ...pc, localUrl: `http://127.0.0.1:${port}` }).about(true).stopHint.command
+  // The part that finds the process. No test ends a process that it finds by a port.
+  const find = WINDOWS ? text.replace('taskkill /f /t /pid ', '') : /^kill \$\((.*)\)$/.exec(text)[1]
+  assert.notEqual(find, text)
+  const found = name => spawnSync(find.replaceAll('ollama', name), { shell: true, encoding: 'utf8' })
+  const own = platform === 'linux' ? readFileSync(`/proc/${pid}/comm`, 'utf8').trim() : 'node'
+  const { stdout, stderr } = found(own)
+  assert.equal(stdout.trim(), String(pid), stderr)
+  assert.equal(found('ollama').stdout.trim(), '')
 })

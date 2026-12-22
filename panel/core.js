@@ -7,6 +7,7 @@ const TEXT = {
   offline: 'The plugin does not answer. Trying again…',
   lost: 'The plugin did not answer. This may have been carried out, so look at the list before you try again.',
   noAnswer: 'The plugin did not answer. Try again.',
+  changedElsewhere: 'This server was changed or removed in the meantime.',
   states: {
     running: 'Running', 'not-running': 'Not running', 'not-installed': 'Not installed', 'not-answering': 'Not answering',
     'not-connected': 'Not connected', 'sign-in': 'Sign-in needed', 'not-ollama': 'Not Ollama', 'too-old': 'Too old', 'not-checked': 'Not checked'
@@ -116,7 +117,7 @@ function fill(node, props, children) {
 const el = (tag, props, ...children) => fill(document.createElement(tag), props, children)
 
 const ICONS = {
-  logo: ['M7 10V5.5a2 2 0 0 1 4 0V8h2V5.5a2 2 0 0 1 4 0V10', 'M6 21v-7a6 6 0 0 1 12 0v7', 'M10 14h.01', 'M14 14h.01', 'M11 17.5h2'],
+  logo: ['M4 4h16v7H4z', 'M4 13h16v7H4z', 'M8 7.500h.01', 'M8 16.500h.01', 'M12 7.500h4', 'M12 16.500h4'],
   plus: ['M12 5v14', 'M5 12h14'],
   refresh: ['M20 11a8 8 0 0 0-14.3-4L4 9', 'M4 4v5h5', 'M4 13a8 8 0 0 0 14.3 4L20 15', 'M20 20v-5h-5'],
   more: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
@@ -164,7 +165,7 @@ function commandLine(command) {
       const shown = event.currentTarget.parentElement
       const mark = value => {
         copied = value
-        for (const line of document.querySelectorAll('.command')) if (line.dataset.key === command) morph(line, commandLine(command))
+        for (const line of document.querySelectorAll('.command')) morph(line, commandLine(line.dataset.key))
       }
       getSelection().selectAllChildren(shown.querySelector('code'))
       if (!document.execCommand('copy')) return say(TEXT.copyByHand)

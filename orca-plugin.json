@@ -6,6 +6,8 @@
   "name": "Ollama Manager",
   "version": "0.1.0",
   "description": "Manage Ollama on this computer and on other servers: models, downloads and what is in memory.",
+  "icon": "assets/icon.png",
+  "cover": { "path": "assets/cover.png", "alt": "The Ollama panel in Orca’s sidebar with three servers, a download in progress and a model in memory." },
   "license": "Apache-2.0",
   "repository": "https://github.com/mubeda/orca-ollama-manager",
   "engines": { "orca": ">=1.4.291" },

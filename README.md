@@ -1,2 +1,97 @@
-# orca-ollama-manager
-Ollama Manager Orca Plugin
+# Ollama Manager for Orca
+
+An [Orca](https://orca.dev) plugin that manages Ollama servers from the sidebar: the one on this computer, others in your network, and those you reach over HTTPS or SSH.
+
+![The Ollama panel in Orca's sidebar with three servers, a download in progress and a model in memory](assets/cover.png)
+
+This is an independent project. It is not made or endorsed by Ollama or Orca.
+
+## What it does
+
+- Shows each server with its state and version. When one cannot be used, the panel gives the reason and the next step.
+- Lists the installed models with size, quantization and details, and lets you search, pull, update and delete them.
+- Shows what is in memory and how much of it is on the GPU. You can load a model for 5 minutes, 30 minutes, an hour or until you unload it.
+- Keeps a pull running while the panel is closed and tells you when it ends. If Orca quits during a pull, the panel offers to resume it.
+- Starts Ollama on this computer, and stops it again if the panel started it with the `ollama` command.
+
+You need Orca 1.4.291 or later and Ollama 0.5.0 or later.
+
+## Install
+
+```bash
+orca plugin install mubeda/orca-ollama-manager
+```
+
+On Linux, type `orca-ide` instead of `orca`, which is often the desktop's screen reader. If your terminal does not know the command, see [Orca's page about it](https://orca.dev/docs/cli/overview).
+
+Orca shows what the plugin may do and asks you to approve it. The plugin runs its own code with your user account's access to the computer. It asks for four things: showing notifications, and keeping its own data, secrets and settings.
+
+Open the panel from its tab in the right sidebar. With a project open, the Ollama item in the status bar and the command "Ollama: Open the panel" do the same.
+
+## Add a server
+
+This computer is always in the list, at `http://127.0.0.1:11434`. For any other server choose **Add server**.
+
+| Server | What you enter | When to use it |
+|---|---|---|
+| Address | `http://gpu-box:11434` | Ollama listens in your network |
+| Address with a token | `https://ollama.example.com` and an access token | A proxy in front of Ollama asks for a bearer token |
+| SSH | `alice@gpu-box` and Ollama's port on that computer | Ollama listens only on `127.0.0.1` there |
+
+**Test connection** checks what stands in the form and saves nothing.
+
+An SSH server uses the `ssh` command of your system and your own `~/.ssh/config`. The plugin never answers a question from `ssh`, so the host key must be known and the login must work with a key or an agent. If it does not, the panel shows the command to run once in a terminal.
+
+## What it never does
+
+- Send a token to another address than the one you entered it for, or over plain `http`.
+- Follow a redirect, or skip a certificate check. Certificates are checked by your operating system, so a private authority works if your computer trusts it.
+- Accept an unknown SSH host key or ask for an SSH password.
+- Open a port on this computer. Each SSH connection carries its data through the input and output of one `ssh` process.
+- Contact a server while the panel is closed and no pull or load is running.
+- Stop an Ollama that it did not start. It tells you where to stop it instead.
+
+## Where tokens are kept
+
+Orca keeps them in the key store of your operating system. On a Linux session without a key store the plugin refuses to save a token, and servers without one still work. A saved token is never shown again; you can replace or remove it.
+
+## Known limits
+
+- An SSH server can be reached through one jump host, not through several.
+- A token needs an `https` address.
+- When Ollama is a systemd service on Linux, the panel shows the command that starts or stops it and does not run it.
+- The panel looks for this computer's Ollama at `127.0.0.1:11434` only. An `ollama serve` that it starts listens there, whatever `OLLAMA_HOST` says. The Ollama app keeps its own settings, so one that is set to listen in your network still does.
+- After Orca was started again, the panel can no longer stop an Ollama that it started before. It shows the command that does.
+
+## Development
+
+You need Node 24 or later, `openssl`, and Google Chrome, Chromium or Microsoft Edge. On macOS the tests also use `lsof`, on Linux `ss`. Where `sshd` is installed, the SSH tests start one of their own; elsewhere they skip that part.
+
+```bash
+npm ci
+npm test
+```
+
+The panel is one HTML file, `panel/ollama.html`. `npm run build` makes it from the other files in `panel/`, and `npm test` stops if you forgot to.
+
+The tests use stand-ins for Ollama and `ssh`. They never start your Ollama, change its models or read your SSH configuration.
+
+`tests/trust-system.mjs` adds and removes trusted certificate authorities for real, so it runs only on GitHub's own machines and refuses to run anywhere else.
+
+## What was checked where
+
+| Check | macOS | Linux | Windows |
+|---|---|---|---|
+| Automated tests | yes | pending | pending |
+| Certificates trusted and distrusted on the real system | pending | pending | pending |
+| The system's own SSH client keeps to the plugin's rules | yes | yes | yes |
+| The plugin in Orca | pending | pending | pending |
+| A real SSH host, from the plugin in Orca | pending | pending | pending |
+| Start and Stop with a stand-in `ollama`, from the plugin in Orca | pending | pending | pending |
+| Start with the real Ollama | pending | not planned | not planned |
+
+"Pending" means that nobody has seen it work there yet.
+
+## License
+
+[Apache License 2.0](LICENSE)

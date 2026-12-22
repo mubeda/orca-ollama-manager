@@ -149,6 +149,19 @@ test('Test connection over SSH shows the version, or the reason with its command
   assert.equal(orca.data.storage.size, 0)
 })
 
+test('a command that was copied is not marked any more once another one is', async t => {
+  const { click, addSsh, type, choose, waitFor, text } = await withSsh(t, { hosts: { 'gpu-box': { refuse: 'unknown' }, strange: { refuse: 'unknown' } }, saved: [{ host: 'gpu-box' }] })
+  await choose('gpu-box')
+  await waitFor('.empty', /does not know the host key/)
+  await click('Copy', '.empty')
+  await addSsh()
+  await type('host', 'strange')
+  await click('Test connection')
+  await waitFor('.result', /does not know the host key/)
+  await click('Copy', '.result')
+  assert.deepEqual([await text('.result button'), await text('.empty .command button')], ['Copied', 'Copy'])
+})
+
 test('a saved SSH server is changed in the same form, which offers no other kind', async t => {
   const { box, far, edit, type, value, fields, click, until, dialog } = await withSsh(t, { saved: [{ host: 'alice@gpu-box:2222', name: 'Box', port: 1 }] })
   await edit('Box')

@@ -77,7 +77,11 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
   connect ??= async (server, link) => open(server, server.url && await unless(AbortSignal.timeout(limits.checkMs), servers.tokenFor(server.id, server.url), noKeyStore), link)
   const [{ url, dest }] = servers.list()
   const local = createLocal({
-    ...computer, localUrl: url, onChange: () => state.changed(), watched: () => state.pages() > 0,
+    ...computer, localUrl: url, watched: () => state.opened(),
+    onChange(ended) {
+      state.changed()
+      if (ended) state.check(LOCAL_ID).catch(report)
+    },
     async answers(signal) {
       try { await (await state.clientFor(LOCAL_ID, dest)).version({ signal }) } catch (error) { return error.kind }
     }

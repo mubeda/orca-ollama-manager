@@ -278,7 +278,7 @@ each('neither the worker nor its SSH processes listen on a port', async (t, clie
 
 const hasClient = (() => { try { execFileSync(sshProgram(), ['-V'], { stdio: 'ignore' }); return true } catch { return false } })()
 const withSshd = sshd ? test : (name, run) => test(`${name} (not executed: no sshd on this system)`, { skip: true }, run)
-const withClient = hasClient ? test : (name, run) => test(`${name} (not executed: no ssh on this system)`, { skip: true }, run)
+const withClient = hasClient || process.env.GITHUB_ACTIONS ? test : (name, run) => test(`${name} (not executed: no ssh on this system)`, { skip: true }, run)
 
 // Ends the worker by force and gives how long its SSH processes lived on.
 async function orphans({ child }, ms) {
@@ -718,10 +718,23 @@ test('a load without an answer goes on when the panel closes while the server is
   await soon(() => paths(far, '/api/generate') && paths(far, '/api/version'))
   page.close()
   await soon(() => !worker.state.pages() && far.sockets.size === 1)
-  assert.equal(worker.state.selected().state, 'not-connected')
   answer.resolve()
   await soon(() => !worker.operations.running())
   assert.equal((await ended(open(), 'one')).state, 'done')
+})
+
+test('a server is not said to be without a connection when the panel is opened while a load there has no answer', async t => {
+  const answer = Promise.withResolvers()
+  const { page, worker, open, far, here, ask } = await behind(t, { far: { models: [model('one')], behavior: { '/api/version': SILENT, '/api/generate': { until: answer.promise } } }, state: 'not-checked' })
+  await ask('model.load', { model: 'one', keepAlive: null })
+  await soon(() => paths(far, '/api/generate') && paths(far, '/api/version'))
+  await page.ask('select', { serverId: 'local', dest: 'local' })
+  page.close()
+  await soon(() => !worker.state.pages() && far.sockets.size === 1)
+  const later = open()
+  assert.equal((await later.server(() => true, here.serverId)).state, 'not-checked')
+  answer.resolve()
+  assert.equal((await ended(later, 'one')).state, 'done')
 })
 
 test('an operation on a server that was not connected goes on when the panel is opened again before it connects', async t => {
@@ -864,7 +877,7 @@ test('a server that is not selected shows Running when the panel opens while an 
   const { length } = runs()
   const later = open()
   await reached(later, here, 'running')
-  assert.equal((await later.server(() => true, serverId)).state, 'not-connected')
+  assert.equal((await later.server(() => true, serverId)).state, 'not-checked') // its pull still connects
   await wait(LOOKS)
   assert.equal(runs().length, length)
 })

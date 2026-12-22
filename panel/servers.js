@@ -305,7 +305,8 @@ function openServerForm(server, focus) {
   async function test() {
     const answer = await send('test')
     if (!answer) return
-    if (answer.ok) result = { ok: true, text: texts.works(answer.version) }
+    if (server && !latest(server)) result = { ok: false, text: TEXT.changedElsewhere }
+    else if (answer.ok) result = { ok: true, text: texts.works(answer.version) }
     showErrors()
   }
 

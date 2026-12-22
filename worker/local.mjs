@@ -1,6 +1,6 @@
 import { spawn as spawnProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, open, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, open, rm } from 'node:fs/promises'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -20,6 +20,7 @@ const USUAL_HOST = /^(?:(?:127\.0\.0\.1|localhost)?(?::11434)?|http:\/\/(?:127\.
 // Runs a program to its end and gives what it printed. What it started may go on, unless it took too long.
 export function runProgram(program, args, { env, ms, signal }) {
   return new Promise((resolve, reject) => {
+    signal?.throwIfAborted()
     const start = Date.now()
     const child = spawnProcess(program, args, { env, detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
     let output = ''
@@ -46,19 +47,26 @@ export function runProgram(program, args, { env, ms, signal }) {
   })
 }
 
-// The last lines of what Ollama printed, without the password of a proxy, which it prints with its settings.
+// The last lines of what Ollama printed. With its settings it prints a proxy and its password, also one without `http://`,
+// so nothing that stands before an at sign is shown.
 async function lastLines(file) {
-  const text = await readFile(file, 'utf8').catch(() => '')
-  return text.slice(-MOST_READ).replace(/\x1b\[[\d;]*m/g, '').replace(/\/\/[^\s/]*@/g, '//').split(/\r?\n/).filter(line => line.trim())
+  let text = ''
+  try {
+    const { size } = await file.stat()
+    const { buffer, bytesRead } = await file.read({ buffer: Buffer.alloc(Math.min(size, MOST_READ)), position: Math.max(0, size - MOST_READ) })
+    text = buffer.toString('utf8', 0, bytesRead)
+  } catch {}
+  return text.replace(/\x1b\[[\d;]*m/g, '').replace(/\S*@/g, '…@').split(/\r?\n/).filter(line => line.trim())
     .slice(-10).map(line => line.slice(0, 300)).join('\n').slice(-2000)
 }
 
 // Ollama on this computer: what is installed, and starting and stopping it. `answers` asks its address once and gives
-// the kind of the error, or nothing when it answered. `watched` says whether a panel is open. The functions are options
+// the kind of the error, or nothing when it answered. `watched` gives a signal that lasts while a panel is open, or nothing
+// when none is. `onChange` hears `true` when Ollama ended. The functions are options
 // so that no test starts a real Ollama.
 export function createLocal({
   platform = process.platform, env = process.env, home = homedir(), exists = existsSync, run = runProgram, spawn = spawnProcess,
-  answers, watched = () => true, timings = TIMES, localUrl, onChange = () => {}
+  answers, watched = () => new AbortController().signal, timings = TIMES, localUrl, onChange = () => {}
 }) {
   const windows = platform === 'win32'
   const { join, isAbsolute } = windows ? path.win32 : path.posix
@@ -113,12 +121,15 @@ export function createLocal({
     }
     all.OLLAMA_HOST = host
 
-    // Only for the reason why it does not start: it is deleted once Ollama answers, because Ollama prints its settings, too.
+    // Only for the reason why it does not start. Ollama prints its settings, too, so the file is deleted at once and read
+    // through `printed`. On Windows that can fail while it is open, so `forget` deletes it again.
     // shortcut: a deleted file still takes space until the server ends. Cap it when that is too much.
     const folder = await mkdtemp(path.join(tmpdir(), 'ollama-manager-output-'))
     const file = path.join(folder, 'output.txt')
     const output = await open(file, 'w', 0o600)
-    const mine = { note: notes.join(' ') || null, start: Date.now(), forget: () => rm(folder, { recursive: true, force: true }).catch(() => {}) }
+    const printed = await open(file, 'r')
+    const remove = () => rm(folder, { recursive: true, force: true }).catch(() => {})
+    const mine = { note: notes.join(' ') || null, start: Date.now(), forget: () => printed.close().then(remove, remove) }
     try {
       closing.signal.throwIfAborted()
       // It leads a session of its own and writes to a file, so it does not end with Orca.
@@ -129,16 +140,17 @@ export function createLocal({
           mine.ended = reason
           if (running === mine) running = undefined
           if (mine.stopped) endTree(mine.child, mine.start, 'SIGKILL') // what it left
-          else if (!mine.answered) failed = { reason: `Ollama did not start. ${reason}`, output: await lastLines(file) }
+          else if (!mine.answered) failed = { reason: `Ollama did not start. ${reason}`, output: await lastLines(printed) }
           await mine.forget()
           resolve()
-          onChange()
+          onChange(true)
         }
         mine.child.on('error', error => over(error.message))
         mine.child.on('exit', (code, signal) => over(ending(code, signal)))
       })
-      mine.read = () => lastLines(file)
+      mine.read = () => lastLines(printed)
       running = mine
+      await remove()
     } catch (error) {
       await mine.forget()
       throw error
@@ -150,7 +162,7 @@ export function createLocal({
 
   async function begin() {
     failed = undefined
-    if (await answers(closing.signal) !== 'unreachable') return
+    if (await answers(closing.signal) !== 'unreachable' || closing.signal.aborted) return
     const { app, command } = detect()
     let mine
     try {
@@ -165,9 +177,10 @@ export function createLocal({
       return
     }
     const end = Date.now() + timings.upMs
-    const waits = () => !failed && !mine?.stopped && !closing.signal.aborted && watched()
+    let open
+    const waits = () => !failed && !mine?.stopped && !closing.signal.aborted && (open = watched())
     while (Date.now() < end && waits()) {
-      if (!SILENT.includes(await answers(AbortSignal.any([closing.signal, AbortSignal.timeout(end - Date.now())])))) return runs()
+      if (!SILENT.includes(await answers(AbortSignal.any([closing.signal, open, AbortSignal.timeout(end - Date.now())])))) return runs()
       await delay(timings.askMs, undefined, { signal: closing.signal }).catch(() => {})
     }
     if (!waits()) return
@@ -183,8 +196,10 @@ export function createLocal({
     const text = 'Stop it where it was started, for example in its terminal or container.'
     if (!command) return { text, command: null }
     const { port } = new URL(localUrl)
-    const stop = windows ? `powershell -Command "taskkill /f /t /pid (Get-NetTCPConnection -LocalPort ${port} -State Listen).OwningProcess"`
-      : platform === 'darwin' ? `kill $(lsof -t -iTCP:${port} -sTCP:LISTEN)` : `fuser -k -TERM ${port}/tcp`
+    // Each ends a program of this name only, because something else can use the port, for example the program that runs containers.
+    const stop = windows ? `powershell -Command "taskkill /f /t /pid (Get-Process ollama | Where-Object Id -in (Get-NetTCPConnection -LocalPort ${port} -State Listen).OwningProcess).Id"`
+      : platform === 'darwin' ? `kill $(lsof -t -a -c ollama -iTCP:${port} -sTCP:LISTEN)`
+        : `kill $(ss -Hltnp 'sport = :${port}' | sed -n 's/.*"ollama",pid=\\([0-9]*\\).*/\\1/p')`
     return { text: `${text} If this panel started it before Orca was started again, this command stops it:`, command: stop }
   }
 
