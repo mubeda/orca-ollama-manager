@@ -408,7 +408,7 @@ test('Test connection sends nothing when its server changed while the key store 
   const at = await add(page, { address: '127.0.0.1:1' })
   const { call } = orca.host
   let go
-  orca.host.call = (...args) => new Promise(resolve => { go = () => resolve(call(...args)) })
+  orca.host.call = (method, params) => method === 'secrets.protection' ? new Promise(resolve => { go = () => resolve(call(method)) }) : call(method, params)
   const tested = page.ask('server.test', { ...at, input: { kind: 'address', name: '', address: target.url }, token: TOKEN })
   await until(() => go)
   assert.ok((await page.ask('server.remove', { serverId: at.id, dest: at.dest })).ok)
@@ -682,7 +682,7 @@ test('Test connection ends when its server is removed, and with the worker', asy
   assert.equal(target.requests.length, 0)
 
   let asked = 0
-  orca.host.call = () => { asked++; return new Promise(() => {}) }
+  orca.host.call = method => { if (method === 'secrets.protection') asked++; return new Promise(() => {}) }
   const waiting = page.ask('server.test', { id: null, dest: null, ...form })
   await until(() => asked)
   await worker.close()
@@ -759,7 +759,7 @@ test('a change that is still running when the worker ends does not write over th
   const { orca, page, worker } = await setup(t)
   const { call } = orca.host
   let answer
-  orca.host.call = () => new Promise(resolve => { answer = () => resolve({ status: 'os-keyring' }) })
+  orca.host.call = (method, params) => method === 'secrets.protection' ? new Promise(resolve => { answer = () => resolve(call(method)) }) : call(method, params)
   const late = page.ask('server.save', { id: null, dest: null, input: { kind: 'address', name: 'Late', address: 'https://a.example' }, token: TOKEN }).catch(error => error)
   await until(() => answer)
   await worker.close()

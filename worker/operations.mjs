@@ -34,6 +34,7 @@ const put = op => list => [op, ...list.filter(({ id }) => id !== op.id)]
 export async function openOperations({ storage, servers, state, now = Date.now, onError = () => {} }) {
   const claims = new Map() // who works on a model of a server; `next` is a pull that waits for a deletion
   const progress = new Map() // of the running operations
+  const listeners = new Set() // of ends
   let list = []
   let problem = null
   let unsaved = null
@@ -75,7 +76,7 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
 
   const show = () => state.show('operations', list.map(view))
 
-  function view(op) {
+  function view({ untold, ...op }) {
     const server = servers.list().find(({ id }) => id === op.serverId)
     const open = PULLS.includes(op.kind) && (op.state === 'interrupted' || op.state === 'cancelled')
     const moved = open && server?.dest !== op.dest
@@ -191,6 +192,7 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
     showProgress()
     if (closing && end.state === 'cancelled' && stop.signal.reason === closing) return // the next start finds it as interrupted
     settle(list => list.map(one => one.id === op.id ? { ...one, ...end, endedAt: now() } : one))
+    if (PULLS.includes(op.kind)) for (const fn of listeners) fn(view({ ...op, ...end }))
   }
 
   async function start(op) {
@@ -309,13 +311,18 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
     locked = true
   }
   if (list.some(op => op.state === 'running')) {
-    settle(list => list.map(op => op.state === 'running' ? { ...op, state: 'interrupted', reason: 'The plugin was stopped while this was running.', endedAt: now() } : op))
+    settle(list => list.map(op => op.state === 'running' ? { ...op, state: 'interrupted', reason: 'The plugin was stopped while this was running.', endedAt: now(), untold: true } : op))
   }
   sync()
 
   return {
     claim,
     sync,
+    // What ended with an earlier worker, until a notification or a panel has told the person.
+    untold: () => list.filter(op => op.untold).map(view),
+    told() { if (list.some(op => op.untold)) settle(list => list.map(({ untold, ...op }) => op)) },
+    onEnded: fn => { listeners.add(fn) },
+    running: () => list.filter(op => op.state === 'running').length,
     problem: () => [unsaved, problem].filter(Boolean).join(' ') || null,
     // What runs on a server and keeps it from being changed.
     busy(serverId) {

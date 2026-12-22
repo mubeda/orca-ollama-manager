@@ -22,21 +22,42 @@ export function fakeOrca({ protection = 'os-keyring', data = { storage: new Map(
   const handlers = new Map()
   const lines = []
   const sizes = []
+  const commands = new Map()
+  const notifications = []
+  const statusBar = []
+  const host = {
+    'secrets.protection': () => ({ status: protection }),
+    'notifications.show'({ title, body }) {
+      assert.ok(title && body)
+      notifications.push({ title, body })
+      return { delivered: true }
+    },
+    'statusBar.update'({ id, text, tooltip, tone }) {
+      assert.equal(id, 'ollama')
+      assert.ok(tooltip.length <= 256, tooltip)
+      statusBar.push({ text, tooltip, tone })
+      return { ok: true }
+    }
+  }
   return {
     data,
     sizes,
-    notifications: [],
-    statusBar: [],
+    notifications,
+    statusBar,
     log: Object.assign(message => { lines.push(String(message)) }, { lines }),
     storage: store(data.storage),
     secrets: store(data.secrets, true),
     settings: store(data.settings),
-    commands: { register: () => ({ dispose() {} }) },
-    host: {
-      async call(method) {
-        assert.equal(method, 'secrets.protection')
-        return { status: protection }
+    commands: {
+      register(id, run) {
+        commands.set(id, run)
+        return { dispose: () => commands.delete(id) }
       }
+    },
+    command: async id => commands.get(id)(undefined, { signal: new AbortController().signal }),
+    host: {
+      has: method => method in host,
+      async call(method, params) { return host[method](copy(params)) }
     },
     panels: {
       handle(name, handler) {

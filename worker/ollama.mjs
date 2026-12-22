@@ -253,11 +253,14 @@ export function createClient({ base, agent, token, limits = LIMITS }) {
       })
     }
 
-    // Gives `work` one turn for several requests, so that no other comes between them. They pass its `line` on.
+    // Gives `work` one turn for several requests, so that no other comes between them. It starts when
+    // the turn has come, and its requests pass its `line` on.
     async function together(work) {
-      const line = { free: queue.free }
+      const before = queue.free
+      const line = { free: before }
       const { promise, resolve } = Promise.withResolvers()
       queue.free = promise
+      await before
       try { return await work(line) } finally { line.free.then(resolve) }
     }
 

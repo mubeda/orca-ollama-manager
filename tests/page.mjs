@@ -29,8 +29,12 @@ function browserPath() {
 
 let browser
 export async function closeBrowser() {
-  await browser?.close()
+  if (!browser) return
+  const { stdout, stderr } = browser.process()
+  await browser.close()
   browser = undefined
+  // Chrome starts its updater now and then, which would keep these open for minutes.
+  for (const stream of [stdout, stderr]) stream?.destroy()
 }
 
 // `speed` divides the page's own time limits, to match short times of the worker.

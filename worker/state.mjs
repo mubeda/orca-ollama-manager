@@ -8,7 +8,9 @@ export const TIMINGS = {
   stateMs: 25_000, // `state` is answered without a change
   gapMs: 250, // between two answers to `state`
   memoryMs: 5_000,
-  checkMs: 30_000
+  checkMs: 30_000,
+  startMs: 3000, // in which a panel that was open is drawn again after a start
+  barMs: 60_000 // the item in the status bar is sent again
 }
 const PART = { bytes: 498 * 1024, items: 1990 }
 const VERSIONS = 8
@@ -115,7 +117,7 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
     ].filter(Boolean).join(' ') || null
     const local = items.filter(item => !item.remote)
     const size = items.hidden || local.some(item => item.size === undefined) ? null : local.reduce((sum, item) => sum + item.size, 0)
-    entry[kind] = { items: named.slice(0, MOST_MODELS).map(item => ({ ...cut(item), is: canonicalName(item.name) })), total: items.length + (items.hidden ?? 0), size, readAt: now(), stale: false, note, read: number }
+    entry[kind] = { items: named.slice(0, MOST_MODELS).map(item => cut({ ...item, is: canonicalName(item.name) })), total: items.length + (items.hidden ?? 0), size, readAt: now(), stale: false, note, read: number }
     changed()
     return true
   }
@@ -133,9 +135,13 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
   function removedModel(id, name) {
     const entry = entries.get(id)
     if (!entry) return
-    entry.changed = ++entry.reads
     const { items, total, size, ...rest } = entry.models
-    const gone = items.find(item => item.name === name)
+    if (items.length < total) { // the next one of those that are left out takes its place
+      changedModels(id)
+      return readAgain('models', id, entry.dest)
+    }
+    entry.changed = ++entry.reads
+    const gone = items.find(item => item.is === cut({ is: canonicalName(name) }).is)
     if (gone) entry.models = { ...rest, items: items.filter(item => item !== gone), total: total - 1, size: size === null || gone.remote ? size : size - gone.size }
     changed()
   }
@@ -164,6 +170,11 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
         if (kind === 'memory') entry.memoryAt = Date.now() - asked < timings.memoryMs ? asked : Date.now()
       }
     }
+  }
+
+  // After an operation, which does not wait for this. A panel that is opened later reads everything itself.
+  function readAgain(kind, id, dest) {
+    if (open) background(read(kind, servers.get(id, dest), open.signal))
   }
 
   function failure(server, { kind, message }) {
@@ -375,13 +386,15 @@ export function createState({ servers, connect, now = Date.now, timings = TIMING
   }
 
   return {
-    enter, wait, list, clientFor, beginRead, publish, changedModels, removedModel, check, sync, changed,
-    // After an operation, also while no panel is open. It does not wait for this.
-    readAgain(kind, id, dest) { background(read(kind, servers.get(id, dest))) },
+    enter, wait, list, clientFor, beginRead, publish, changedModels, removedModel, readAgain, check, sync, changed,
     models: id => entries.get(id)?.models.items ?? [],
     signal: ended.signal,
     // Aborts when the server is removed or gets another destination or token, and when the worker ends.
     gone: (id, dest) => ended.signal.aborted ? ended.signal : entryOf(servers.get(id, dest)).gone.signal,
+    selected() {
+      const server = selected()
+      return { name: server.name, ...entryOf(server).status }
+    },
     pages: () => pages.size,
     onPages: fn => on(listeners.pages, fn),
     onChange: fn => on(listeners.change, fn),

@@ -22,7 +22,7 @@ writeFileSync(bundle, authority.cert)
 export const tlsAgent = () => createTlsAgent({ platform: 'linux', bundles: [bundle] })
 
 // The times of the plugin, a hundred times faster: a second takes 10 ms here.
-export const FAST = { presentMs: 500, stateMs: 250, gapMs: 3, memoryMs: 50, checkMs: 300 }
+export const FAST = { presentMs: 500, stateMs: 250, gapMs: 3, memoryMs: 50, checkMs: 300, startMs: 100, barMs: 600 }
 const PRESENT_LIMIT = 1200
 
 export async function until(check, what = 'waited 3 s in vain') {
@@ -82,7 +82,7 @@ function openPage(orca, name = randomUUID()) {
 
 export async function setup(t, { local = {}, orca = fakeOrca(), page = true, ...deps } = {}) {
   const ollama = await startOllama(local)
-  const worker = await start(orca, { timings: FAST, localUrl: ollama.url, tlsAgent, ...deps })
+  const worker = await start(orca, { timings: FAST, localUrl: ollama.url, tlsAgent, runOrca: async () => { throw new Error('no Orca here') }, ...deps })
   const pages = []
   const open = name => { const made = openPage(orca, name); pages.push(made); return made }
   t.after(async () => { for (const each of pages) each.close(); await worker.close(); await ollama.close() })

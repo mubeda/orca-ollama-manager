@@ -457,7 +457,7 @@ test('a page goes on with a new worker whose revision is lower', async t => {
     data.storage.set('servers', { v: 1, selected: 'local', loose: [], servers: [{ id: 'x', kind: 'address', name: 'New', url: 'http://127.0.0.1:1', dest: 'd' }] })
   })
   await until(() => row('New'))
-  assert.equal(box.worker.state.pages(), 1)
+  await until(() => box.worker.state.pages() === 1)
   await until(async () => /Not answering/.test(await row('New')))
   assert.equal(await page.$('.notice'), null)
 

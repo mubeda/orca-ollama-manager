@@ -1,7 +1,8 @@
 import { LIMITS, OllamaError, cancelled, createClient, cutText } from './ollama.mjs'
 import { openOperations } from './operations.mjs'
 import { InputError, openServers } from './servers.mjs'
-import { createState, unless } from './state.mjs'
+import { TIMINGS, createState, unless } from './state.mjs'
+import { createStatus } from './status.mjs'
 import { createTlsAgent } from './trust.mjs'
 
 const MOST = { bytes: 1024 * 1024, objects: 10_000 } // Orca drops a larger answer
@@ -29,7 +30,7 @@ function cutDetails({ capabilities, ...details }) {
   return { details: shown, cut: [...cut] }
 }
 
-export async function start(orca, { now, connect, tlsAgent = createTlsAgent, timings, limits = LIMITS, localUrl } = {}) {
+export async function start(orca, { now, connect, tlsAgent = createTlsAgent, timings = TIMINGS, limits = LIMITS, localUrl, runOrca } = {}) {
   const report = error => {
     try { orca.log(error.stack) } catch {}
   }
@@ -117,12 +118,16 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
   handle('operation.dismiss', async ({ id }) => { operations.dismiss(id) })
   handle('operation.clearEnded', async () => { operations.clearEnded() })
 
+  // Last, because it has timers and nobody could end them if something above failed.
+  const status = createStatus({ orca, state, operations, timings, runOrca, onError: report })
+
   return {
     state,
     servers,
     operations,
     async close() {
       ended = true
+      status.close()
       servers.close()
       await Promise.all([operations.close(), state.close()])
     }

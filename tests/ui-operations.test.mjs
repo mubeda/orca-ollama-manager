@@ -676,6 +676,16 @@ test('an open menu closes when it no longer offers what can be done', async t =>
   assert.deepEqual(await offered(box, 'one'), ['Details', 'Update', 'Delete'])
 })
 
+test('an open menu closes when its model runs on another host now', async t => {
+  const box = await open(t, { timings: SLOW, local: { models: [model('one')] } })
+  await box.waitFor('[data-key="models"]', /one/)
+  await box.click('Actions for one')
+  await box.page.waitForSelector('.menu')
+  Object.assign(box.ollama.models[0], { remote_host: 'https://ollama.com', remote_model: 'one' })
+  await box.box.worker.state.refresh('local')
+  await box.until(async () => !await box.page.$('.menu'))
+})
+
 test('the time that was sent stays chosen until the answer is there', async t => {
   const box = await open(t, { timings: SLOW, local: { models: [model('one')] } })
   const { page } = box

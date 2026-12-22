@@ -25,7 +25,10 @@ function modelRow(model) {
   const { name, size, parameters, quantization, family, modified, remote } = model
   const date = Date.parse(modified) // the year 1 when the server does not know
   const loading = loadingOn(model)
-  const labels = () => modelActions(model).map(({ label }) => label).join()
+  const labels = () => {
+    const now = app.items('models')?.find(({ is }) => is === model.is)
+    return now && modelActions(now).map(({ label }) => label).join()
+  }
   const open = ({ currentTarget }) => {
     const offered = labels()
     openMenu(currentTarget, modelActions(model), () => labels() === offered)

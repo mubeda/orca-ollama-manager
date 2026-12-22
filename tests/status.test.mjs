@@ -1,0 +1,368 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+import { setTimeout as wait } from 'node:timers/promises'
+import { LOCAL_ID } from '../worker/servers.mjs'
+import { orcaProgram, orcaRunner } from '../worker/status.mjs'
+import { model, startOllama } from './fake-ollama.mjs'
+import { fakeOrca } from './fake-orca.mjs'
+import { FAST, setup, until } from './plugin.mjs'
+
+const HERE = { serverId: LOCAL_ID, dest: LOCAL_ID }
+const DONE = [{ status: 'success' }]
+const RUNS = [{ status: 'pulling' }, 60_000]
+const PLUGIN = 'ollama-manager'
+
+const record = (number, state = 'running') => ({
+  id: randomUUID(), kind: 'pull', serverId: LOCAL_ID, serverName: 'This computer', dest: LOCAL_ID, model: `model-${number}`,
+  state, reason: null, startedAt: number, endedAt: null
+})
+const kept = (...operations) => {
+  const orca = fakeOrca()
+  orca.data.storage.set('operations', { v: 1, operations })
+  return orca
+}
+const pull = (worker, name = 'gemma3') => worker.operations.pull({ ...HERE, model: name })
+const bar = orca => orca.statusBar.at(-1)
+
+// Notifications
+
+test('a pull that ends without a panel gives one notification, which names model, server and result', async t => {
+  const { orca, worker, ollama } = await setup(t, { page: false, local: { behavior: { pull: DONE } } })
+  await pull(worker)
+  await until(() => orca.notifications.length)
+  ollama.behavior.pull = [{ error: 'no space left on device' }]
+  await pull(worker)
+  await until(() => orca.notifications.length === 2)
+  ollama.behavior.pull = [{ status: 'pulling' }, 'close']
+  await pull(worker)
+  await until(() => orca.notifications.length === 3)
+  ollama.behavior.pull = DONE
+  ollama.models.push(model('gemma3'))
+  await worker.operations.update({ ...HERE, model: 'gemma3' })
+  await until(() => orca.notifications.length === 4)
+  await wait(50)
+  assert.deepEqual(orca.notifications.map(({ title }) => title), ['gemma3: Downloaded', 'gemma3: Failed', 'gemma3: Interrupted', 'gemma3: Already up to date'])
+  assert.equal(orca.notifications[1].body, 'On This computer. no space left on device')
+  assert.ok(orca.notifications.every(({ body }) => body.startsWith('On This computer.')))
+})
+
+test('no notification comes while the panel is open, after Cancel, for a load, or when they are off', async t => {
+  const { orca, worker, open, ollama } = await setup(t, { page: false, local: { models: [model('gemma3')], behavior: { pull: DONE } } })
+  const page = open()
+  const ended = async () => {
+    await until(() => worker.operations.running() === 0)
+    await wait(30)
+  }
+  await until(() => worker.state.pages())
+  await pull(worker)
+  await ended()
+  page.close()
+  await until(() => !worker.state.pages())
+  await worker.operations.load({ ...HERE, model: 'gemma3', keepAlive: null })
+  await ended()
+  ollama.behavior.pull = RUNS
+  worker.operations.cancel((await pull(worker)).id)
+  await ended()
+  orca.data.settings.set('notifyWhenPullEnds', false)
+  ollama.behavior.pull = DONE
+  await pull(worker)
+  await ended()
+  assert.deepEqual(orca.notifications, [])
+  orca.data.settings.set('notifyWhenPullEnds', true)
+  await pull(worker)
+  await until(() => orca.notifications.length === 1)
+})
+
+test('a panel that was closed a moment ago counts as closed', async t => {
+  const { orca, worker, page } = await setup(t, { local: { behavior: { pull: [{ status: 'pulling' }, 60, ...DONE] } } })
+  await pull(worker)
+  page.close()
+  await until(() => orca.notifications.length === 1)
+})
+
+test('a notification has the result also of a model with a long name', async t => {
+  const { orca, worker } = await setup(t, { page: false, local: { behavior: { pull: DONE } } })
+  await pull(worker, 'm'.repeat(300))
+  await until(() => orca.notifications.length)
+  assert.match(orca.notifications[0].title, /^m{150}: Downloaded$/)
+})
+
+test('a panel that opens while Orca is asked for the setting shows the end itself', async t => {
+  const { orca, worker, open } = await setup(t, { page: false, local: { behavior: { pull: DONE } } })
+  const { get } = orca.settings
+  let go
+  orca.settings.get = key => new Promise(resolve => { go = () => resolve(get(key)) })
+  await pull(worker)
+  await until(() => go)
+  open()
+  await until(() => worker.state.pages())
+  go()
+  await wait(50)
+  assert.deepEqual(orca.notifications, [])
+})
+
+test('nothing is sent to Orca once the worker is being closed', async t => {
+  const { orca, worker, ollama } = await setup(t, { local: { behavior: { pull: DONE } } })
+  await until(() => worker.state.pages())
+  await until(() => bar(orca)?.tooltip.includes('Running'))
+  ollama.behavior['/api/tags'] = { silent: true }
+  const { length } = ollama.requests
+  await pull(worker)
+  await until(() => ollama.requests.slice(length).some(({ path }) => path === '/api/pull') && ollama.requests.at(-1).path === '/api/tags')
+  await until(() => bar(orca).text === '1')
+  const sent = orca.statusBar.length
+  await worker.close()
+  await wait(50)
+  assert.deepEqual([orca.notifications, orca.statusBar.length], [[], sent])
+})
+
+test('downloads that ran when Orca ended are told once after the start', async t => {
+  const orca = kept(record(1), record(2), record(3, 'done'))
+  const first = await setup(t, { orca, page: false })
+  assert.deepEqual(orca.notifications, [])
+  await until(() => orca.notifications.length)
+  assert.deepEqual(orca.notifications, [{ title: 'Ollama Manager', body: '2 downloads were interrupted. Open the panel to resume them.' }])
+  await first.worker.close()
+  const again = fakeOrca({ data: orca.data })
+  await setup(t, { orca: again, page: false })
+  await wait(2 * FAST.startMs)
+  assert.deepEqual(again.notifications, [])
+
+  const one = kept(record(1))
+  await setup(t, { orca: one, page: false })
+  await until(() => one.notifications.length)
+  assert.equal(one.notifications[0].body, 'model-1 on This computer was interrupted. Open the panel to resume it.')
+})
+
+test('a panel that is drawn again after the start shows them itself, and so does an end within that time', async t => {
+  const orca = kept(record(1), record(2))
+  const { open, worker: seen } = await setup(t, { orca, page: false })
+  await wait(FAST.startMs / 2)
+  open().close()
+  await wait(FAST.startMs)
+  assert.deepEqual(orca.notifications, [])
+  await seen.close()
+  const later = fakeOrca({ data: orca.data })
+  await setup(t, { orca: later, page: false })
+  await wait(2 * FAST.startMs)
+  assert.deepEqual(later.notifications, [])
+
+  const short = kept(record(1))
+  const { worker } = await setup(t, { orca: short, page: false })
+  await worker.close()
+  await wait(2 * FAST.startMs)
+  assert.deepEqual(short.notifications, [])
+  const next = fakeOrca({ data: short.data })
+  await setup(t, { orca: next, page: false })
+  await until(() => next.notifications.length)
+  assert.match(next.notifications[0].body, /^model-1 on This computer was interrupted/)
+})
+
+test('what was interrupted is told with the name that its server has now', async t => {
+  const orca = kept({ ...record(1), serverId: 'box', dest: 'd', serverName: 'Old' }, { ...record(2), serverId: 'gone', dest: 'd' })
+  orca.data.storage.set('servers', { v: 1, selected: LOCAL_ID, loose: [], servers: [{ id: 'box', kind: 'address', name: 'New', url: 'http://127.0.0.1:1', dest: 'd' }] })
+  await setup(t, { orca, page: false })
+  await until(() => orca.notifications.length)
+  assert.deepEqual(orca.notifications.map(({ body }) => body), ['model-1 on New was interrupted. Open the panel to resume it.'])
+})
+
+// Status bar
+
+test('the status bar has the number of what runs, on all servers', async t => {
+  const { orca, worker, ollama } = await setup(t, { page: false, local: { models: [model('three')], behavior: { pull: RUNS, '/api/generate': { silent: true } } } })
+  await until(() => bar(orca))
+  assert.deepEqual([bar(orca).text, bar(orca).tone], ['', 'neutral'])
+  const ids = [(await pull(worker, 'one')).id, (await pull(worker, 'two')).id]
+  await until(() => bar(orca).text === '2')
+  assert.equal(bar(orca).tone, 'accent')
+  await worker.operations.load({ ...HERE, model: 'three', keepAlive: null })
+  await until(() => bar(orca).text === '3')
+  const other = await startOllama({ behavior: { pull: RUNS } })
+  t.after(() => other.close())
+  const { id, dest } = await worker.servers.save({ id: null, dest: null, input: { kind: 'address', name: '', address: other.url } })
+  ids.push((await worker.operations.pull({ serverId: id, dest, model: 'four' })).id)
+  await until(() => bar(orca).text === '4')
+  const before = orca.statusBar.length
+  await wait(100)
+  assert.ok(orca.statusBar.length <= before + 1, 'nothing is sent when nothing changed')
+  for (const id of ids) worker.operations.cancel(id)
+  await until(() => bar(orca).text === '1')
+  assert.ok(ollama.requests.length)
+})
+
+test('its tooltip has the last known state of the selected server and when that was', async t => {
+  let now = Date.UTC(2026, 11, 22, 10, 0)
+  const { orca, worker, open } = await setup(t, { page: false, now: () => now })
+  await until(() => bar(orca))
+  assert.equal(bar(orca).tooltip, 'This computer: Not checked.')
+  const page = open()
+  await until(() => / Running, as of /.test(bar(orca).tooltip))
+  page.close()
+  await until(() => !worker.state.pages())
+  const seen = bar(orca).tooltip
+  now += 3_600_000
+  await until(() => orca.statusBar.length > 3 && bar(orca).tooltip === seen)
+  assert.ok(seen.includes(new Date(Date.UTC(2026, 11, 22, 10, 0)).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })), seen)
+
+  const other = await startOllama()
+  t.after(() => other.close())
+  await worker.servers.save({ id: null, dest: null, input: { kind: 'address', name: 'x'.repeat(60), address: other.url } })
+  const added = worker.servers.list()[1]
+  await worker.servers.select(added.id, added.dest)
+  await until(() => bar(orca).tooltip.startsWith('xxxx'))
+  assert.match(bar(orca).tooltip, /^x{60}: Not checked\.$/)
+})
+
+test('the item is sent again from time to time, and not after the worker ended', async t => {
+  const { orca, worker } = await setup(t, { page: false, timings: { ...FAST, barMs: 40 } })
+  await until(() => orca.statusBar.length > 4)
+  assert.equal(new Set(orca.statusBar.map(item => JSON.stringify(item))).size, 1)
+  await worker.close()
+  const { length } = orca.statusBar
+  await wait(150)
+  assert.equal(orca.statusBar.length, length)
+})
+
+test('updates of the item follow one another, so an older one never comes last', async t => {
+  const orca = fakeOrca()
+  const { call } = orca.host
+  let under = 0, most = 0
+  orca.host.call = async (method, params) => {
+    if (method !== 'statusBar.update') return call(method, params)
+    most = Math.max(most, ++under)
+    await wait(params.text ? 250 : 5) // the number takes longer than its end
+    under--
+    return call(method, params)
+  }
+  const { worker } = await setup(t, { orca, page: false, local: { behavior: { pull: [{ status: 'pulling' }, 200, ...DONE] } } })
+  await pull(worker)
+  await until(() => orca.statusBar.some(({ text }) => text === '1') && bar(orca).text === '')
+  await wait(100)
+  assert.deepEqual([most, bar(orca).text], [1, ''])
+})
+
+test('an Orca without a window has no status bar, and one that does not answer stops nothing', async t => {
+  const none = fakeOrca()
+  none.host.has = method => method !== 'statusBar.update'
+  await setup(t, { orca: none, page: false })
+  await wait(50)
+  assert.deepEqual(none.statusBar, [])
+
+  const failing = fakeOrca()
+  failing.host.call = async () => { throw Object.assign(new Error('unavailable'), { code: 'unavailable' }) }
+  const { worker } = await setup(t, { orca: failing, page: false, local: { behavior: { pull: DONE } } })
+  await pull(worker)
+  await until(() => worker.operations.running() === 0)
+  await wait(50)
+
+  const throwing = fakeOrca()
+  const { call } = throwing.host
+  throwing.host.call = (method, params) => {
+    if (params?.text === '1') throw new Error('no status bar')
+    return call(method, params)
+  }
+  const second = await setup(t, { orca: throwing, page: false, local: { behavior: { pull: DONE } } })
+  await pull(second.worker)
+  await until(() => second.worker.operations.running() === 0)
+  assert.ok(throwing.log.lines.some(line => /no status bar/.test(line)))
+})
+
+// The command that opens the panel
+
+// Orca's command line with some installations. `logs` gives what each has written.
+function commandLine(orca, installed, { open = () => ({}) } = {}) {
+  const calls = []
+  const runOrca = async args => {
+    calls.push(args)
+    const [, action, key] = args
+    assert.equal(args.at(-1), '--json')
+    if (action === 'list') return { plugins: Object.keys(installed).map(pluginKey => ({ pluginKey })) }
+    if (action === 'logs') return { pluginKey: key, lines: (installed[key] === 'own' ? orca.log.lines : installed[key]).map(line => ({ ts: 1, level: 'info', line })) }
+    assert.deepEqual(args.slice(3, 5), ['--panel', 'ollama'])
+    return open(key)
+  }
+  const opened = () => calls.filter(([, action]) => action === 'open').map(([, , key]) => key)
+  return { runOrca, calls, opened }
+}
+
+test('the command opens the panel of this installation, whatever else is installed', async t => {
+  for (const own of [`mubeda.${PLUGIN}`, `local.${PLUGIN}`]) {
+    const orca = fakeOrca()
+    const installed = { [`mubeda.${PLUGIN}`]: ['another line'], [`local.${PLUGIN}`]: [], [`other.not-${PLUGIN}`]: [], 'some.plugin': [] }
+    installed[own] = 'own'
+    const { runOrca, calls, opened } = commandLine(orca, installed)
+    await setup(t, { orca, page: false, runOrca })
+    await Promise.all([orca.command('openPanel'), orca.command('openPanel')])
+    await orca.command('openPanel')
+    assert.deepEqual(opened(), [own, own, own])
+    assert.equal(calls.filter(([, action]) => action === 'list').length, 1, 'the key stays the same')
+    assert.ok(calls.every(([, action, key]) => action !== 'logs' || key.endsWith(`.${PLUGIN}`)))
+  }
+})
+
+test('nothing is opened when it is not certain which installation this is', async t => {
+  for (const installed of [{ [`local.${PLUGIN}`]: ['of another copy'] }, { [`local.${PLUGIN}`]: 'own', [`mubeda.${PLUGIN}`]: 'own' }, { 'some.plugin': 'own' }]) {
+    const orca = fakeOrca()
+    const { runOrca, opened } = commandLine(orca, installed)
+    await setup(t, { orca, page: false, runOrca })
+    await assert.rejects(orca.command('openPanel'), /could not tell which of its installations/)
+    assert.match(bar(orca).tooltip, /could not tell which of its installations this is\. Open Ollama from the sidebar\.$/)
+    assert.deepEqual(opened(), [])
+  }
+})
+
+test('without a project the command fails, and the tooltip says what to do until the panel was opened', async t => {
+  const orca = fakeOrca()
+  let failure = Object.assign(new Error('No workspace is showing.'), { code: 'no_workspace' })
+  const { runOrca } = commandLine(orca, { [`local.${PLUGIN}`]: 'own' }, { open() { if (failure) throw failure } })
+  const { open, worker } = await setup(t, { orca, page: false, runOrca })
+  const HINT = /Open a project first/
+  await assert.rejects(orca.command('openPanel'), /No workspace is showing/)
+  await until(() => HINT.test(bar(orca).tooltip))
+  assert.equal(orca.log.lines.some(line => /No workspace/.test(line)), false, 'it is no fault of the plugin')
+  failure = new Error('x'.repeat(1000))
+  await assert.rejects(orca.command('openPanel'))
+  assert.match(bar(orca).tooltip, /x$/)
+  failure = undefined
+  await orca.command('openPanel')
+  await until(() => !/x/.test(bar(orca).tooltip))
+  failure = Object.assign(new Error('No workspace is showing.'), { code: 'no_workspace' })
+  await assert.rejects(orca.command('openPanel'))
+  await until(() => HINT.test(bar(orca).tooltip))
+  open() // from the sidebar
+  await until(() => worker.state.pages() && !HINT.test(bar(orca).tooltip))
+})
+
+test('the program of the Orca that runs is used first', () => {
+  const find = (platform, app, files, env = {}) => orcaProgram({ platform, env, app, exists: file => files.includes(file.replaceAll('\\', '/')) })
+  const mac = '/Applications/Orca.app/Contents'
+  assert.equal(find('darwin', `${mac}/Frameworks/Orca Helper.app/Contents/MacOS/Orca Helper`, [`${mac}/Resources/bin/orca`], { ORCA_CLI_COMMAND: '/other/orca' }), `${mac}/Resources/bin/orca`)
+  assert.equal(find('linux', '/opt/Orca/orca', ['/opt/Orca/resources/bin/orca-ide']), '/opt/Orca/resources/bin/orca-ide')
+  assert.equal(find('linux', '/opt/Orca/orca', ['/opt/resources/bin/orca-ide', '/named/orca-ide'], { ORCA_CLI_COMMAND: '/named/orca-ide' }), '/named/orca-ide')
+  assert.equal(find('win32', '/x/Orca/Orca.exe', ['/x/Orca/resources/bin/orca.exe']).replaceAll('\\', '/'), '/x/Orca/resources/bin/orca.exe')
+  assert.equal(find('linux', '/usr/bin/node', ['/named/orca-ide'], { ORCA_CLI_COMMAND: '/named/orca-ide' }), '/named/orca-ide')
+  assert.equal(find('linux', '/usr/bin/node', []), 'orca-ide')
+  assert.equal(find('darwin', '/usr/bin/node', [], { ORCA_CLI_COMMAND: '/gone/orca' }), 'orca')
+  assert.equal(find('win32', '/x/node.exe', ['/x/orca.cmd'], { ORCA_CLI_COMMAND: '/x/orca.cmd' }), 'orca')
+})
+
+test('an answer of the command line is its result, or an error with its code', async () => {
+  const run = orcaRunner(process.execPath)
+  const say = (answer, code = 0) => run(['-e', `console.log(${JSON.stringify(typeof answer === 'string' ? answer : JSON.stringify(answer))}); process.exitCode = ${code}`])
+  assert.deepEqual(await say({ ok: true, result: { a: 1 } }), { a: 1 })
+  await assert.rejects(say({ ok: false, error: { code: 'no_workspace', message: 'No workspace.' } }, 1), { code: 'no_workspace', message: 'No workspace.' })
+  await assert.rejects(say('no JSON'), /did not answer/)
+  await assert.rejects(orcaRunner('/no/such/program')(['x']), /did not answer/)
+})
+
+// Silence
+
+test('without a panel and an operation no server hears anything for 10 minutes', async t => {
+  const { ollama, worker } = await setup(t, { page: false })
+  const other = await startOllama()
+  t.after(() => other.close())
+  await worker.servers.save({ id: null, dest: null, input: { kind: 'address', name: '', address: other.url } })
+  await wait(6000) // a second takes 10 ms
+  assert.deepEqual([ollama.requests.length, other.requests.length, ollama.sockets.size, other.sockets.size], [0, 0, 0, 0])
+})
