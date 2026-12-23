@@ -11,6 +11,7 @@ import { NO_START } from './fake-ollama-command.mjs'
 import { NO_SSH } from './fake-ssh.mjs'
 
 const SHOW = process.argv.includes('--show')
+const NO_ORCA = async () => { throw new Error('no Orca here') } // so that no test runs the command line of the person's Orca
 
 // Orca's own colors in its two standard themes.
 export const THEMES = {
@@ -40,74 +41,92 @@ export async function closeBrowser() {
   for (const stream of [stdout, stderr]) stream?.destroy()
 }
 
-// `speed` divides the page's own time limits, to match short times of the worker.
-export async function openPage({ width = 320, height = 720, theme = 'dark', orca = fakeOrca(), speed = 1, ...deps } = {}) {
+// `speed` divides the page's own time limits, to match short times of the worker. `script` runs in the page before its own scripts.
+export async function openPage({ width = 320, height = 720, theme = 'dark', orca = fakeOrca(), speed = 1, script, ...deps } = {}) {
   browser ??= await puppeteer.launch({
     executablePath: browserPath(), headless: !SHOW, defaultViewport: null,
     args: ['--force-prefers-reduced-motion', ...process.platform === 'linux' ? ['--no-sandbox'] : []]
   })
-  const page = await browser.newPage()
-  await page.setViewport({ width, height })
-  await page.emulateTimezone('UTC')
-  await (await page.createCDPSession()).send('Emulation.setLocaleOverride', { locale: 'en-US' })
-  const box = { page, orca, worker: await start(orca, { ssh: NO_SSH, computer: NO_START, ...deps }), requests: [], outside: [], errors: [], hold: undefined }
+  const box = { orca, worker: await start(orca, { ssh: NO_SSH, computer: NO_START, runOrca: NO_ORCA, ...deps }), outside: [], errors: [] }
   let life = new AbortController()
+  const others = []
 
-  page.on('pageerror', error => box.errors.push(error.message))
-  page.on('console', message => { if (message.type() === 'error') box.errors.push(message.text()) })
-  await page.exposeFunction('askOrca', async (name, input, timeoutMs) => {
-    box.requests.push({ name, input })
-    try {
-      assert.ok(timeoutMs <= 120_000, `${name}: ${timeoutMs} ms`)
-      const asked = box.orca.request(name, input, { signal: life.signal, timeoutMs: timeoutMs / speed })
-      const value = await asked
-      if (await box.hold?.(name, input, value) === 'lost') return { code: 'unavailable' }
-      return { value }
-    } catch (error) {
-      if (error.code === 'ERR_ASSERTION') box.errors.push(error.message)
-      return { code: error.code ?? error.message, retryAfterMs: error.retryAfterMs }
-    }
-  })
-  await page.evaluateOnNewDocument(themes => {
-    window.orca = {
-      plugin: {
-        async request(name, input, { timeoutMs = 30_000 } = {}) {
-          // The way to `askOrca` would leave out or change what Orca refuses.
-          const json = value => value === null || ['string', 'boolean'].includes(typeof value) || Number.isFinite(value) ||
-            (Array.isArray(value) ? [...value].every(json) : value?.constructor === Object && Object.values(value).every(json))
-          const fits = input === undefined || json(input)
-          if (!fits) console.error(`${name}: not JSON`)
-          const { value, code, retryAfterMs } = fits ? await window.askOrca(name, input, timeoutMs) : { code: 'invalid_params' }
-          if (code) throw Object.assign(new Error(code), { code }, retryAfterMs && { retryAfterMs })
-          return value
-        }
-      },
-      shell: { openExternal: async url => { (window.opened ??= []).push(url); return window.opens ?? { opened: true } } }
-    }
-    window.setTheme = name => {
-      const { classList, style } = document.documentElement
-      classList.remove('light', 'dark')
-      classList.add(name)
-      for (const [key, value] of Object.entries(themes[name])) style.setProperty(`--orca-${key}`, value)
-    }
-  }, THEMES)
-  // Orca writes the theme into the document, too.
-  const colors = Object.entries(THEMES[theme]).map(([key, value]) => `--orca-${key}: ${value}`).join('; ')
-  const themed = () => readFileSync(new URL('../panel/ollama.html', import.meta.url), 'utf8').replace('<html ', `<html class="${theme}" style="${colors}" `)
-  await page.setRequestInterception(true)
-  page.on('request', request => {
-    if (request.url() !== 'http://panel.test/') {
-      box.outside.push(request.url())
-      return request.abort()
-    }
-    request.respond({
-      contentType: 'text/html; charset=utf-8', body: themed(),
-      headers: { 'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'" }
+  // A browser page with the panel, as the window `panel` of Orca shows it. `view` gets the page, what it asked, and `hold`,
+  // which sees each answer before the page does and can keep it back, or lose it.
+  async function show(panel, { width, height, theme, script, hold }, view = {}) {
+    const page = await browser.newPage()
+    Object.assign(view, { page, requests: [], hold })
+    await page.setViewport({ width, height })
+    await page.emulateTimezone('UTC')
+    const session = await page.createCDPSession()
+    await session.send('Emulation.setLocaleOverride', { locale: 'en-US' })
+    await session.send('Emulation.setFocusEmulationEnabled', { enabled: true }) // two windows of Orca are both seen, two tabs of a browser are not
+
+    page.on('pageerror', error => box.errors.push(error.message))
+    page.on('console', message => { if (message.type() === 'error') box.errors.push(message.text()) })
+    await page.exposeFunction('askOrca', async (name, input, timeoutMs) => {
+      view.requests.push({ name, input })
+      try {
+        assert.ok(timeoutMs <= 120_000, `${name}: ${timeoutMs} ms`)
+        const asked = box.orca.request(name, input, { signal: life.signal, timeoutMs: timeoutMs / speed, panel })
+        const value = await asked
+        if (await view.hold?.(name, input, value) === 'lost') return { code: 'unavailable' }
+        return { value }
+      } catch (error) {
+        if (error.code === 'ERR_ASSERTION') box.errors.push(error.message)
+        return { code: error.code ?? error.message, retryAfterMs: error.retryAfterMs }
+      }
     })
-  })
-  await page.goto('http://panel.test/')
+    if (script) await page.evaluateOnNewDocument(script)
+    await page.evaluateOnNewDocument(themes => {
+      window.orca = {
+        plugin: {
+          async request(name, input, { timeoutMs = 30_000 } = {}) {
+            // The way to `askOrca` would leave out or change what Orca refuses.
+            const json = value => value === null || ['string', 'boolean'].includes(typeof value) || Number.isFinite(value) ||
+              (Array.isArray(value) ? [...value].every(json) : value?.constructor === Object && Object.values(value).every(json))
+            const fits = input === undefined || json(input)
+            if (!fits) console.error(`${name}: not JSON`)
+            const { value, code, retryAfterMs } = fits ? await window.askOrca(name, input, timeoutMs) : { code: 'invalid_params' }
+            if (code) throw Object.assign(new Error(code), { code }, retryAfterMs && { retryAfterMs })
+            return value
+          }
+        },
+        shell: { openExternal: async url => { (window.opened ??= []).push(url); return window.opens ?? { opened: true } } }
+      }
+      window.setTheme = name => {
+        const { classList, style } = document.documentElement
+        classList.remove('light', 'dark')
+        classList.add(name)
+        for (const [key, value] of Object.entries(themes[name])) style.setProperty(`--orca-${key}`, value)
+      }
+    }, THEMES)
+    // Orca writes the theme into the document, too.
+    const colors = Object.entries(THEMES[theme]).map(([key, value]) => `--orca-${key}: ${value}`).join('; ')
+    const themed = () => readFileSync(new URL('../panel/ollama.html', import.meta.url), 'utf8').replace('<html ', `<html class="${theme}" style="${colors}" `)
+    await page.setRequestInterception(true)
+    page.on('request', request => {
+      if (request.url() !== 'http://panel.test/') {
+        box.outside.push(request.url())
+        return request.abort()
+      }
+      request.respond({
+        contentType: 'text/html; charset=utf-8', body: themed(),
+        headers: { 'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'" }
+      })
+    })
+    await page.goto('http://panel.test/')
+    return view
+  }
 
+  const { page } = await show('panel', { width, height, theme, script }, box)
   return Object.assign(box, {
+    // The panel in another window of the same Orca. It is closed with the first one, when the test did not close it.
+    async second(options) {
+      const view = await show(`window ${others.length + 2}`, { width, height, theme, ...options })
+      others.push(view.page)
+      return view
+    },
     // Orca 1.4.317 ends nothing that a page asked when it is loaded again or closed.
     reload: () => page.reload(),
     // Orca ends the worker and starts another one with the same storage.
@@ -121,11 +140,11 @@ export async function openPage({ width = 320, height = 720, theme = 'dark', orca
       await old.close()
       await between()
       const next = fakeOrca({ data })
-      box.worker = await start(next, { ssh: NO_SSH, ...deps, ...more })
+      box.worker = await start(next, { ssh: NO_SSH, runOrca: NO_ORCA, ...deps, ...more })
       box.orca = next
     },
     async close() {
-      await page.close()
+      for (const one of [page, ...others]) if (!one.isClosed()) await one.close()
       await box.worker.close()
     }
   })

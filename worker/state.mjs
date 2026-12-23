@@ -53,9 +53,9 @@ export function createState({ servers, connect, local, now = Date.now, timings =
   const known = new Map() // the names of all pages so far, with the time at which one that came back was asked
   const told = new Map() // when each window got the state
   const entries = new Map() // what is known about a server, for one destination and token
-  const shown = { running: [], operations: [] }
-  const versions = { servers: [], running: [], operations: [], models: [], memory: [] }
-  const listeners = { opened: new Set(), change: new Set(), pages: new Set() }
+  const shown = { running: [], operations: [], offers: [] }
+  const versions = { servers: [], running: [], operations: [], offers: [], models: [], memory: [] }
+  const listeners = { opened: new Set(), arrive: new Set(), change: new Set(), pages: new Set() }
   const ended = new AbortController()
   let revision = 1
   let bell = Promise.withResolvers()
@@ -477,6 +477,8 @@ export function createState({ servers, connect, local, now = Date.now, timings =
       return Promise.resolve(true)
     }
     const opens = !pages.has(name)
+    // One that only comes back beside others brings nothing new: what it was shown, they are shown.
+    const arrives = opens && (!known.has(name) || !pages.size)
     const page = pages.get(name) ?? opened(name, window)
     if (page.asked) page.heard = page.askedAt
     page.answer?.(true) // an older request, which the page no longer waits for
@@ -490,6 +492,7 @@ export function createState({ servers, connect, local, now = Date.now, timings =
       page.here?.(true)
     })
     if (opens) for (const fn of listeners.opened) fn(page)
+    if (arrives) for (const fn of listeners.arrive) fn()
     return answer
   }
 
@@ -556,13 +559,14 @@ export function createState({ servers, connect, local, now = Date.now, timings =
     return { ...at, items: items.slice(start, end), next: end < items.length ? end : null }
   }
 
-  const answer = () => ({
-    worker, revision, selected: servers.selected(), problem: problem(),
+  // `known` tells a page whether it counts as there: until then, what the lists hold was read for others.
+  const answer = name => ({
+    worker, revision, selected: servers.selected(), problem: problem(), known: pages.has(name),
     lists: Object.fromEntries(Object.keys(versions).map(kind => [kind, head(kind)]))
   })
 
   // The pause between two answers counts from the last one to this window, so that the way of a request does not come on top.
-  async function wait(from, since, signal, window) {
+  async function wait(from, since, signal, window, name) {
     if (from === worker) {
       const start = told.get(window) ?? performance.now()
       const stop = new AbortController()
@@ -573,7 +577,7 @@ export function createState({ servers, connect, local, now = Date.now, timings =
       await pause(start + timings.gapMs * Math.max(pages.size, 1) - performance.now(), AbortSignal.any([signal, ended.signal]))
     }
     if (window) told.set(window, performance.now())
-    return answer()
+    return answer(name)
   }
 
   return {
@@ -608,6 +612,7 @@ export function createState({ servers, connect, local, now = Date.now, timings =
     },
     opened: () => open?.signal, // aborts when the last panel closes
     onPages: fn => on(listeners.pages, fn),
+    onArrive: fn => on(listeners.arrive, fn), // a page begins to count that is new, or the only one
     onChange: fn => on(listeners.change, fn),
     show(kind, items) {
       shown[kind] = items.map(cut)

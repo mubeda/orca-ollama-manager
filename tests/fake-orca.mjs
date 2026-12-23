@@ -111,3 +111,26 @@ export function fakeOrca({ limit = Infinity, protection = 'os-keyring', data = {
     }
   }
 }
+
+// What `orca host list --json` gives for SSH hosts that are connected.
+export const connected = (...names) => ({ hosts: names.map(name => ({ kind: 'ssh', name, connected: true })) })
+
+// Orca's command line. `says` is the answer to each call: a result, an error, or a function that gives one.
+// While it is `undefined` a call waits until the test settles it.
+export function orcaLine(says) {
+  const calls = []
+  const settle = (call, says) => says instanceof Error ? call.reject(says) : call.resolve(says)
+  const run = args => {
+    const call = { args, ...Promise.withResolvers() }
+    call.promise.catch(() => {})
+    calls.push(call)
+    if (run.says !== undefined) settle(call, typeof run.says === 'function' ? run.says() : run.says)
+    return call.promise
+  }
+  // Answers every call that waits, and every later one.
+  const release = says => {
+    run.says = says
+    for (const call of calls) settle(call, says)
+  }
+  return Object.assign(run, { calls, says, release })
+}

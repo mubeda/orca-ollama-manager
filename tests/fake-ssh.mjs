@@ -27,6 +27,7 @@ export const says = (kind, host, jump) => [...TEXTS[kind], ...jump ? [THROUGH_JU
 // (`fixed`), how long that takes (`slow`), and with which text a connection is refused (`refuse`, and by
 // the jump host with `there`, `after` some time). With `helper` it starts a process, as `ssh` does for a jump host,
 // and with `mute` it never comes to the port. `pidAt` gives the process whose connection there comes from a port.
+// `settings.ports[asked]` is the port it connects to in place of `asked`. Without that, 11434 is refused: a person's own Ollama is there.
 export function fakeSsh(settings = {}) {
   const folder = mkdtempSync(join(tmpdir(), 'ollama fake ssh '))
   const set = next => writeFileSync(join(folder, 'settings.json'), JSON.stringify(next))
@@ -63,7 +64,7 @@ function windowsProgram(folder) {
 }
 
 function play([folder, ...args]) {
-  const { hosts = {} } = JSON.parse(readFileSync(join(folder, 'settings.json'), 'utf8'))
+  const { hosts = {}, ports = {} } = JSON.parse(readFileSync(join(folder, 'settings.json'), 'utf8'))
   const options = new Map()
   let target, user, port, query = false
   for (let i = 0; i < args.length - 1; i++) {
@@ -90,7 +91,9 @@ function play([folder, ...args]) {
   const end = kind => process.stderr.write(`${says(kind, there ?? host, Boolean(there))}\r\n`, () => process.exit(255))
   if (refuse) return setTimeout(end, after, refuse)
   if (mute) return process.stdin.resume().on('end', () => process.exit(0))
-  const socket = connect(Number(target.slice(target.lastIndexOf(':') + 1)), '127.0.0.1', () => writeFileSync(join(folder, `port ${socket.localPort}`), String(process.pid)))
+  const asked = Number(target.slice(target.lastIndexOf(':') + 1))
+  if (asked === 11434 && !ports[asked]) return end('refused')
+  const socket = connect(ports[asked] ?? asked, '127.0.0.1', () => writeFileSync(join(folder, `port ${socket.localPort}`), String(process.pid)))
   socket.on('error', () => end('refused'))
   socket.on('close', () => process.exit(0))
   process.stdin.pipe(socket).pipe(process.stdout)

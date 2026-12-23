@@ -1,11 +1,12 @@
 import { LIMITS, OllamaError, cancelled, createClient, cutText } from './ollama.mjs'
 import { createLocal } from './local.mjs'
+import { createOffers } from './offers.mjs'
 import { openOperations } from './operations.mjs'
 import { InputError, LOCAL_ID, openServers } from './servers.mjs'
 import { hostSuggestions } from './ssh-command.mjs'
 import { createSshConnection } from './ssh.mjs'
 import { TIMINGS, createState, unless } from './state.mjs'
-import { createStatus } from './status.mjs'
+import { createStatus, orcaRunner } from './status.mjs'
 import { createTlsAgent } from './trust.mjs'
 
 const MOST = { bytes: 1024 * 1024, objects: 10_000 } // Orca drops a larger answer
@@ -35,7 +36,7 @@ function cutDetails({ capabilities, ...details }) {
   return { details: shown, cut: [...cut] }
 }
 
-export async function start(orca, { now, connect, tlsAgent = createTlsAgent, timings = TIMINGS, limits = LIMITS, localUrl, runOrca, computer, ssh: { home, ...ssh } = {} } = {}) {
+export async function start(orca, { now, connect, tlsAgent = createTlsAgent, timings = TIMINGS, limits = LIMITS, localUrl, runOrca = orcaRunner(), computer, ssh: { home, ...ssh } = {} } = {}) {
   const report = error => {
     try { orca.log(error.stack) } catch {}
   }
@@ -63,6 +64,7 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
     onWrite(moved) {
       state.sync(moved)
       operations.sync(moved)
+      offers.show() // a host that got a server is offered no longer, and one that lost its server is again
     },
     protection: async () => (await unless(AbortSignal.timeout(limits.checkMs), orca.host.call('secrets.protection', {}))).status
   })
@@ -91,6 +93,7 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
   })
   const state = createState({ servers, connect, local, now, timings, problem: () => [servers.problem(), operations.problem()].filter(Boolean).join(' ') || null, onError: report })
   const operations = await openOperations({ storage, servers, state, now, onError: report })
+  const offers = createOffers({ state, servers, runOrca, names: () => hostSuggestions({ home }) })
 
   // Nothing is sent to a destination that was changed meanwhile, and an answer from it is none.
   async function during({ serverId, dest }, run) {
@@ -102,7 +105,7 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
   const withServer = (at, run) => during(at, async () => run(await state.clientFor(at.serverId, at.dest)))
 
   handle('present', async ({ page }, { signal, panel }) => ({ again: await state.enter(page, signal, panel?.id) }))
-  handle('state', ({ worker, since }, { signal, panel }) => state.wait(worker, since, signal, panel?.id))
+  handle('state', ({ worker, since, page }, { signal, panel }) => state.wait(worker, since, signal, panel?.id, page))
   handle('list', ({ kind, serverId, dest, version, from }) => state.list(kind, serverId, dest, version, from))
   handle('select', async ({ serverId, dest }) => {
     await servers.select(serverId, dest)
@@ -120,6 +123,7 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
     })
   }
   handle('ssh.hosts', async () => ({ hosts: await hostSuggestions({ home }) }))
+  handle('hosts.read', async () => { await offers.read() })
   handle('refresh', at => during(at, () => state.refresh(at.serverId, at.dest)))
   handle('server.test', (form, { signal }) => {
     const at = { serverId: form.id, dest: form.dest }
@@ -171,6 +175,7 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
     async close() {
       ended = true
       status.close()
+      offers.close()
       servers.close()
       await Promise.all([local.close(), operations.close(), state.close()])
     }

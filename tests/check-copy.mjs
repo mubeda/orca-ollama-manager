@@ -31,6 +31,7 @@ writeFileSync(`${out}/orca-plugin.json`, `${JSON.stringify(manifest, null, 2)}\n
 writeFileSync(`${out}/worker/check.mjs`, `import { spawn } from 'node:child_process'
 import { Socket } from 'node:net'
 import { start } from './main.mjs'
+import { orcaRunner } from './status.mjs'
 
 // The port of the person's Ollama is out of reach, also when it is typed by mistake.
 const { connect } = Socket.prototype
@@ -45,9 +46,14 @@ const computer = {
   exists: path => /[\\\\/]ollama(\\.exe)?$/.test(path),
   spawn: (program, args, options) => spawn(${JSON.stringify(process.execPath)}, [${JSON.stringify(from('tests/fake-ollama-command.mjs'))}, ...args], { ...options, env: { ...options.env, FAKE_SECONDS: '900' } })
 }
+// The hosts of the person's Orca stay unread: the copy is offered its own one.
+const orcaItself = orcaRunner()
+const runOrca = (args, options) => args[0] === 'host'
+  ? Promise.resolve({ hosts: [{ kind: 'ssh', name: 'check-host', connected: true }] })
+  : orcaItself(args, options)
 let running
 export default async function activate(orca) {
-  running = start(orca, { computer, localUrl: 'http://127.0.0.1:${port}', ssh: { home: ${JSON.stringify(home)}, configFile: ${JSON.stringify(sshConfig)} } })
+  running = start(orca, { computer, runOrca, localUrl: 'http://127.0.0.1:${port}', ssh: { home: ${JSON.stringify(home)}, configFile: ${JSON.stringify(sshConfig)} } })
   await running
 }
 export const deactivate = async () => (await running?.catch(() => {}))?.close()

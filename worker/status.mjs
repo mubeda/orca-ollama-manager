@@ -24,14 +24,33 @@ export function orcaProgram({ platform = process.platform, env = process.env, ap
   return named && exists(named) && !/\.(cmd|bat)$/i.test(named) ? named : name // Windows runs those two only in a shell
 }
 
-export const orcaRunner = (program = orcaProgram()) => args => new Promise((resolve, reject) => {
-  execFile(program, args, { timeout: 15_000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
+// What a program printed before it failed is no answer, and neither is what it printed when the limit is reached
+// or when `signal` says that nobody wants it any more. Then the request fails first and the program is ended: with
+// a signal it cannot ignore, and without waiting for its output to close, which a helper of it can keep open.
+// (The `timeout` and `signal` of execFile do neither.)
+export const orcaRunner = (program = orcaProgram(), limitMs = 15_000) => (args, { signal } = {}) => new Promise((resolve, reject) => {
+  const fail = (why, code) => reject(Object.assign(new Error(`Orca’s command line did not answer: ${why}`), { code }))
+  if (signal?.aborted) return fail('it is no longer wanted')
+  const start = performance.now()
+  const child = execFile(program, args, { windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (error, stdout) => {
+    clearTimeout(late)
+    signal?.removeEventListener('abort', unwanted)
+    if (performance.now() - start > limitMs) return fail('it took too long') // the timer is late when the worker was busy
     let answer
     try { answer = JSON.parse(stdout) } catch {}
-    if (answer?.ok) return resolve(answer.result)
-    const { code, message = `Orca’s command line did not answer: ${error?.message ?? 'this is no answer'}` } = answer?.error ?? {}
-    reject(Object.assign(new Error(message), { code }))
+    if (!error && answer?.ok === true) return resolve(answer.result)
+    if (answer?.error?.message) return reject(Object.assign(new Error(answer.error.message), { code: answer.error.code }))
+    fail(error?.message ?? 'this is no answer', answer?.error?.code)
   })
+  const end = why => {
+    fail(why)
+    child.kill('SIGKILL')
+    child.stdout?.destroy()
+    child.stderr?.destroy()
+  }
+  const unwanted = () => end('it is no longer wanted')
+  const late = setTimeout(end, limitMs, 'it took too long')
+  signal?.addEventListener('abort', unwanted, { once: true })
 })
 
 // What Orca shows of the plugin outside its panel: the item in the status bar and notifications.
@@ -42,6 +61,12 @@ export function createStatus({ orca, state, operations, timings, runOrca = orcaR
   let renew = false // Orca can show something else than what it got last
   let closed = false
   let key
+  const ended = new AbortController()
+  // Nothing is asked of Orca once the worker ends, and what was asked ends with it.
+  const ask = async args => {
+    if (closed) throw new Error('The plugin is ending.')
+    return runOrca(args, { signal: ended.signal })
+  }
 
   function item() {
     const running = operations.running()
@@ -104,9 +129,9 @@ export function createStatus({ orca, state, operations, timings, runOrca = orcaR
     const mark = `opening the panel ${randomUUID()}`
     orca.log(mark)
     const own = []
-    for (const { pluginKey } of (await runOrca(['plugin', 'list', '--json'])).plugins) {
+    for (const { pluginKey } of (await ask(['plugin', 'list', '--json'])).plugins) {
       if (!pluginKey.endsWith(`.${manifest.id}`)) continue
-      const { lines } = await runOrca(['plugin', 'logs', pluginKey, '--json'])
+      const { lines } = await ask(['plugin', 'logs', pluginKey, '--json'])
       if (lines.some(({ line }) => line.includes(mark))) own.push(pluginKey)
     }
     if (own.length !== 1) throw new Error('The plugin could not tell which of its installations this is. Open Ollama from the sidebar.')
@@ -119,7 +144,7 @@ export function createStatus({ orca, state, operations, timings, runOrca = orcaR
         key = undefined
         throw error
       })
-      await runOrca(['plugin', 'open', await key, '--panel', PANEL, '--json'])
+      await ask(['plugin', 'open', await key, '--panel', PANEL, '--json'])
       hint = null
     } catch (error) {
       hint = error.code === 'no_workspace' ? 'Open a project first, then press this again.' : error.message
@@ -160,6 +185,7 @@ export function createStatus({ orca, state, operations, timings, runOrca = orcaR
   return {
     close() {
       closed = true
+      ended.abort()
       clearInterval(repeat)
       clearTimeout(telling)
     }

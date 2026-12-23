@@ -26,7 +26,11 @@ async function refresh(server) {
 const pageHead = () => el('header', { class: 'page-head' },
   el('span', { class: 'logo' }, icon('logo')), el('h1', {}, TEXT.title),
   iconButton('plus', TEXT.addServer, () => openServerForm()),
-  iconButton('refresh', TEXT.refresh, () => { const server = selectedServer(); if (server) refresh(server) }, { 'aria-busy': refreshing ? 'true' : 'false' }))
+  iconButton('refresh', TEXT.refresh, () => {
+    const server = selectedServer()
+    if (server) refresh(server) // first: it is not sent again when Orca takes no more messages, the hosts are
+    readHosts()
+  }, { 'aria-busy': refreshing ? 'true' : 'false' }))
 
 const notice = (text, tone = 'warn') => el('p', { class: `notice ${tone}` }, icon('alert'), el('span', {}, text))
 
@@ -78,6 +82,23 @@ function serverSection() {
   return el('section', { class: 'section', 'data-key': 'servers' },
     sectionHead(TEXT.servers, servers?.length),
     servers ? el('ul', { class: 'rows' }, servers.map(serverRow)) : skeleton(2, TEXT.loading))
+}
+
+const MOST_OFFERS = 20
+const offerKey = name => `offer ${name}`
+
+// The SSH hosts that Orca is connected to and that have no server here. A row keeps its key, so that its Add control stays
+// that of one host when rows above it go.
+function offerSection() {
+  const offers = app.state.known && app.items('offers')
+  if (!offers?.length) return
+  return el('section', { class: 'section', 'data-key': 'offers' },
+    sectionHead(TEXT.offers, offers.length),
+    el('ul', { class: 'rows' }, offers.slice(0, MOST_OFFERS).map(({ name }) => el('li', { class: 'offer', 'data-key': offerKey(name) },
+      el('span', { class: 'dot', 'aria-hidden': 'true' }),
+      el('span', { class: 'server-text' }, el('span', { class: 'server-name' }, name), el('span', { class: 'meta' }, el('span', {}, TEXT.inSshSettings))),
+      button(TEXT.add, () => openServerForm(undefined, undefined, { name }), { icon: 'plus', tone: 'small', 'aria-label': TEXT.addHost(name) })))),
+    offers.length > MOST_OFFERS && el('p', { class: 'hint' }, TEXT.moreHosts(offers.length - MOST_OFFERS)))
 }
 
 // The rows that are being read, with a dot and two lines each.
@@ -149,10 +170,11 @@ function destination(text) {
 
 const MOST_INPUT = 64 * 1024 // more is refused by Orca
 
-function openServerForm(server, focus) {
+// `offer` is a host that Orca is connected to: the form for a new server opens with it, and adds nothing until it is saved.
+function openServerForm(server, focus, offer) {
   const texts = TEXT.form
   const id = `form-${++ids}`
-  let kind = server?.kind ?? 'address'
+  let kind = server?.kind ?? (offer ? 'ssh' : 'address')
   let hosts // the names in the person's SSH configuration
   let token = server?.hasToken ? 'saved' : 'field' // or 'removed'
   let typedFor // the destination a token was typed for
@@ -233,10 +255,17 @@ function openServerForm(server, focus) {
     read()
   }
 
+  // The line of an offered host holds only as long as the host is the name that Orca gave.
+  const asOffered = () => offer && kind === 'ssh' && (field('host')?.value ?? offer.name) === offer.name
+
   const draw = () => el('form', { class: 'form', novalidate: true, onsubmit: save },
     !server && kindPart(),
     input('address', texts.address, texts.addressHint, { value: kind === 'address' ? server?.address : undefined, required: true, inputmode: 'url' }),
-    input('host', texts.host, texts.hostHint, { value: kind === 'ssh' ? server?.address : undefined, required: true, list: `${id}-hosts` }),
+    input('host', texts.host, texts.hostHint, {
+      value: offer?.name ?? (kind === 'ssh' ? server?.address : undefined), required: true, list: `${id}-hosts`,
+      'aria-describedby': asOffered() ? `${id}-host-hint ${id}-offered` : `${id}-host-hint` // a hidden line would be read out, too
+    }),
+    offer && el('p', { id: `${id}-offered`, class: 'hint', 'data-key': 'offered', hidden: !asOffered() }, texts.offered),
     el('datalist', { id: `${id}-hosts` }, hosts?.map(value => el('option', { value }))),
     input('port', texts.port, texts.portHint, { value: server?.port ?? 11434, inputmode: 'numeric' }),
     input('name', texts.name, texts.nameHint, { value: server?.name }),
@@ -331,7 +360,10 @@ function openServerForm(server, focus) {
   const form = el('form')
   suggest()
   morph(form, draw())
-  const dialog = openDialog({ title: server ? TEXT.editServer : TEXT.addServer, body: form })
+  const dialog = openDialog({
+    title: server ? TEXT.editServer : TEXT.addServer, body: form,
+    again: offer && (() => [...document.querySelectorAll('#app .offer')].find(row => row.dataset.key === offerKey(offer.name))?.querySelector('button'))
+  })
   if (focus === 'token') form.querySelector('[data-key="token"] input, [data-key="saved"] button').focus()
   else field(kind === 'ssh' ? 'host' : 'address').focus()
 }

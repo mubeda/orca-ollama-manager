@@ -4,7 +4,7 @@
   "execution": "trusted-worker",
   "id": "ollama-manager",
   "name": "Ollama Manager",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Manage Ollama on this computer and on other servers: models, downloads and what is in memory.",
   "icon": "assets/icon.png",
   "cover": { "path": "assets/cover.png", "alt": "The Ollama panel in Orca’s sidebar with three servers, a download in progress and a model in memory." },

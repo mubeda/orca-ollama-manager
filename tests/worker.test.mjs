@@ -64,9 +64,16 @@ test('a page stays open for 10 minutes without a gap, a timeout or a second chec
 })
 
 test('a closed panel is noticed when its page is asked, a closed window at once', async t => {
-  const { worker, open } = await setup(t, { page: false, timings: { ...FAST, memoryMs: 60_000, checkMs: 60_000 } })
-  const [hidden, gone] = [open(), open()]
-  await until(() => worker.state.pages() === 2)
+  const { orca, worker, open } = await setup(t, { page: false, timings: { ...FAST, memoryMs: 60_000, checkMs: 60_000 } })
+  const { request } = orca
+  const said = []
+  orca.request = (name, input, ...more) => {
+    if (name === 'present') said.push(input.page)
+    return request(name, input, ...more)
+  }
+  const [hidden, gone] = [open(), open('gone')]
+  // A page is asked as soon as it counts, for the hosts of Orca. Its next word is the one that waits.
+  await until(() => worker.state.pages() === 2 && said.filter(page => page === 'gone').length >= 2)
   gone.closeWindow()
   assert.equal(worker.state.pages(), 1)
   hidden.close()
@@ -375,9 +382,10 @@ test('the end of the worker leaves no timer, no request and no connection', asyn
     import { start } from './worker/main.mjs'
     import { startOllama } from './tests/fake-ollama.mjs'
     import { fakeOrca } from './tests/fake-orca.mjs'
+    import { NO_SSH } from './tests/fake-ssh.mjs'
     const ollama = await startOllama({ behavior: { '/api/tags': { silent: true }, pull: [{ status: 'pulling' }, 60_000] } })
     const orca = fakeOrca()
-    const worker = await start(orca, { localUrl: ollama.url })
+    const worker = await start(orca, { localUrl: ollama.url, ssh: { home: NO_SSH.home }, runOrca: async () => { throw new Error('no Orca here') } })
     const { worker: name } = await orca.request('state', { worker: null, since: 0 })
     const present = async () => { while ((await orca.request('present', { page: 'one' })).again); }
     const asked = [present(), orca.request('state', { worker: name, since: 1e9 })]
