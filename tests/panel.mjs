@@ -46,6 +46,20 @@ export async function open(t, { local, servers = [], ...options } = {}) {
   const at = []
   for (const { token, ...input } of servers) at.push(await box.worker.servers.save({ id: null, dest: null, input: { kind: 'address', name: '', ...input }, token }))
   if (servers.length) await box.reload()
+  const driven = await drive(page)
+  return {
+    ...box, box, ollama, at, ...driven,
+    sent: name => box.requests.filter(request => request.name === name).length,
+    // The panel in another window, driven like the first.
+    async second(options) {
+      const view = await box.second(options)
+      return { view, ...view, ...await drive(view.page) }
+    }
+  }
+}
+
+// What a test does with a page of the panel, once its servers are listed.
+export async function drive(page) {
   const text = selector => page.$eval(selector, node => node.innerText).catch(() => '')
   const until = async (check, what) => {
     for (const end = Date.now() + 15_000; Date.now() < end;) {
@@ -82,11 +96,10 @@ export async function open(t, { local, servers = [], ...options } = {}) {
   const row = name => page.$$eval('.server', (rows, name) => rows.find(row => row.querySelector('.server-name').innerText === name)?.innerText, name)
   await until(() => row('This computer'), 'no servers')
   return {
-    ...box, box, ollama, at, text, until, click, type, row,
+    text, until, click, type, row,
     dialog: () => text('dialog'),
     value: name => page.$eval(`[name="${name}"]`, node => node.value),
     waitFor: (selector, pattern) => until(async () => pattern.test(await text(selector)), `${selector} never showed ${pattern}`),
-    sent: name => box.requests.filter(request => request.name === name).length,
     menu: async name => {
       await click(`Actions for ${name}`)
       return page.$$eval('[role="menuitem"]', items => items.map(item => item.innerText))

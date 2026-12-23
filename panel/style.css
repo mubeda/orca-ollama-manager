@@ -98,6 +98,9 @@ main { flex: 1; min-height: 0; overflow: hidden auto; padding-bottom: 16px; }
 .rows { display: grid; gap: 2px; margin: 0 -6px; }
 .server { display: flex; align-items: center; gap: 2px; padding-right: 4px; border: 1px solid transparent; border-radius: var(--radius); }
 .server.chosen { background: var(--card); border-color: var(--line); }
+.offer { display: flex; gap: 10px; padding: 7px 4px 7px 9px; border: 1px solid transparent; }
+.offer .server-text { flex: 1; }
+.offer .button { flex: none; align-self: center; }
 .server-main { flex: 1; min-width: 0; display: flex; gap: 10px; padding: 7px 4px 7px 9px; border-radius: var(--radius); text-align: left; }
 .server-text { min-width: 0; display: grid; gap: 1px; }
 .server-name { font-weight: 600; overflow-wrap: anywhere; }

@@ -75,7 +75,8 @@ test('the form for an SSH server suggests hosts, starts nothing by itself, and s
 })
 
 test('what is typed stays when the kind is changed, and only the chosen kind is sent', async t => {
-  const { page, box, click, type, value, addSsh, fields, until, waitFor, dialog } = await withSsh(t)
+  const { page, box, far, ssh, click, type, value, addSsh, fields, until, waitFor, dialog } = await withSsh(t)
+  ssh.set({ ports: { 11434: far.port } }) // the port as the form opens is that of a person's own Ollama
   await addSsh()
   await type('host', 'gpu-box')
   await type('name', 'Box')

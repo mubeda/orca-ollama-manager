@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 import { LOCAL_ID } from '../worker/servers.mjs'
@@ -490,6 +493,7 @@ test('a start that fails leaves no timer behind', async t => {
 function commandLine(orca, installed, { open = () => ({}) } = {}) {
   const calls = []
   const runOrca = async args => {
+    if (args[0] === 'host') throw new Error('no hosts here') // what a panel that opens asks
     calls.push(args)
     const [, action, key] = args
     assert.equal(args.at(-1), '--json')
@@ -570,6 +574,107 @@ test('an answer of the command line is its result, or an error with its code', a
   await assert.rejects(say({ ok: false, error: { code: 'no_workspace', message: 'No workspace.' } }, 1), { code: 'no_workspace', message: 'No workspace.' })
   await assert.rejects(say('no JSON'), /did not answer/)
   await assert.rejects(orcaRunner('/no/such/program')(['x']), /did not answer/)
+  // What a program printed before it failed is no answer, and neither is one that does not say `true`.
+  await assert.rejects(say({ ok: true, result: { a: 1 } }, 1), /did not answer/)
+  await assert.rejects(say({ ok: 'false', result: { a: 1 } }), /did not answer/)
+  await assert.rejects(say({ ok: 1, result: { a: 1 } }), /did not answer/)
+})
+
+const alive = pid => { try { return process.kill(pid, 0) } catch { return false } }
+// A program that says where it runs and then stays. It does not end when it is asked to, and what it printed
+// would count as an answer if it were let to end by itself.
+function staying(t) {
+  const folder = mkdtempSync(join(tmpdir(), 'ollama-manager-runner-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 20 }))
+  const file = join(folder, 'pid')
+  return {
+    args: ['-e', `process.on('SIGTERM', () => {}); console.log('{"ok":true,"result":{}}'); require('fs').writeFileSync(${JSON.stringify(file)}, String(process.pid)); setTimeout(() => {}, 5000)`],
+    pid: () => until(() => existsSync(file) && Number(readFileSync(file, 'utf8')))
+  }
+}
+
+test('a command line that does not end is ended at its limit, and at once when it is no longer wanted', async t => {
+  const slow = staying(t)
+  const start = Date.now()
+  await assert.rejects(orcaRunner(process.execPath, 1500)(slow.args), /did not answer/)
+  assert.ok(Date.now() - start >= 1400 && Date.now() - start < 10_000, `${Date.now() - start} ms`)
+  const first = await slow.pid()
+  await until(() => !alive(first))
+
+  const unwanted = staying(t)
+  const stop = new AbortController()
+  const asked = orcaRunner(process.execPath)(unwanted.args, { signal: stop.signal })
+  const second = await unwanted.pid()
+  const at = Date.now()
+  stop.abort()
+  await assert.rejects(asked, /did not answer/)
+  assert.ok(Date.now() - at < 1000, `${Date.now() - at} ms`)
+  // The request fails at once whatever becomes of the program, which would end by itself after 5 seconds.
+  await until(() => !alive(second))
+  assert.ok(Date.now() - at < 2500, `the program went on for ${Date.now() - at} ms`)
+})
+
+// The program answers at once and ends well 0.3 seconds after the limit, while this process is too busy to see the limit pass.
+test('an answer that ends after the limit is none, also when the limit passed unnoticed', async () => {
+  const asked = orcaRunner(process.execPath, 1000)(['-e', `console.log('{"ok":true,"result":{}}'); setTimeout(() => {}, 1300)`])
+  asked.catch(() => {})
+  await wait(800)
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000)
+  await assert.rejects(asked, /did not answer/)
+})
+
+test('a command line that is no longer wanted before it starts is refused and not started', async t => {
+  const never = staying(t)
+  const gone = new AbortController()
+  gone.abort()
+  await assert.rejects(orcaRunner(process.execPath)(never.args, { signal: gone.signal }), /did not answer/)
+  await wait(500)
+  assert.equal(await Promise.race([never.pid(), wait(100).then(() => 'not started')]), 'not started')
+})
+
+// The program has answered and ended, and a helper of it holds what it printed into for 4 more seconds. On Windows
+// the request ends when the program does, with the helper still there (seen on Windows 11), so there is nothing to wait for.
+test('a command line fails at its limit, and at once when it is no longer wanted, also while something keeps its output open', { skip: process.platform === 'win32' && 'the output closes with the program there' }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'ollama-manager-runner-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 20 }))
+  const file = join(folder, 'answered')
+  const helper = `require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 4000)'], { stdio: 'inherit' }).unref()`
+  const args = ['-e', `console.log('{"ok":true,"result":{}}'); ${helper}; require('fs').writeFileSync(${JSON.stringify(file)}, '1')`]
+  // At the limit, too, it is no answer: what else would be printed is not known.
+  const start = Date.now()
+  await assert.rejects(orcaRunner(process.execPath, 1500)(args), /did not answer/)
+  assert.ok(Date.now() - start >= 1400 && Date.now() - start < 3500, `${Date.now() - start} ms`)
+  rmSync(file)
+
+  const stop = new AbortController()
+  const asked = orcaRunner(process.execPath)(args, { signal: stop.signal })
+  await until(() => existsSync(file) && readFileSync(file, 'utf8'))
+  await wait(300)
+  const at = Date.now()
+  stop.abort()
+  await assert.rejects(asked, /did not answer/)
+  assert.ok(Date.now() - at < 1000, `${Date.now() - at} ms`)
+})
+
+test('the end of the worker ends what the command asked Orca, and nothing more is asked', async t => {
+  const orca = fakeOrca()
+  const held = Promise.withResolvers()
+  const calls = []
+  const runOrca = async (args, { signal } = {}) => {
+    calls.push({ args, signal })
+    if (args[1] === 'list') await held.promise
+    return args[1] === 'list' ? { plugins: [{ pluginKey: `local.${PLUGIN}` }] } : { lines: orca.log.lines.map(line => ({ line })) }
+  }
+  const { worker } = await setup(t, { orca, page: false, runOrca })
+  const opening = orca.command('openPanel')
+  await until(() => calls.length === 1)
+  assert.equal(calls[0].signal?.aborted, false)
+  await worker.close()
+  assert.equal(calls[0].signal.aborted, true)
+  held.resolve()
+  await assert.rejects(opening)
+  await wait(20)
+  assert.deepEqual(calls.map(({ args }) => args[1]), ['list'])
 })
 
 // Silence

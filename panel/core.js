@@ -3,6 +3,8 @@ const TEXT = {
   title: 'Ollama', close: 'Close', cancel: 'Cancel', tryAgain: 'Try again', refresh: 'Refresh',
   servers: 'Servers', addServer: 'Add server', editServer: 'Edit server', removeServer: 'Remove server',
   actionsOf: name => `Actions for ${name}`,
+  offers: 'Connected in Orca', inSshSettings: 'In your SSH settings', add: 'Add', addHost: name => `Add ${name}`,
+  moreHosts: count => `${number(count)} more ${count === 1 ? 'is not shown. It' : 'are not shown. They'} can be added with ${TEXT.addServer}.`,
   checkAgain: 'Check again', edit: 'Edit', remove: 'Remove', replace: 'Replace', keep: 'Keep it',
   offline: 'The plugin does not answer. Trying again…',
   lost: 'The plugin did not answer. This may have been carried out, so look at the list before you try again.',
@@ -77,6 +79,7 @@ const TEXT = {
   form: {
     kind: 'Connection', kinds: { address: 'Address', ssh: 'SSH' },
     host: 'SSH host', hostHint: 'A name from your SSH settings, or for example alice@gpu-box:2222. It has to accept your key without a question.',
+    offered: 'Orca gave only this name. The SSH settings of this computer decide which machine it is.',
     port: 'Ollama port', portHint: 'The port that Ollama uses on that computer.',
     address: 'Address', addressHint: 'For example 192.0.2.7:11434 or https://ollama.example.com',
     name: 'Name', nameHint: 'Shown in the list. Without a name, the host is shown.', optional: 'optional',
@@ -233,21 +236,33 @@ function keepFocus(event) {
   to.focus()
 }
 
-// It closes when what it is about is gone, see `holds`.
-function openDialog({ title, body, actions, kind = 'dialog', message, holds }) {
+// It closes when what it is about is gone, see `holds`. `again` finds what opened it as it is now, when that was drawn anew.
+function openDialog({ title, body, actions, kind = 'dialog', message, holds, again }) {
   const part = document.activeElement.closest('#app section')?.dataset.key
   const id = `dialog-${++ids}`
   const dialog = el('dialog', { class: kind, 'aria-labelledby': `${id}-title`, role: message && 'alertdialog', 'aria-describedby': message && `${id}-text`, onkeydown: keepFocus },
     el('header', { class: 'dialog-head' }, el('h2', { id: `${id}-title` }, title), iconButton('close', TEXT.close, () => dialog.close())),
     el('div', { class: 'dialog-body' }, message && el('p', { id: `${id}-text`, 'aria-live': 'polite' }, message), body),
     actions && el('footer', { class: 'dialog-foot' }, actions), el('p', { class: 'unseen', role: 'status' }))
-  dialog.addEventListener('close', () => {
+  const settle = () => {
+    if (!dialog.isConnected) return
     dialog.remove()
     const words = dialog.lastChild.textContent
     if (words && Date.now() - saidAt < 1000) say(words) // nobody may have heard them before it closed
     // The browser gives the focus back to what had it, if that is still there.
-    if (document.activeElement === document.body) (document.querySelector(`#app section[data-key="${part}"] button`) ?? document.querySelector('#app button')).focus()
+    if (document.activeElement === document.body) (again?.() ?? document.querySelector(`#app section[data-key="${part}"] button`) ?? document.querySelector('#app button')).focus()
+  }
+  // The browser tells that it closed in a later turn. Until then the focus would be on nothing, so it is settled in this one.
+  const close = dialog.close.bind(dialog)
+  dialog.close = () => {
+    close()
+    settle()
+  }
+  dialog.addEventListener('cancel', event => {
+    event.preventDefault()
+    dialog.close()
   })
+  dialog.addEventListener('close', settle) // however else it closed
   dialog.holds = holds
   document.body.append(dialog)
   dialog.showModal()
@@ -348,6 +363,8 @@ const rest = (tries, error) => new Promise(resolve => {
   for (const name of ['visibilitychange', 'resume']) document.addEventListener(name, back, { signal: stop.signal })
 })
 
+const page = `${Date.now()} ${Math.random()}` // crypto.randomUUID is missing where Orca is served over plain http
+
 const app = {
   state: null, // the last answer to `state`, and the number of the request it came for
   turn: 0,
@@ -406,10 +423,14 @@ function asKnown(kind, list) {
 
 function update(kind) {
   const at = place(kind)
-  const { version } = app.state.lists[kind]
+  const { version, count } = app.state.lists[kind]
   const has = app.lists[kind]
   if (reading[kind]?.at === at || (has?.at === at && has.head.version === version)) return
+  // Hosts are offered to a page that the worker counts. An empty list needs no reading.
+  if (kind === 'offers' && !(app.state.known && count)) return
   readList(kind, list => {
+    // Offers that the state does not name were read for another state of things. The state that names them brings them.
+    if (kind === 'offers' && list.head.version !== app.state.lists.offers.version) return
     app.lists[kind] = asKnown(kind, list)
     app.changed()
   }).then(() => {
@@ -423,13 +444,18 @@ let turns = 0
 // Requests for the state can overtake each other. What an earlier worker said last must not come after its successor.
 async function readState(input) {
   const turn = ++turns
-  const answer = await ask('state', input)
+  const answer = await ask('state', { ...input, page })
   if (!answer.ok) throw new Error(answer.error.message)
   const { state } = app
   if (state && (state.worker === answer.worker ? answer.revision < state.revision : turn < app.turn)) return
   app.state = answer
   app.turn = turn
   app.offline = false
+  // The worker empties the offers for every page that begins to count, because what it had can be what a closed panel was offered.
+  // So nothing from before that is shown, also not by a page that missed the empty list, and nothing that was read before
+  // the worker knew this page. Whether they are read again is decided in `update`.
+  const { offers } = answer.lists
+  if (!answer.known || !offers.count || offers.opening !== state?.lists.offers.opening) app.lists.offers = reading.offers = undefined
   for (const kind of Object.keys(answer.lists)) {
     if (app.lists[kind]) app.lists[kind] = asKnown(kind, app.lists[kind])
     update(kind)
@@ -458,6 +484,17 @@ async function stayPresent(page) {
     const { again, error } = await ask('present', { page }).catch(error => ({ error }))
     if (again) tries = 0
     else await rest(tries++, error)
+  }
+}
+
+let hostsTurn = 0
+
+// Has the worker read Orca's hosts again. The offers come with the state, and when the read fails there are none, so nothing
+// is shown here. What Orca did not take is sent again, until Refresh is used again.
+async function readHosts() {
+  const mine = ++hostsTurn
+  for (let tries = 0; mine === hostsTurn; tries++) {
+    try { return await ask('hosts.read') } catch (error) { await rest(tries, error) }
   }
 }
 

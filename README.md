@@ -40,6 +40,8 @@ This computer is always in the list, at `http://127.0.0.1:11434`. For any other 
 
 **Test connection** checks what stands in the form and saves nothing.
 
+**Connected in Orca** lists the SSH hosts that Orca is connected to, when your SSH settings hold a host of the same name. **Add** opens the form with that host filled in. Orca gives the plugin only the name, so your SSH settings decide which machine it is. Listing a host and opening its form connect to nothing; that happens when you choose **Save server** or **Test connection**. A server that you already have can still go through such a host, when your SSH settings name it as its jump host.
+
 An SSH server uses the `ssh` command of your system and your own `~/.ssh/config`. The plugin never answers a question from `ssh`, so the host key must be known and the login must work with a key or an agent. If it does not, the panel shows the command to run once in a terminal.
 
 ## What it never does
@@ -58,6 +60,8 @@ Orca keeps them in the key store of your operating system. On a Linux session wi
 ## Known limits
 
 - An SSH server can be reached through one jump host, not through several.
+- A host that Orca is connected to is offered only when your SSH settings hold its name, without a user or a port. Any other one, and a paired Orca server, is added with **Add server**.
+- The offered hosts are those of the last time the panel was opened or **Refresh** was used.
 - A token needs an `https` address.
 - When Ollama is a systemd service on Linux, the panel shows the command that starts or stops it and does not run it.
 - The panel looks for this computer's Ollama at `127.0.0.1:11434` only. An `ollama serve` that it starts listens there, whatever `OLLAMA_HOST` says. The Ollama app keeps its own settings, so one that is set to listen in your network still does.
@@ -87,6 +91,7 @@ The tests use stand-ins for Ollama and `ssh`. They never start your Ollama, chan
 | The system's own SSH client keeps to the plugin's rules | yes | yes | yes |
 | The plugin in Orca | pending: drawn and token storage yes, opening from the status bar not yet | yes | yes |
 | A real SSH host, from the plugin in Orca | yes | yes | pending: no SSH server there |
+| A host that Orca is connected to is offered, from the plugin in Orca | pending: offered yes, its form not opened yet | not planned | not planned |
 | Start and Stop with a stand-in `ollama`, from the plugin in Orca | yes | yes | yes |
 | Start with the real Ollama | yes | not planned | not planned |
 
