@@ -308,6 +308,7 @@ test('a host leaves the offers of every window within 3 seconds of getting a ser
   await first.page.keyboard.press('Enter')
   for (const one of both) await offers(one)
   assert.ok(Date.now() - start <= 3000, `${Date.now() - start} ms`)
+  await first.until(async () => /Running/.test(await first.row('box')), 'box never ran') // its menu closes when what it offers changes
   await first.click('Actions for box')
   await first.click('Remove')
   await first.page.waitForSelector('dialog')

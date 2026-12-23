@@ -71,6 +71,8 @@ export async function drive(page) {
   }
   // What a check brings can move a row between the look at its place and the click, so a click that went elsewhere is done again.
   const press = async (find, what, tries = 5) => {
+    // A pointer acts on the window in front. Chromium on Linux and Windows draws a tab behind once a second, so the two frames below took 2 s there.
+    await page.bringToFront()
     const found = await until(find, `no ${what}`)
     // Scrolling closes a menu, so what has to be scrolled to is there before the click.
     await found.evaluate(node => {
