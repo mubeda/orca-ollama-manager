@@ -467,7 +467,7 @@ test('a deletion that is refused says why, and names what runs', async t => {
   await box.waitFor('dialog', /This has to wait for the update of one\./)
   await box.page.keyboard.press('Escape')
   await box.waitFor('.operation', /one\s+Cancel/)
-  assert.ok(!/Loading/.test(await row(box.page, 'models', 'one')))
+  assert.match(await row(box.page, 'models', 'one'), /^one(?!.*Loading)/)
   await choose(box, 'one', 'Delete')
   await box.until(async () => /This has to wait for the update of one on This computer\./.test(await box.text('#toasts')))
   assert.equal(await box.dialog(), '')
@@ -519,7 +519,16 @@ test('a server is added, a model pulled and deleted with the keyboard alone', as
 
 // Load and Unload
 
-const row = (page, list, name) => page.$eval(`[data-key="${list}"] [data-key="${name}"]`, node => node.innerText.replace(/\s+/g, ' ').trim()).catch(() => null)
+// A row that was just drawn has no innerText until the browser has drawn a frame: until then its contents are skipped (content-visibility: auto).
+const row = (page, list, name) => page.evaluate(async selector => {
+  for (const end = Date.now() + 2000; ;) {
+    const node = document.querySelector(selector)
+    if (!node) return null
+    if (node.innerText || !node.textContent) return node.innerText.replace(/\s+/g, ' ').trim()
+    if (Date.now() > end) throw new Error(`a row that is never drawn: ${node.textContent}`)
+    await new Promise(done => setTimeout(done, 5))
+  }
+}, `[data-key="${list}"] [data-key="${name}"]`)
 const offered = async (box, name) => {
   await box.click(`Actions for ${name}`)
   const items = await box.page.$$eval('.menu [role="menuitem"]', all => all.map(node => node.innerText))
@@ -567,8 +576,8 @@ test('while a model loads its row shows that, with Cancel in place of Load and U
   await choose(box, 'one', 'Load')
   await page.keyboard.press('Enter')
   for (const list of ['models', 'memory']) await box.until(async () => /^one Loading….* Cancel$/.test(await row(page, list, 'one')))
-  assert.ok(!/Unloads/.test(await row(page, 'memory', 'one')), 'the time starts again with this load')
-  assert.ok(!/Loading/.test(await row(page, 'models', 'two')))
+  assert.match(await row(page, 'memory', 'one'), /^one(?!.*Unloads)/, 'the time starts again with this load')
+  assert.match(await row(page, 'models', 'two'), /^two(?!.*Loading)/)
   assert.deepEqual(await offered(box, 'one'), ['Details', 'Update', 'Delete'])
   await box.waitFor('.operation', /one\s+Cancel\s+Loading\s+This computer/)
   await choose(box, 'one', 'Delete')
@@ -581,7 +590,7 @@ test('while a model loads its row shows that, with Cancel in place of Load and U
   }
   await page.focus('[data-key="models"] [data-key="one"] .button')
   await page.keyboard.press('Enter')
-  await box.until(async () => !/Loading/.test(await row(page, 'models', 'one')) && /Unload$/.test(await row(page, 'memory', 'one')))
+  await box.until(async () => /^one(?!.*Loading)/.test(await row(page, 'models', 'one')) && /Unload$/.test(await row(page, 'memory', 'one')))
   assert.equal(await focused(page).then(name => name.startsWith('one')), true)
   await choose(box, 'two', 'Load')
   await picture(page, 'load-280')
@@ -628,6 +637,7 @@ test('a load that does not fit shows the words of the server', async t => {
 test('a server on which a model is loaded or deleted keeps its address, and says what runs', async t => {
   const other = await another(t, { models: [model('one')], behavior: { '/api/generate': { silent: true } } })
   const box = await open(t, { timings: SLOW, local: { models: [model('one')] }, servers: [{ name: 'Box', address: other.url }] })
+  await box.waitFor('[data-key="models"]', /one/)
   const at = { serverId: box.at[0].id, dest: box.at[0].dest }
   const refused = async words => {
     await choose(box, 'Box', 'Edit')
@@ -639,7 +649,7 @@ test('a server on which a model is loaded or deleted keeps its address, and says
   }
   const { id } = await box.worker.operations.load({ ...at, model: 'one', keepAlive: null })
   await box.waitFor('.operation', /one\s+Cancel\s+Loading\s+Box/)
-  assert.ok(!/Loading/.test(await row(box.page, 'models', 'one')), 'the one on this computer is not loaded')
+  assert.match(await row(box.page, 'models', 'one'), /^one(?!.*Loading)/, 'the one on this computer is not loaded')
   await refused(/This has to wait for the loading of one, or cancel it first\./)
   box.worker.operations.cancel(id)
   await box.until(() => !box.worker.operations.busy(at.serverId))
