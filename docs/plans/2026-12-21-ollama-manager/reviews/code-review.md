@@ -920,3 +920,31 @@ After round 6 the reviews were stopped: Codex found 4, 2, 4, 3, 4 and 5 things i
 Antigravity's first two runs gave no answer and are not counted.
 
 After that Codex was asked for its decision, as the user delegated it, with the difference since its last review (the forced exit, the three small fixes of round 6 and the documents): "Approved: commit and push these changes to the open pull request".
+
+## What GitHub's run of aee6331 showed (2026-12-22)
+
+The run ended by itself on Ubuntu and on Windows, with every step passed, and the macOS job was cancelled after 15 minutes without a machine. The change after it holds only documents: `docs/verification.md`, the README's table and one line of `progress.md`. Codex `gpt-6.3-astra` high and Antigravity `gemini-4-neon-high` reviewed it once each, read-only, and each finding was checked against the logs of the run before anything changed.
+
+Codex, needs attention, 4 findings:
+
+| Finding | Label | Outcome |
+|---|---|---|
+| 1, medium: the list of what is open leaves out the connection to a real SSH host from Orca on Windows, which the spec asks for | blocking | Fixed. `docs/verification.md` has only the way to an error for it, so the line in `progress.md` names it as open |
+| 2, low: the macOS job is told as "no machine given, for the second time" while it was still waiting, and two earlier lines already tell the same | suggestion | Fixed. The job ended in the meantime: cancelled after 15 minutes, with GitHub's note that no machine of that kind took it. Both documents say that, without a count |
+| 3, low: the Windows row gives times for the SSH tests and a likely cause of the earlier hang, which the results do not carry | suggestion | Fixed in part. The cause is told as not found. The times stay, now exact: the log has all six tests, between 2.1 and 4.2 seconds |
+| 4, low: 12 tests left out do not show that the machine has no SSH server, because the tests look in two folders only | suggestion | Fixed. The row says that the tests did not find one there |
+
+Antigravity, needs attention, 3 findings:
+
+| Finding | Label | Outcome |
+|---|---|---|
+| 1, low: the macOS job is told as ended without a machine while it was still waiting | suggestion | Fixed, as Codex's number 2 |
+| 2, low: "for the second time" is the third in the same log | suggestion | Fixed, the count is gone |
+| 3, low: the run has the date of GitHub's clock, a day after the date in `progress.md`, and the run before is called "the day before" | suggestion | Fixed. Both documents use the local date, and the run before is "earlier that day" |
+
+| Source | Record | Fixed | Rejected or kept | Deferred |
+|---|---|---|---|---|
+| Codex | cross-vendor | 4 | 0 | 0 |
+| Antigravity | cross-vendor | 3 | 0 | 0 |
+
+Codex was then asked for its decision, as the user delegated it, with the whole change and the facts of the run: "Approved: commit and push these changes to the open pull request".

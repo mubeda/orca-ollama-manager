@@ -7,8 +7,8 @@ One line per check, with the system, the versions, the date and how it was seen.
 | System | Result | How |
 |---|---|---|
 | macOS 27.3, Node 26.15, Chrome 159, OpenSSH 10.6 | 2026-12-22: all pass, 1 left out because it is for another system | `npm test` |
-| Linux | 2026-12-22 on GitHub's machine with Ubuntu 24.04, Node 24.22 and OpenSSH 9.6, commit 13b7997: all pass, 1 left out because it is for another system. The job was cancelled afterwards, for the reason under the next heading. Pending: a run that ends by itself | All tests without a browser passed on 2026-12-22 on a virtual machine with Node 26.13 and OpenSSH 10.6 |
-| Windows | Pending. 2026-12-22 on GitHub's machine, commit 13b7997: `npm test` did not end in 30 minutes, and GitHub kept no log. The cause is not known; each test has a time limit of 2 minutes since, so that the next run names the one that waits | On 2026-12-22 the tests without a browser ran on a virtual machine with Windows 11, Node 26.12, OpenSSH 9.5 and the `openssl` that comes with Git. All pass, except in the file of the SSH tests: when it runs whole, 7 and then 11 of its 76 tests fail, 6 of them in both runs, most because the server over SSH is not running within 15 seconds. Most of these give the SSH connection 0.8 or 1.5 seconds, which a program on Windows can need to start. One of them was run alone and passed. The machine was very busy, so the run on GitHub decides, and these are the first to look at |
+| Linux | 2026-12-22 on GitHub's machine with Ubuntu 24.04, Node 24.22 and OpenSSH 9.6, commit aee6331: all pass, 1 left out because it is for another system, and the job ended by itself. The run of 13b7997 earlier that day passed, too, and was cancelled afterwards, for the reason under the next heading | All tests without a browser passed on 2026-12-22 on a virtual machine with Node 26.13 and OpenSSH 10.6 |
+| Windows | 2026-12-22 on GitHub's machine with Windows Server 2025, Node 24.24 and OpenSSH 9.5, commit aee6331: 581 pass, 0 fail, 18 left out: 12 need an SSH server, which the tests did not find there, and 6 are for another system or shell. The run of 13b7997 earlier that day did not end in 30 minutes, and GitHub kept no log. What waited there was not found, and this run cannot show it: a run no longer waits for what stays open after the tests (see below) | On 2026-12-22 the tests without a browser ran on a virtual machine with Windows 11, Node 26.12, OpenSSH 9.5 and the `openssl` that comes with Git. All pass, except in the file of the SSH tests: when it runs whole, 7 and then 11 of its 76 tests fail, 6 of them in both runs, most because the server over SSH is not running within 15 seconds. Most of these give the SSH connection 0.8 or 1.5 seconds, which a program on Windows can need to start. One of them was run alone and passed. The machine was very busy; on GitHub's machine all six pass, in 2.1 to 4.2 seconds each |
 
 `npm test` gives each test 2 minutes and ends the run when every test has ended, also when a test left something open (`--test-force-exit`). Without that, a run in which something stays open never ends, and GitHub kept no log of the one that did not. What it hides: a test that leaves a connection or a program behind is no longer noticed by the run not ending. The clean-up steps of the tests still run.
 
@@ -16,9 +16,9 @@ One line per check, with the system, the versions, the date and how it was seen.
 
 | System | Result |
 |---|---|
-| Linux | 2026-12-22 on GitHub's machine with Ubuntu 24.04, commit 13b7997: every check passes. The script left the roots of the public authority as not trusted, and GitHub's own program on that machine reports to hosts that this authority signed, so the end of the job never arrived and the job was cancelled. The script puts back what it changed since. Pending: a run with that |
-| macOS | Pending: GitHub gave the job no machine on 2026-12-22 |
-| Windows | Pending: the step before it did not end, see above |
+| Linux | 2026-12-22 on GitHub's machine with Ubuntu 24.04, commit aee6331: every check passes, the 2 roots of the public authority that the script marks as not trusted are put back and read back, and the site is accepted again. In the run of 13b7997 the script left them as not trusted; GitHub's own program on that machine reports to hosts that this authority signed, so the end of the job never arrived and the job was cancelled |
+| macOS | Pending. 2026-12-22, commit aee6331: the job waited 15 minutes for a machine and was cancelled, with GitHub's note that no machine of that kind took it. The runs before ended the same way |
+| Windows | 2026-12-22 on GitHub's machine with Windows Server 2025, commit aee6331: every check passes, also an authority that is kept from servers, and the roots are put back and the site is accepted again |
 
 ## The system's own SSH client keeps to the plugin's rules
 
@@ -27,8 +27,8 @@ The client is asked for its settings under a configuration that says the opposit
 | System | Result |
 |---|---|
 | macOS, OpenSSH 10.6 | 2026-12-22: passes on this Mac. Pending on GitHub's machine, which was not given |
-| Linux, OpenSSH 10.6 and 9.6 | 2026-12-22: passes on a virtual machine with 10.6, and on GitHub's machine with 9.6 (Ubuntu 24.04, commit 13b7997) |
-| Windows 11, OpenSSH 9.5 | 2026-12-22: passes on a virtual machine. Pending on GitHub's machine, where `npm test` did not end |
+| Linux, OpenSSH 10.6 and 9.6 | 2026-12-22: passes on a virtual machine with 10.6. 2026-12-22: passes on GitHub's machine with 9.6 (Ubuntu 24.04, commit aee6331) |
+| Windows, OpenSSH 9.5 | 2026-12-22: passes on a virtual machine with Windows 11. 2026-12-22: passes on GitHub's machine with Windows Server 2025 (commit aee6331). A condition on the session, which OpenSSH knows since 9.9, is not tried there |
 
 ## In Orca
 
