@@ -22,6 +22,7 @@ const WINDOWS = process.platform === 'win32'
 const RUNS = [{ status: 'pulling' }, 60_000]
 const SILENT = { silent: true }
 const LOOKS = 500 // in this time the plugin's timers look for work more than once
+const short = ms => WINDOWS ? ms * 5 : ms // a limit for SSH that a test shortens: the first reading waits for a program, which needs seconds to start on a busy Windows machine
 
 async function soon(check, what = 'waited 15 s in vain', ms = 15_000) {
   for (const end = Date.now() + ms; Date.now() < end; await wait(10)) {
@@ -419,7 +420,7 @@ test('a second window that opens while a saved SSH server is about to connect do
 })
 
 test('an SSH server that goes silent after a deletion is not connected again for a refresh that waited', async t => {
-  const { page, far, here, ask, runs } = await behind(t, { timings: LATE, limits: { ...LIMITS, sshMs: 1500 }, presentLimit: 60_000, far: { models: [model('one'), model('two')] } })
+  const { page, far, here, ask, runs } = await behind(t, { timings: LATE, limits: { ...LIMITS, sshMs: short(1500) }, presentLimit: 60_000, far: { models: [model('one'), model('two')] } })
   const { digest } = (await page.list('models')).find(({ name }) => name === 'one')
   const held = Promise.withResolvers()
   far.behavior['/api/tags'] = { until: held.promise }
@@ -437,7 +438,7 @@ test('an SSH server that goes silent after a deletion is not connected again for
 })
 
 test('the reading after an unload that times out beside a pull leaves the SSH server running, also when a window opens', async t => {
-  const { page, worker, far, here, ask, open, runs } = await behind(t, { timings: LATE, limits: { ...LIMITS, sshMs: 1500 }, presentLimit: 60_000, far: { models: [model('other')], behavior: { pull: RUNS } } })
+  const { page, worker, far, here, ask, open, runs } = await behind(t, { timings: LATE, limits: { ...LIMITS, sshMs: short(1500) }, presentLimit: 60_000, far: { models: [model('other')], behavior: { pull: RUNS } } })
   await ask('model.pull', { model: 'new' })
   await soon(() => paths(far, '/api/pull'))
   far.behavior['/api/ps'] = SILENT
@@ -445,7 +446,7 @@ test('the reading after an unload that times out beside a pull leaves the SSH se
   await ask('model.unload', { model: 'other' })
   await soon(() => paths(far, '/api/ps') > count)
   await page.ask('select', { serverId: 'local', dest: worker.servers.list()[0].dest })
-  await wait(2000) // it has timed out
+  await wait(short(1500) + 500) // it has timed out
   assert.equal((await reached(page, here, 'running')).state, 'running')
   open(undefined, undefined, 60_000)
   await wait(300)
@@ -453,7 +454,7 @@ test('the reading after an unload that times out beside a pull leaves the SSH se
 })
 
 test('a second window that opens while an SSH server is asked uses its connection, and one that times out is not asked again', async t => {
-  const { page, far, here, open, runs, ask } = await behind(t, { timings: LATE, limits: { ...LIMITS, sshMs: 800 }, presentLimit: 60_000 })
+  const { page, far, here, open, runs, ask } = await behind(t, { timings: LATE, limits: { ...LIMITS, sshMs: short(800) }, presentLimit: 60_000 })
   const held = Promise.withResolvers()
   const asked = () => far.requests.filter(({ path }) => path === '/api/version').length
   const refresh = async rule => {
@@ -478,14 +479,14 @@ test('a second window that opens while an SSH server is asked uses its connectio
 
 for (const path of ['/api/tags', '/api/ps']) for (const late of [false, true]) {
   test(`over SSH ${path} times out ${late ? 'before' : 'after'} a pull that ended has read its list, and the server runs with both models`, async t => {
-    const { page, far, here, ask, runs } = await behind(t, { timings: { ...LATE, memoryMs: 300 }, limits: { ...LIMITS, sshMs: 1500 }, presentLimit: 60_000, far: { models: [model('one')] } })
+    const { page, far, here, ask, runs } = await behind(t, { timings: { ...LATE, memoryMs: 300 }, limits: { ...LIMITS, sshMs: short(1500) }, presentLimit: 60_000, far: { models: [model('one')] } })
     await pullBeside({ far, path, late, refresh: () => page.ask('refresh', here), pull: () => ask('model.pull', { model: 'two' }) })
     await soon(async () => (await page.server(() => true, here.serverId)).state === 'running' && (await page.list('models')).length === 2)
   })
 }
 
 test('an SSH server whose regular reading times out while a second window opens is not asked again, and that is no old news', async t => {
-  const { page, far, here, open, runs } = await behind(t, { timings: { ...LATE, memoryMs: 100 }, limits: { ...LIMITS, sshMs: 800 }, presentLimit: 60_000 })
+  const { page, far, here, open, runs } = await behind(t, { timings: { ...LATE, memoryMs: 100 }, limits: { ...LIMITS, sshMs: short(800) }, presentLimit: 60_000 })
   far.behavior['/api/ps'] = SILENT
   const count = paths(far, '/api/ps')
   await soon(() => paths(far, '/api/ps') > count)

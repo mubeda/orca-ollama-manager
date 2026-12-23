@@ -948,3 +948,20 @@ Antigravity, needs attention, 3 findings:
 | Antigravity | cross-vendor | 3 | 0 | 0 |
 
 Codex was then asked for its decision, as the user delegated it, with the whole change and the facts of the run: "Approved: commit and push these changes to the open pull request".
+
+## The Windows failure in GitHub's run of 727c707 (2026-12-22)
+
+One test of 599 failed on Windows in the run of a commit that changed only documents, after it had passed in the run before. The cause was shown on the Mac before the review: with the stand-in for `ssh` made 1 second slower and the test's limit of 0.8 seconds, the test fails with the same error, `the server never became running`; with a limit of 4 seconds it passes, and with a stand-in 3 seconds slower it fails again, because the limit has to cover two starts of a program. The change gives the five shortened limits of 0.8 and 1.5 seconds five times as long on Windows. A larger allowance, like the 10 seconds of one older test, was not taken: the waits that follow a timeout have 15 seconds.
+
+Codex `gpt-6.3-astra` high and Antigravity `gemini-4-neon-high` reviewed the change once each, read-only. Both judged the change of the tests sound, found no place that was missed and no wait that no longer fits, and each had the same 1 finding:
+
+| Finding | Label | Outcome |
+|---|---|---|
+| Codex 1 and Antigravity 1, low: both documents say "the five places that shorten this limit", and two more places in the file shorten it, to 15 and to 3 or 10 seconds | suggestion | Fixed. Both documents say "to 0.8 or 1.5 seconds" |
+
+| Source | Record | Fixed | Rejected or kept | Deferred |
+|---|---|---|---|---|
+| Codex | cross-vendor | 1 | 0 | 0 |
+| Antigravity | cross-vendor | 1 | 0 | 0 |
+
+Codex was then asked for its decision, as the user delegated it, with the whole change and the evidence: "Approved: commit and push these changes to the open pull request".
