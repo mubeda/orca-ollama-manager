@@ -7,7 +7,7 @@
   "type": "module",
   "scripts": {
     "build": "node tools/build.mjs",
-    "test": "node tools/build.mjs --check && node --test \"tests/*.test.mjs\""
+    "test": "node tools/build.mjs --check && node --test --test-timeout=120000 --test-force-exit \"tests/*.test.mjs\""
   },
   "devDependencies": {
     "puppeteer-core": "26.3.0"

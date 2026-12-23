@@ -36,7 +36,7 @@ test('the script that changes what a computer trusts does nothing outside a mach
     const env = { ...process.env, ...more }
     for (const name of ['GITHUB_ACTIONS', 'RUNNER_ENVIRONMENT']) if (!(name in more)) delete env[name]
     // Without PATH it could not run a program either, if it tried to.
-    const { status, stdout, stderr } = spawnSync(process.execPath, [path('tests/trust-system.mjs')], { env: { ...env, PATH: '', Path: '' }, encoding: 'utf8' })
+    const { status, stdout, stderr } = spawnSync(process.execPath, [path('tests/trust-system.mjs')], { env: { ...env, PATH: '', Path: '' }, encoding: 'utf8', timeout: 60_000 })
     assert.deepEqual([status, stdout], [1, ''])
     assert.match(stderr, /^Nothing was changed\. This script runs only on a machine that GitHub made for one run\.\s*$/)
   }

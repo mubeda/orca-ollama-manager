@@ -824,3 +824,99 @@ Antigravity (`gemini-4-neon-high`, record: cross-vendor), needs attention, 2 fin
 | Antigravity | cross-vendor | 1 | 1 | 0 |
 
 After that Codex was asked for its decision, as the user delegated it, and gave all three: "Approved: spec revision 5 and plan P2", "Approved: the known limits", "Approved: commit and push these changes to the open pull request". npm test before it: 598 pass, 0 fail, 1 skipped.
+
+## What GitHub's run of 13b7997 showed, and the first verification (2026-12-22)
+
+The run of 13b7997 on GitHub's machines was red on all three systems, and the first run of mstack-verify ended with "Issues found" because of it: every scenario passed on this computer, and task 4.2 was not met.
+
+- Ubuntu: every step succeeded, `npm test` with 598 pass and `node tests/trust-system.mjs` with every line "ok", and the job was cancelled 35 minutes later. Cause: the script's last step marks the roots of Let's Encrypt as not trusted for the whole machine and left them so. GitHub's own program on that machine reports to hosts that Let's Encrypt signed (looked up with `openssl s_client` for the four hosts in its log), so it could not report the end of the job. Fix: the script puts back what it changed and reads that back.
+- Windows: `npm test` did not end in 30 minutes, and GitHub kept no log. The cause is not known. So that the next run names it: each test has a limit of 2 minutes (`--test-timeout=120000`), and the step has one of 15 minutes, which ends before the job's and keeps the log. Tried on a file of four tests with one that never ends: the test is reported as failed after the limit, by name, and so is a file whose last clean-up never ends.
+- macOS: GitHub gave no machine ("The job was not acquired by Runner of type hosted"). Nothing of ours.
+
+The fixes and the two documents went through code reviews by both reviewers, each processed by itself. Both got the review prompt, the difference to 13b7997 and a copy of the repository.
+
+Round 1 (5 files). Codex (`gpt-6.3-astra`, high, record: cross-vendor), needs attention, 4 findings:
+
+| Finding | Label | Outcome |
+|---|---|---|
+| 1, high: when marking the roots fails half way, nothing is put back, because that step stood before the `try` | blocking | Fixed. It stands inside the `try`, and the undoing tries every root also when one fails (`each`, tried by itself with three items of which two fail: all three are tried, the first error is thrown) |
+| 2, high: a public site that takes the connection and then says nothing keeps the script from putting the roots back until GitHub ends the job | blocking | Fixed. Each question to the public site has a limit of 30 seconds. Tried by itself against an address that does not answer: the wait ends with `AbortError` |
+| 3, medium: on Linux the undoing asked for every root of Node's list to be trusted, also one that Ubuntu never had | blocking | Fixed in round 2, see its number 2: each root has to be as it was |
+| 4, low: the table says that a token lies in no file in clear text on Windows, although 8 locked files could not be read | suggestion | Fixed. The cell says what was seen and what could not be read |
+
+Antigravity (`gemini-4-neon-high`): no answer. The run ended after 12 minutes without a text. It cannot run commands, tried to read below `.git` to see the earlier commit, and its client ends a run on a refused read. Counted as a failed run, not as a review.
+
+Round 2 (5 files). Codex, needs attention, 2 findings:
+
+| Finding | Label | Outcome |
+|---|---|---|
+| 1, high: the limit of round 1 does not end a handshake that stalls, because the plugin's own agent is told to give up with `cancel`, and Node holds an abort back while an agent is still connecting | blocking | Fixed. Reproduced first, with a server that takes the connection and says nothing: with `signal` alone the request was still pending after 1.5 seconds, with the same signal as `cancel` it ended with kind `lost`. The script passes both. No test of its own: the script runs only on GitHub's machines, and that the agent gives up on `cancel` has tests in `tests/trust.test.mjs` |
+| 2, medium: after the undoing, one answer of the public site does not show that every root is as before; the plan asks for each change to be read back (4.1, step 3) | blocking | Fixed. On each system the state of every root is noted before it is marked (`note`), only what the script changed is undone, and each one is read back: in the bundle on Linux, in the trust settings on macOS, in the store "Disallowed" on Windows |
+
+Antigravity: no answer again, for the same reason. For round 3 the earlier version of each changed file lies in a folder `before/` of the copy, and the prompt says not to read below `.git`.
+
+Round 3 (5 files). Codex, needs attention, 4 findings:
+
+| Finding | Label | Outcome |
+|---|---|---|
+| 1, high: on macOS a failed export of the trust settings during the undoing keeps every root from being undone | blocking | Fixed. A root is noted before it is changed (`changed`), and the undoing goes through that list without asking the system what is there; each root is undone and read back by itself |
+| 2, high: on Windows a question to the store that fails counts as "not there", so a root is neither removed nor read back | blocking | Fixed, in two steps: the undoing no longer depends on a question (as number 1), and since round 4 the question reads the whole store, so a failure is an error |
+| 3, medium: on macOS a root that already had a setting of its own would be overwritten and not put back | blocking | Fixed. The script stops before it changes a public root when one of them has a setting of its own |
+| 4, low: the record still said "pending with the first push" for runs that have happened | suggestion | Fixed. `docs/verification.md` says what each run on GitHub showed on 2026-12-22 and what is still pending |
+
+Antigravity (`gemini-4-neon-high`, record: cross-vendor), needs attention, 1 finding:
+
+| Finding | Label | Outcome |
+|---|---|---|
+| 1, low: an answer of the public site that breaks off after its first lines raises an error that nobody listens for, which ends the script before the roots are put back | suggestion | Fixed. The answer has a listener for it |
+
+Round 4 (6 files). Codex, needs attention, 3 findings:
+
+| Finding | Label | Outcome |
+|---|---|---|
+| 1, medium: the helper took every refusal of a program for "not there", also one that failed to read | blocking | Fixed. The helper is gone. macOS reads the whole exported list and Windows the whole store, and looks for the certificate in it, so a program that fails is an error |
+| 2, medium: the limit of 2 minutes per test cannot end a test that waits for a program it started and waits for (`execFileSync`), such as PowerShell on Windows | blocking | Fixed. Every such call in the tests has a time limit of its own, 60 seconds, 120 for the one that compiles the stand-in for `ssh` on Windows. Codex's example was run: a test with a limit of 50 ms that waits 300 ms for a program passes. Whether this is what hung on Windows is not known |
+| 3, low: the table of the SSH client says "passes" for macOS and Windows, where the spec asks for GitHub's machine | suggestion | Fixed. Both rows and the README say that the check on GitHub's machine is pending |
+
+Antigravity on round 4: no findings.
+
+Round 5 (13 files). Codex, needs attention, 4 findings, all on the time limits of round 4: where a test took a program's failure for its "no", a program that ran out of its time would count as "no", too.
+
+| Finding | Label | Outcome |
+|---|---|---|
+| 1, high: when the list of processes cannot be read during the clean-up, the worker in a process of its own is not ended | blocking | Fixed. It is ended in a `finally` |
+| 2, medium: a check for open ports that runs out of time counts as "no port is open" | blocking | Fixed. A time limit is thrown (`late`), in `tests/ssh.test.mjs` and `tests/ssh-command.test.mjs` |
+| 3, medium: a question to the SSH client that runs out of time counts as "this client does not know the condition", and two cases are left out | blocking | Fixed, as number 2, also for the two other places that ask the client |
+| 4, medium: a search for a process that runs out of time counts as "no such process" | blocking | Fixed. `tests/local.test.mjs` looks at the error of the call first |
+
+Antigravity on round 5, needs attention, 2 findings:
+
+| Finding | Label | Outcome |
+|---|---|---|
+| 1, high, called a guess by the reviewer: on Node 24, which GitHub uses, `--test-timeout` may count for a whole file, and the file of the SSH tests takes longer than 2 minutes | blocking | Rejected with a run. A file of three tests of 1.5 seconds each, with a limit of 2 seconds, passes on Node 24.24 and on Node 26.15: the limit counts for each test |
+| 2, low: when marking a root fails before anything was written, the undoing fails for that root, and its error takes the place of the first one | suggestion | Kept. The first error is printed before the undoing. To ask first whether the root is there would bring back number 1 of round 3: a question that fails would keep a root from being undone |
+
+Round 6 (13 files). Codex, needs attention, 5 findings:
+
+| Finding | Label | Outcome |
+|---|---|---|
+| 1, medium: when the list of processes cannot be read during the clean-up, the helpers of the stand-in for `ssh` stay | suggestion | Deferred. It needs a program that says nothing for 60 seconds, and before this change the same case never ended |
+| 2, medium: the stand-in for `ssh` waits for `ps` without a limit, against what round 4 says | blocking | Fixed, it has one. That the request of that test is ended in every case: deferred, for the reason of number 1 |
+| 3, medium: on Windows the limit ends the shell and can leave the PowerShell that it started | suggestion | Deferred, for the reason of number 1 |
+| 4, low: the test that tells the version of the SSH client passes when the client runs out of time | suggestion | Fixed. It looks at the error of the call. Antigravity found the same |
+| 5, low: the README says "pending" for the tests and the certificates on Linux, which GitHub's machine has shown | suggestion | Fixed. Both say "yes"; `docs/verification.md` has what is still pending there |
+
+Antigravity on round 6, needs attention, 1 finding: the same as Codex's number 4, fixed.
+
+What a time limit does and does not do, tried on small files with Node 26.15: a test that never ends is reported as failed, by name, after its limit, and so is a file whose last clean-up never ends; but the process stays, so the run does not end. A file whose tests all pass and that leaves something open is not named at all, and its run never ends. With `--test-force-exit` both runs end with their summary, and the clean-up steps still run (tried with one of 0.8 seconds). So `npm test` has that option, too. What it hides is written in `docs/verification.md`: a test that leaves something open is no longer noticed by the run not ending. `npm test` with it: 598 pass, 0 fail, 1 skipped, and no browser or stand-in left running.
+
+After round 6 the reviews were stopped: Codex found 4, 2, 4, 3, 4 and 5 things in a script that can run only on GitHub's machines and in the limits added for the round before, so only a run there answers what is open.
+
+| Source | Record | Fixed | Rejected or kept | Deferred |
+|---|---|---|---|---|
+| Codex | cross-vendor | 20 | 0 | 2 |
+| Antigravity | cross-vendor | 2 | 2 | 0 |
+
+Antigravity's first two runs gave no answer and are not counted.
+
+After that Codex was asked for its decision, as the user delegated it, with the difference since its last review (the forced exit, the three small fixes of round 6 and the documents): "Approved: commit and push these changes to the open pull request".

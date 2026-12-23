@@ -33,19 +33,21 @@ async function soon(check, what = 'waited 15 s in vain', ms = 15_000) {
 
 const lives = pid => { try { return process.kill(pid, 0) } catch { return false } }
 const end = pid => { try { process.kill(pid, 'SIGKILL') } catch {} }
+// A program that ran out of its time has said nothing, so that is never taken for its "no".
+const late = error => { if (error.code === 'ETIMEDOUT') throw error }
 
 function processes() {
   if (WINDOWS) {
-    return JSON.parse(execFileSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress'], { encoding: 'utf8', maxBuffer: 1e8 }))
+    return JSON.parse(execFileSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress'], { encoding: 'utf8', timeout: 60_000, maxBuffer: 1e8 }))
       .map(({ ProcessId, ParentProcessId, CommandLine }) => ({ pid: ProcessId, parent: ParentProcessId, line: CommandLine ?? '' }))
   }
-  return execFileSync('ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8', maxBuffer: 1e8 }).split('\n').filter(Boolean)
+  return execFileSync('ps', ['-axo', 'pid=,ppid=,command='], { encoding: 'utf8', maxBuffer: 1e8, timeout: 60_000 }).split('\n').filter(Boolean)
     .map(text => /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(text)).map(([, pid, parent, line]) => ({ pid: Number(pid), parent: Number(parent), line }))
 }
 const below = (pid, all = processes()) => all.filter(({ parent }) => parent === pid).flatMap(one => [one.pid, ...below(one.pid, all)])
 
 function listening(pids) {
-  const lines = (...command) => { try { return execFileSync(...command, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split(/\r?\n/).filter(Boolean) } catch { return [] } }
+  const lines = (...command) => { try { return execFileSync(...command, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 60_000 }).split(/\r?\n/).filter(Boolean) } catch (error) { late(error); return [] } }
   if (WINDOWS) return lines('netstat', ['-ano', '-p', 'TCP']).filter(line => /LISTENING/.test(line) && pids.includes(Number(line.trim().split(/\s+/).at(-1))))
   if (process.platform === 'linux') return lines('ss', ['-Hltnp']).filter(line => pids.some(pid => line.includes(`pid=${pid},`)))
   return lines('lsof', ['-nP', '-a', '-iTCP', '-sTCP:LISTEN', '-p', pids.join()]).slice(1)
@@ -260,7 +262,7 @@ test('a process whose request is cancelled in the moment it starts is ended', as
 async function elsewhere(t, input) {
   const { NODE_TEST_CONTEXT, ...env } = process.env
   const child = fork(fileURLToPath(new URL('ssh-worker.mjs', import.meta.url)), [JSON.stringify(input)], { env, stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
-  t.after(() => { for (const pid of [...below(child.pid), child.pid]) end(pid) })
+  t.after(() => { try { for (const pid of below(child.pid)) end(pid) } finally { end(child.pid) } }) // the worker also when the others could not be found
   const idle = new Promise(resolve => child.once('message', resolve))
   return { child, idle }
 }
@@ -277,7 +279,7 @@ each('neither the worker nor its SSH processes listen on a port', async (t, clie
   assert.deepEqual(listening(all), [])
 })
 
-const hasClient = (() => { try { execFileSync(sshProgram(), ['-V'], { stdio: 'ignore' }); return true } catch { return false } })()
+const hasClient = (() => { try { execFileSync(sshProgram(), ['-V'], { stdio: 'ignore', timeout: 60_000 }); return true } catch (error) { late(error); return false } })()
 const withSshd = sshd ? test : (name, run) => test(`${name} (not executed: no sshd on this system)`, { skip: true }, run)
 const withClient = hasClient || process.env.GITHUB_ACTIONS ? test : (name, run) => test(`${name} (not executed: no ssh on this system)`, { skip: true }, run)
 

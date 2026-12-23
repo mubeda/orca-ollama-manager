@@ -58,7 +58,7 @@ function windowsProgram(folder) {
       using (var child = Process.Start(start)) { child.WaitForExit(); return child.ExitCode; }
     } }`
   writeFileSync(join(folder, 'fake.cs'), source)
-  execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -Path '${join(folder, 'fake.cs')}' -OutputAssembly '${program}' -OutputType ConsoleApplication`])
+  execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -Path '${join(folder, 'fake.cs')}' -OutputAssembly '${program}' -OutputType ConsoleApplication`], { timeout: 120_000 })
   return program
 }
 
@@ -77,7 +77,7 @@ function play([folder, ...args]) {
   const host = args.at(-1)
   const { config, fixed, slow = 0, refuse, after = 0, there, helper, mute } = hosts[host] ?? {}
   // A process that leads its own group has no controlling terminal: only a new session gives it that here.
-  const group = query || process.platform === 'win32' ? undefined : Number(execFileSync('ps', ['-o', 'pgid=', '-p', String(process.pid)]))
+  const group = query || process.platform === 'win32' ? undefined : Number(execFileSync('ps', ['-o', 'pgid=', '-p', String(process.pid)], { timeout: 60_000 }))
   const helps = helper && !query ? spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 'ignore', 'inherit'] }).pid : undefined
   appendFileSync(join(folder, 'log'), `${JSON.stringify({ args, query, pid: process.pid, helps, ownSession: group === process.pid, askpass: process.env.SSH_ASKPASS_REQUIRE })}\n`)
 

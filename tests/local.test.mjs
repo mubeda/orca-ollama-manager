@@ -24,8 +24,8 @@ const lives = pid => { try { return process.kill(pid, 0) } catch { return false 
 const soon = async (check, what) => { for (let i = 0; i < 4; i++) try { return await until(check, what) } catch (error) { if (i === 3) throw error } }
 
 function below(pid) {
-  const text = WINDOWS ? execFileSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }'], { encoding: 'utf8' })
-    : execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' })
+  const text = WINDOWS ? execFileSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId)" }'], { encoding: 'utf8', timeout: 60_000 })
+    : execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8', timeout: 60_000 })
   return text.split('\n').map(line => line.trim().split(/\s+/).map(Number)).filter(([, parent]) => parent === pid).map(([child]) => child)
 }
 
@@ -571,7 +571,11 @@ test('the command that the panel gives finds such a server on this system, and n
   // The part that finds the process. No test ends a process that it finds by a port.
   const find = WINDOWS ? text.replace('taskkill /f /t /pid ', '') : /^kill \$\((.*)\)$/.exec(text)[1]
   assert.notEqual(find, text)
-  const found = name => spawnSync(find.replaceAll('ollama', name), { shell: true, encoding: 'utf8' })
+  const found = name => {
+    const result = spawnSync(find.replaceAll('ollama', name), { shell: true, encoding: 'utf8', timeout: 60_000 })
+    assert.ifError(result.error) // one that ran out of its time has found nothing, which is no "nothing there"
+    return result
+  }
   const own = platform === 'linux' ? readFileSync(`/proc/${pid}/comm`, 'utf8').trim() : 'node'
   const { stdout, stderr } = found(own)
   assert.equal(stdout.trim(), String(pid), stderr)

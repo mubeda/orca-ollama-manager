@@ -7,7 +7,7 @@ import { join } from 'node:path'
 
 function openssl(args, cwd) {
   try {
-    return execFileSync('openssl', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+    return execFileSync('openssl', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 })
   } catch (error) {
     if (error.code === 'ENOENT') throw new Error('These tests need the program "openssl" in PATH.')
     throw new Error(`openssl ${args[0]} failed: ${error.stderr}`)

@@ -7,14 +7,18 @@ One line per check, with the system, the versions, the date and how it was seen.
 | System | Result | How |
 |---|---|---|
 | macOS 27.3, Node 26.15, Chrome 159, OpenSSH 10.6 | 2026-12-22: all pass, 1 left out because it is for another system | `npm test` |
-| Linux | Pending: `npm test` runs with the first push | All tests without a browser passed on 2026-12-22 on a virtual machine with Node 26.13 and OpenSSH 10.6 |
-| Windows | Pending: `npm test` runs with the first push | On 2026-12-22 the tests without a browser ran on a virtual machine with Windows 11, Node 26.12 and OpenSSH 9.5. Those that need `openssl` could not run there. Of the SSH tests, different ones ran out of time in each run while the machine was very busy, and passed when they ran alone, so the run on GitHub decides |
+| Linux | 2026-12-22 on GitHub's machine with Ubuntu 24.04, Node 24.22 and OpenSSH 9.6, commit 13b7997: all pass, 1 left out because it is for another system. The job was cancelled afterwards, for the reason under the next heading. Pending: a run that ends by itself | All tests without a browser passed on 2026-12-22 on a virtual machine with Node 26.13 and OpenSSH 10.6 |
+| Windows | Pending. 2026-12-22 on GitHub's machine, commit 13b7997: `npm test` did not end in 30 minutes, and GitHub kept no log. The cause is not known; each test has a time limit of 2 minutes since, so that the next run names the one that waits | On 2026-12-22 the tests without a browser ran on a virtual machine with Windows 11, Node 26.12, OpenSSH 9.5 and the `openssl` that comes with Git. All pass, except in the file of the SSH tests: when it runs whole, 7 and then 11 of its 76 tests fail, 6 of them in both runs, most because the server over SSH is not running within 15 seconds. Most of these give the SSH connection 0.8 or 1.5 seconds, which a program on Windows can need to start. One of them was run alone and passed. The machine was very busy, so the run on GitHub decides, and these are the first to look at |
+
+`npm test` gives each test 2 minutes and ends the run when every test has ended, also when a test left something open (`--test-force-exit`). Without that, a run in which something stays open never ends, and GitHub kept no log of the one that did not. What it hides: a test that leaves a connection or a program behind is no longer noticed by the run not ending. The clean-up steps of the tests still run.
 
 ## Trust in certificates, changed for real
 
 | System | Result |
 |---|---|
-| macOS, Linux and Windows | Pending: `tests/trust-system.mjs` runs only on the machines that GitHub makes for one run, so with the first push |
+| Linux | 2026-12-22 on GitHub's machine with Ubuntu 24.04, commit 13b7997: every check passes. The script left the roots of the public authority as not trusted, and GitHub's own program on that machine reports to hosts that this authority signed, so the end of the job never arrived and the job was cancelled. The script puts back what it changed since. Pending: a run with that |
+| macOS | Pending: GitHub gave the job no machine on 2026-12-22 |
+| Windows | Pending: the step before it did not end, see above |
 
 ## The system's own SSH client keeps to the plugin's rules
 
@@ -22,20 +26,31 @@ The client is asked for its settings under a configuration that says the opposit
 
 | System | Result |
 |---|---|
-| macOS, OpenSSH 10.6 | 2026-12-22: passes |
-| Linux, OpenSSH 10.6 | 2026-12-22: passes on a virtual machine. OpenSSH 9.6 is pending until the first push |
-| Windows 11, OpenSSH 9.5 | 2026-12-22: passes on a virtual machine |
+| macOS, OpenSSH 10.6 | 2026-12-22: passes on this Mac. Pending on GitHub's machine, which was not given |
+| Linux, OpenSSH 10.6 and 9.6 | 2026-12-22: passes on a virtual machine with 10.6, and on GitHub's machine with 9.6 (Ubuntu 24.04, commit 13b7997) |
+| Windows 11, OpenSSH 9.5 | 2026-12-22: passes on a virtual machine. Pending on GitHub's machine, where `npm test` did not end |
 
 ## In Orca
 
-These use a copy of the plugin with an id of its own, whose Ollama, `ollama` program and SSH settings are made up (`node tests/check-copy.mjs --serve`). The whole chain was tried on 2026-12-22 on macOS outside Orca's window, with the Node that comes with Orca 1.4.317: start, stop, a server over a real `sshd`, and a pull that ended with one notification after the panel had closed.
+These use a copy of the plugin with an id of its own, whose Ollama, `ollama` program and SSH settings are made up (`node tests/check-copy.mjs --serve`). It ran in Orca 1.4.317 with an Orca profile made for the test, on virtual machines with an Arch-based Linux and Windows 11, both arm64, on 2026-12-22. On macOS the chain was tried outside Orca's window, with the Node that comes with Orca 1.4.317: start, stop, a server over a real `sshd`, and a pull that ended with one notification after the panel had closed.
 
 | Check | macOS | Linux | Windows |
 |---|---|---|---|
-| The panel is drawn, opens from the status bar, and a token is kept after a restart of the plugin | Pending: needs the owner's yes to load it into their Orca | Pending: Orca is not installed there | Pending: Orca is not installed there |
-| A real SSH host | Pending, as above | Pending, as above | Pending, as above |
-| Start and Stop with a stand-in `ollama` | Pending, as above | Pending, as above | Pending, as above |
+| The panel is drawn, in both themes | Pending: needs the owner's yes to load it into their Orca | Yes | Yes |
+| It opens from the status bar, which shows the state | Pending, as above | Yes | Yes |
+| A token is kept after a restart of the plugin, is not shown again, and lies in no file in clear text | Pending, as above | Yes | Kept and not shown again: yes. In clear text in no file that could be read; 8 files that Orca keeps locked could not be read |
+| Copy, with a real click | Pending, as above | Yes | Yes |
+| Start and Stop with a stand-in `ollama` | Pending, as above | Yes | Yes |
+| A pull with its progress | Pending, as above | Yes | Yes |
+| A notification for a pull that ends after the panel closed | Pending, as above | Yes | Not seen: notifications are off in the account that was used |
+| No request reaches a server after the panel closed: another tab, or the sidebar hidden | Pending, as above | Yes, with commit 13b7997: none in 21 seconds with another tab and none in 20 seconds with the sidebar hidden. A pull that ended 16 seconds after the closing read its list once and gave one notification | Yes, with commit 13b7997: none in 23 seconds with another tab, none in 21 seconds with the sidebar hidden, and none in the 7 minutes after the last closing |
+| A real SSH host | Pending, as above | Yes, with a real `sshd` on the same machine | Only the way to an error: a host whose key is not known shows the reason that `ssh` gives. The machine has no SSH server |
+| The plugin itself, without stand-ins | Pending, as above | Yes: Ollama is not installed there, and the panel says so | Yes: Ollama is not installed there, and the panel says so. "Open download page" lets Orca ask first |
 | Start with the real Ollama | Pending: needs the owner's yes, because Ollama removes parts of old downloads when it starts | Not planned | Not planned |
+
+Two windows of Orca at once were not tried. The tests play them (`tests/several-windows.test.mjs`).
+
+The first run in Orca showed what no test had: Orca 1.4.317 does not end the requests of a panel that was closed, so the plugin went on reading the servers for up to two minutes and told no notification. Since commit 13b7997 the worker asks the page before it acts.
 
 ## The look beside Git Control
 

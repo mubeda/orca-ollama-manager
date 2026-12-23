@@ -156,7 +156,7 @@ test('a proxy command of the jump host is named with its quotes, or nothing star
   assert.match(await jump("sh -c 'nc %h %p'", 'linux'), / "-o" "ProxyCommand=sh -c 'nc %%h %%p'" /)
   const both = `sh -c "nc '%h' $X %p"`
   const command = await jump(both, 'linux')
-  if (process.platform !== 'win32') assert.ok(execFileSync('/bin/sh', ['-c', command.replace(/^"ssh"/, '/bin/echo').replaceAll('%%', '%')], { encoding: 'utf8' }).includes(` ProxyCommand=${both} `))
+  if (process.platform !== 'win32') assert.ok(execFileSync('/bin/sh', ['-c', command.replace(/^"ssh"/, '/bin/echo').replaceAll('%%', '%')], { encoding: 'utf8', timeout: 60_000 }).includes(` ProxyCommand=${both} `))
   assert.ok((await jump('"C:\\my tools\\nc.exe" %h %p', 'win32')).includes(' "ProxyCommand=\\"C:\\my tools\\nc.exe\\" %%h %%p" '))
   for (const [command, platform] of [['nc %h %p \\', 'linux'], ['"C:\\nc.exe" %h %p & more', 'win32']]) await assert.rejects(jump(command, platform), /proxy command of the jump host hop .*no connection was started/)
 })
@@ -186,7 +186,9 @@ test('all questions about one connection have one time limit', async t => {
 
 // The SSH client of this system
 
-const found = (() => { try { execFileSync(sshProgram(), ['-V'], { stdio: 'ignore' }); return true } catch { return false } })()
+// A program that ran out of its time has said nothing, so that is never taken for its "no".
+const late = error => { if (error.code === 'ETIMEDOUT') throw error }
+const found = (() => { try { execFileSync(sshProgram(), ['-V'], { stdio: 'ignore', timeout: 60_000 }); return true } catch (error) { late(error); return false } })()
 const withClient = found || process.env.GITHUB_ACTIONS ? test : name => test(`${name} (not executed: no ssh on this system)`, { skip: true })
 
 const OPPOSITE = {
@@ -197,7 +199,8 @@ const OPPOSITE = {
 }
 
 withClient('on Windows the client that is used is the one of the system', t => {
-  const { stderr } = spawnSync(sshProgram(), ['-V'], { encoding: 'utf8' })
+  const { error, stderr } = spawnSync(sshProgram(), ['-V'], { encoding: 'utf8', timeout: 60_000 })
+  assert.ifError(error)
   t.diagnostic(`${sshProgram()}: ${stderr.trim()}`)
   // Git brings another one, which comes first in the shell of a workflow.
   if (process.platform === 'win32') assert.match(sshProgram(), /\\System32\\OpenSSH\\ssh\.exe$/)
@@ -206,7 +209,7 @@ withClient('on Windows the client that is used is the one of the system', t => {
 withClient('the real client keeps to every option against a configuration that says the opposite', async t => {
   const plain = configuration(join(folder(t), 'my config'), { 'Host nothing': {} })
   const { args: used } = await sshArguments({ server: server('gpu-box'), configFile: plain })
-  const known = WHERE_KNOWN.filter(text => { try { return execFileSync(sshProgram(), ['-G', '-F', plain, '-o', text, '--', 'x'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).includes(`${nameOf(text).toLowerCase()} `) } catch { return false } })
+  const known = WHERE_KNOWN.filter(text => { try { return execFileSync(sshProgram(), ['-G', '-F', plain, '-o', text, '--', 'x'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 60_000 }).includes(`${nameOf(text).toLowerCase()} `) } catch (error) { late(error); return false } })
   assert.deepEqual(options(used).filter(text => WHERE_KNOWN.includes(text)), known)
   const all = Object.fromEntries([...STRICT, ...known].map(text => [nameOf(text), OPPOSITE[nameOf(text)]]))
   const keeps = (text, where) => {
@@ -219,19 +222,19 @@ withClient('the real client keeps to every option against a configuration that s
   }
   const configFile = configuration(join(folder(t), 'my config'), { 'Host gpu-box': { ProxyJump: 'hop', ProxyUseFdpass: 'yes' }, 'Host *': all })
   // It takes the opposite when nothing stands against it, so the test is about something.
-  const loose = execFileSync(sshProgram(), ['-G', '-F', configFile, '--', 'other'], { encoding: 'utf8' })
+  const loose = execFileSync(sshProgram(), ['-G', '-F', configFile, '--', 'other'], { encoding: 'utf8', timeout: 60_000 })
   assert.match(loose, /^stricthostkeychecking accept-new$/m)
   assert.match(loose, /^batchmode no$/m)
 
   const { args, hop } = await sshArguments({ server: server('gpu-box'), configFile })
   assert.equal(hop.host, 'hop')
-  const effective = execFileSync(sshProgram(), ['-G', ...args], { encoding: 'utf8' })
+  const effective = execFileSync(sshProgram(), ['-G', ...args], { encoding: 'utf8', timeout: 60_000 })
   assert.match(effective, /^proxyusefdpass no$/m)
   assert.doesNotMatch(effective, /^proxyjump/m)
   keeps(effective, 'on the host')
   // The command for the jump host, run by the shell that ssh gives it to, only that it tells what it would do.
   const command = option(args, 'ProxyCommand').replace('" ', '" -G ').replaceAll('%h', '10.0.0.5').replaceAll('%p', '22').replaceAll('%%', '%')
-  keeps(execFileSync(command, { shell: true, encoding: 'utf8' }), 'on the jump host')
+  keeps(execFileSync(command, { shell: true, encoding: 'utf8', timeout: 60_000 }), 'on the jump host')
 })
 
 withClient("a proxy command is named, and the host's name is still completed as the configuration says", async t => {
@@ -241,7 +244,7 @@ withClient("a proxy command is named, and the host's name is still completed as 
     'Host early': { ProxyCommand: 'nc %h %p' },
     'Match canonical host early.localhost': { User: 'late' }
   })
-  const look = args => execFileSync(sshProgram(), ['-G', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  const look = args => execFileSync(sshProgram(), ['-G', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 60_000 })
   for (const name of ['late', 'early']) {
     const before = look(['-F', file, '--', name])
     if (name === 'late' && !/^user late/m.test(before)) return t.diagnostic('not executed: this system does not know late.localhost')
@@ -272,7 +275,7 @@ withClient('several jump hosts are found where the configuration hides them', as
   ]
   // OpenSSH knows this condition since 9.9, and an older one refuses the whole file.
   let knows = true
-  try { execFileSync(sshProgram(), ['-G', '-F', configuration(file, hidden[0]), '--', 'gpu-box'], { stdio: 'ignore' }) } catch { knows = false }
+  try { execFileSync(sshProgram(), ['-G', '-F', configuration(file, hidden[0]), '--', 'gpu-box'], { stdio: 'ignore', timeout: 60_000 }) } catch (error) { late(error); knows = false }
   t.diagnostic(`conditions on the session: ${knows ? 'tried' : 'not executed, unknown to this client'}`)
   for (const blocks of [
     { 'Host gpu-box': { ProxyJump: 'one,two' } },

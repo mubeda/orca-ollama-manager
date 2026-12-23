@@ -31,5 +31,6 @@ jobs:
         run: ssh -V 2>&1 | grep -F 'OpenSSH_9.6'
       - run: npm ci
       - run: npm test
+        timeout-minutes: 15 # a test that hangs is named after 2 minutes; this keeps the log when the run itself hangs
       # Last, because it changes what this machine trusts.
       - run: node tests/trust-system.mjs

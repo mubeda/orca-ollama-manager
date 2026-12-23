@@ -82,12 +82,12 @@ The tests use stand-ins for Ollama and `ssh`. They never start your Ollama, chan
 
 | Check | macOS | Linux | Windows |
 |---|---|---|---|
-| Automated tests | yes | pending | pending |
-| Certificates trusted and distrusted on the real system | pending | pending | pending |
-| The system's own SSH client keeps to the plugin's rules | yes | yes | yes |
-| The plugin in Orca | pending | pending | pending |
-| A real SSH host, from the plugin in Orca | pending | pending | pending |
-| Start and Stop with a stand-in `ollama`, from the plugin in Orca | pending | pending | pending |
+| Automated tests | yes | yes | pending |
+| Certificates trusted and distrusted on the real system | pending | yes | pending |
+| The system's own SSH client keeps to the plugin's rules | yes, on GitHub's machine pending | yes | yes, on GitHub's machine pending |
+| The plugin in Orca | pending | yes | yes |
+| A real SSH host, from the plugin in Orca | pending | yes | no SSH server there |
+| Start and Stop with a stand-in `ollama`, from the plugin in Orca | pending | yes | yes |
 | Start with the real Ollama | pending | not planned | not planned |
 
 "Pending" means that nobody has seen it work there yet. [docs/verification.md](docs/verification.md) has the versions and dates.

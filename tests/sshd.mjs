@@ -24,7 +24,7 @@ export async function startSshd(lines = []) {
   if (!PROGRAM) return null
   const folder = mkdtempSync(join(tmpdir(), 'ollama-sshd-'))
   const at = name => join(folder, name)
-  for (const name of ['host', 'key']) execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'test', '-f', at(name)])
+  for (const name of ['host', 'key']) execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'test', '-f', at(name)], { timeout: 60_000 })
   const port = await freePort()
   writeFileSync(at('authorized'), readFileSync(at('key.pub')))
   writeFileSync(at('known'), `[127.0.0.1]:${port} ${readFileSync(at('host.pub'))}`)
