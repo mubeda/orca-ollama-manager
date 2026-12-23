@@ -39,9 +39,26 @@ const fileOf = cert => {
 // How each system is told whom to trust. Each change is read back.
 const system = {
   darwin() {
-    run('sudo', 'security', 'authorizationdb', 'write', 'com.apple.trust-settings.admin', 'allow')
+    // Since macOS 15 the right and the first change are refused where nobody can answer a question. Then nothing here can
+    // run, and the run says so without failing. Every other error fails, and so does a refusal of a later change.
+    const refused = (act, words) => {
+      try { act() } catch (error) {
+        if (error.code || typeof error.status !== 'number' || !words.test(String(error.stderr))) throw error // a command that did not start, or did not end by itself, is no refusal
+        return String(error.stderr).trim().replaceAll('\n', ' ')
+      }
+    }
+    const right = refused(() => run('sudo', 'security', 'authorizationdb', 'write', 'com.apple.trust-settings.admin', 'allow'), /-60005/)
+    if (right) console.log(`the right to change trust was not given: ${right}`)
+    let first = true
     const set = (cert, result, value, host) => {
-      run('sudo', 'security', 'add-trusted-cert', '-d', '-r', result, '-p', 'ssl', ...host ? ['-s', host] : [], '-k', '/Library/Keychains/System.keychain', fileOf(cert))
+      const add = () => run('sudo', 'security', 'add-trusted-cert', '-d', '-r', result, '-p', 'ssl', ...host ? ['-s', host] : [], '-k', '/Library/Keychains/System.keychain', fileOf(cert))
+      const no = first && refused(add, /authoriz/i)
+      if (!first) add()
+      first = false
+      if (no) {
+        console.log(`::warning title=The trust check did not run::macOS did not let the trust be changed without a person: ${no}`)
+        process.exit(0)
+      }
       const all = join(folder, 'settings.plist')
       run('security', 'trust-settings-export', '-d', all)
       const text = run('plutil', '-extract', `trustList.${mark(cert)}.trustSettings`, 'xml1', '-o', '-', all)

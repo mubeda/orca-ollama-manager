@@ -965,3 +965,25 @@ Codex `gpt-6.3-astra` high and Antigravity `gemini-4-neon-high` reviewed the cha
 | Antigravity | cross-vendor | 1 | 0 | 0 |
 
 Codex was then asked for its decision, as the user delegated it, with the whole change and the evidence: "Approved: commit and push these changes to the open pull request".
+
+## The first run on GitHub's macOS machine (2026-12-22)
+
+In the run of 6d4a528 the macOS job got a machine for the first time (macOS 26). `npm test` passed there, and `tests/trust-system.mjs` failed at its first step on macOS: the right to change trust was refused with `NO (-60005)`. Reports on Apple's developer forums say that since macOS 15 this needs a person. The change lets the script go on after that refusal, and ends it with a warning and without failing when the first change of trust is refused for the same reason.
+
+Codex `gpt-6.3-astra` high, needs attention, 2 findings:
+
+| Finding | Label | Outcome |
+|---|---|---|
+| 1, medium: the exception covers the whole first call, so a failed reading back after a change that worked would end the run as passed, with the authority still trusted | blocking | Fixed. Only the first call of `add-trusted-cert` may be refused; everything after it fails as before |
+| 2, medium: every failure of the first step is taken as a refusal, also one that ran out of time | blocking | Fixed. Only `-60005` goes on; anything else fails. The helper was tried on four cases |
+
+Antigravity `gemini-4-neon-high`: no findings.
+
+| Source | Record | Fixed | Rejected or kept | Deferred |
+|---|---|---|---|---|
+| Codex | cross-vendor | 4 | 0 | 0 |
+| Antigravity | cross-vendor | 0 | 0 | 0 |
+
+Asked for its decision, Codex withheld the push once: a command that ran out of time, with words of a refusal in what it had printed, still counted as a refusal. Fixed: only a command that ended by itself with an error can be a refusal. It withheld it a second time: a command that is ended for its time limit can still end with a number. Fixed: an error that Node gives a code, as it does for a time limit, is never a refusal. These are the third and the fourth finding counted above.
+
+On the third request, with the helper tried on seven real commands: "Approved: commit and push these changes to the open pull request".
