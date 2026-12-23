@@ -1024,3 +1024,16 @@ Antigravity: no findings.
 | Antigravity | cross-vendor | 0 | 0 | 0 |
 
 Codex was then asked for its decision, as the user delegated it: "Approved: commit and push these changes to the open pull request".
+
+## One test that looked at the form too early (2026-12-23)
+
+In GitHub's run of d0d5bc7, which changed only documents, the macOS job failed in one test: `a server is added, changed, selected and removed` found the Add server form still open right after the new row showed Running. The test had passed in ten runs before, on all three systems. The worker answers the save and publishes the new state separately, and the page closes the form when the answer arrives, so the row can be there a moment earlier. The test now waits until the form is closed, for 15 seconds at most. The page is unchanged.
+
+Codex `gpt-6.3-astra` high: no findings. Antigravity `gemini-4-neon-high`: no findings.
+
+| Source | Record | Fixed | Rejected or kept | Deferred |
+|---|---|---|---|---|
+| Codex | cross-vendor | 0 | 0 | 0 |
+| Antigravity | cross-vendor | 0 | 0 | 0 |
+
+Codex was then asked for its decision, as the user delegated it: "Approved: commit and push these changes to the open pull request".

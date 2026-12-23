@@ -21,7 +21,7 @@ test('a server is added, changed, selected and removed', async t => {
   await type('name', 'GPU box')
   await page.keyboard.press('Enter')
   await until(async () => /Running/.test(await row('GPU box')))
-  assert.equal(await dialog(), '')
+  await until(async () => !await dialog(), 'the form stayed open') // the row can be there a moment before the answer that closes the form
   await waitFor('#toasts', /GPU box is saved/)
 
   await edit('GPU box')
