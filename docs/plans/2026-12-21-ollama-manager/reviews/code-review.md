@@ -987,3 +987,23 @@ Antigravity `gemini-4-neon-high`: no findings.
 Asked for its decision, Codex withheld the push once: a command that ran out of time, with words of a refusal in what it had printed, still counted as a refusal. Fixed: only a command that ended by itself with an error can be a refusal. It withheld it a second time: a command that is ended for its time limit can still end with a number. Fixed: an error that Node gives a code, as it does for a time limit, is never a refusal. These are the third and the fourth finding counted above.
 
 On the third request, with the helper tried on seven real commands: "Approved: commit and push these changes to the open pull request".
+
+## The reading back on macOS (2026-12-23)
+
+GitHub's run of 9c9914c showed that its macOS 26 machine changes trust although it refuses the right for it, and that the script's reading back was wrong: macOS writes no result for a trusted root, which is its default, and the script asked for an explicit 1. The change reads a setting without a result as a trusted root, and takes out again the path that ended the run without failing, which that run showed to be unneeded.
+
+Codex `gpt-6.3-astra` high, needs attention, 2 findings:
+
+| Finding | Label | Outcome |
+|---|---|---|
+| 1, medium: a first step that printed `-60005` and was then ended by a signal counts as the refusal again, because the check of the status was dropped with the helper | blocking | Fixed. The status has to be a number again |
+| 2, low: a result that is there with a wrong value or kind is read as the default, too | suggestion | Fixed. The default holds only where the key is missing. Tried on the text of GitHub's run and on four others |
+
+Antigravity `gemini-4-neon-high`: no findings. It named Codex's number 1 as harmless in its summary.
+
+| Source | Record | Fixed | Rejected or kept | Deferred |
+|---|---|---|---|---|
+| Codex | cross-vendor | 2 | 0 | 0 |
+| Antigravity | cross-vendor | 0 | 0 | 0 |
+
+Codex was then asked for its decision, as the user delegated it: "Approved: commit and push these changes to the open pull request".

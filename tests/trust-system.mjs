@@ -39,30 +39,18 @@ const fileOf = cert => {
 // How each system is told whom to trust. Each change is read back.
 const system = {
   darwin() {
-    // Since macOS 15 the right and the first change are refused where nobody can answer a question. Then nothing here can
-    // run, and the run says so without failing. Every other error fails, and so does a refusal of a later change.
-    const refused = (act, words) => {
-      try { act() } catch (error) {
-        if (error.code || typeof error.status !== 'number' || !words.test(String(error.stderr))) throw error // a command that did not start, or did not end by itself, is no refusal
-        return String(error.stderr).trim().replaceAll('\n', ' ')
-      }
+    // Since macOS 15 this right is refused where nobody can answer a question. GitHub's machine changes trust without it.
+    try { run('sudo', 'security', 'authorizationdb', 'write', 'com.apple.trust-settings.admin', 'allow') } catch (error) {
+      if (error.code || typeof error.status !== 'number' || !/-60005/.test(String(error.stderr))) throw error // a command that did not start, or was ended, is no refusal
+      console.log(`the right to change trust was not given: ${String(error.stderr).trim()}`)
     }
-    const right = refused(() => run('sudo', 'security', 'authorizationdb', 'write', 'com.apple.trust-settings.admin', 'allow'), /-60005/)
-    if (right) console.log(`the right to change trust was not given: ${right}`)
-    let first = true
     const set = (cert, result, value, host) => {
-      const add = () => run('sudo', 'security', 'add-trusted-cert', '-d', '-r', result, '-p', 'ssl', ...host ? ['-s', host] : [], '-k', '/Library/Keychains/System.keychain', fileOf(cert))
-      const no = first && refused(add, /authoriz/i)
-      if (!first) add()
-      first = false
-      if (no) {
-        console.log(`::warning title=The trust check did not run::macOS did not let the trust be changed without a person: ${no}`)
-        process.exit(0)
-      }
+      run('sudo', 'security', 'add-trusted-cert', '-d', '-r', result, '-p', 'ssl', ...host ? ['-s', host] : [], '-k', '/Library/Keychains/System.keychain', fileOf(cert))
       const all = join(folder, 'settings.plist')
       run('security', 'trust-settings-export', '-d', all)
       const text = run('plutil', '-extract', `trustList.${mark(cert)}.trustSettings`, 'xml1', '-o', '-', all)
-      assert.match(text, new RegExp(`<key>kSecTrustSettingsResult</key>\\s*<integer>${value}</integer>`))
+      // A setting without a result is a trusted root: macOS leaves out what is its default.
+      assert.equal(text.includes('kSecTrustSettingsResult') ? /<key>kSecTrustSettingsResult<\/key>\s*<integer>(\d+)<\/integer>/.exec(text)?.[1] : '1', String(value), text)
       if (host) assert.match(text, new RegExp(`<string>${host}</string>`))
     }
     const listed = cert => {
