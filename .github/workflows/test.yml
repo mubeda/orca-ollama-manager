@@ -1,0 +1,36 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: The SSH client is the older one that has to be tested, too
+        if: runner.os == 'Linux'
+        run: ssh -V 2>&1 | grep -F 'OpenSSH_9.6'
+      - run: npm ci
+      - run: npm test
+        timeout-minutes: 15 # a test that hangs is named after 2 minutes; this keeps the log when the run itself hangs
+      # Last, because it changes what this machine trusts.
+      - run: node tests/trust-system.mjs

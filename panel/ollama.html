@@ -1,0 +1,1514 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ollama</title>
+<style>
+/* Surfaces go from --bg (page) over --raised (fields, buttons) to --card (rows, dialogs, menus).
+   Everything is mixed from Orca's own background and foreground, so a theme change needs no script. */
+:root {
+  --bg: color-mix(in srgb, var(--orca-background, #111216) 72%, #2a2e38);
+  --fg: var(--orca-foreground, #e6e7ea);
+  --raised: color-mix(in srgb, var(--fg) 4%, var(--bg));
+  --card: color-mix(in srgb, var(--fg) 7%, var(--bg));
+  --high: color-mix(in srgb, var(--fg) 12%, var(--bg));
+  --line: color-mix(in srgb, var(--fg) 13%, var(--bg));
+  --edge: color-mix(in srgb, var(--fg) 42%, var(--bg));
+  --text: color-mix(in srgb, var(--fg) 93%, var(--bg));
+  --quiet: color-mix(in srgb, var(--fg) 72%, var(--bg));
+  --blue: #82aef2;
+  --good: #86c574;
+  --warn: #e0b25c;
+  --bad: #f0919f;
+  --on-blue: #10151f;
+  --shade: rgb(0 0 0 / 45%);
+  --shadow: 0 10px 30px rgb(0 0 0 / 32%), 0 2px 6px rgb(0 0 0 / 20%);
+  --radius: 8px;
+  --small: 6px;
+  --mono: var(--orca-font-mono, ui-monospace, 'SF Mono', Menlo, Consolas, monospace);
+  color-scheme: dark;
+}
+:root.light {
+  --bg: var(--orca-background, #ffffff);
+  --fg: var(--orca-foreground, #1b1d22);
+  --raised: color-mix(in srgb, var(--fg) 3%, var(--bg));
+  --card: color-mix(in srgb, var(--fg) 5%, var(--bg));
+  --high: color-mix(in srgb, var(--fg) 9%, var(--bg));
+  --edge: color-mix(in srgb, var(--fg) 50%, var(--bg));
+  --quiet: color-mix(in srgb, var(--fg) 74%, var(--bg));
+  --blue: #2f66c9;
+  --good: #2c6e20;
+  --warn: #83560a;
+  --bad: #b02a3b;
+  --on-blue: #ffffff;
+  --shade: rgb(20 24 34 / 30%);
+  --shadow: 0 10px 30px rgb(15 20 30 / 16%), 0 2px 6px rgb(15 20 30 / 9%);
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body, #app { height: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 12.5px/1.45 var(--orca-font-sans, system-ui), system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+}
+button, input, select { font: inherit; color: inherit; }
+h1, h2, h3, p, ul { margin: 0; padding: 0; }
+ul { list-style: none; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.icon { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.icon-more { stroke-width: 2.8; }
+
+/* Page */
+#app { display: flex; flex-direction: column; }
+.page-head { display: flex; align-items: center; gap: 6px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.page-head h1 { flex: 1; font-size: 14px; font-weight: 650; }
+.logo { display: grid; color: var(--blue); }
+.logo .icon { width: 19px; height: 19px; }
+main { flex: 1; min-height: 0; overflow: hidden auto; padding-bottom: 16px; }
+.section { padding: 12px 12px 0; }
+/* What scrolls would cut it off. */
+.section:focus-visible { outline-offset: -2px; }
+.section + .section { margin-top: 12px; border-top: 1px solid var(--line); }
+.section > .section { margin-inline: -12px; }
+.section > .section:first-child { padding-top: 0; }
+.section-head { display: flex; align-items: center; gap: 8px; min-height: 28px; margin-bottom: 4px; }
+.section-head h2 { font-size: 12px; font-weight: 600; color: var(--quiet); }
+.count { padding: 0 7px; border-radius: 9px; background: var(--high); color: var(--quiet); font-size: 11px; line-height: 17px; font-variant-numeric: tabular-nums; }
+
+/* Buttons */
+.button, .icon-button, .menu-item, .server-main { border: 0; background: none; cursor: pointer; user-select: none; touch-action: manipulation; }
+.button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; padding: 4px 12px;
+  border: 1px solid var(--line); border-radius: var(--small); background: var(--card); font-weight: 500; white-space: nowrap;
+}
+.button.small { min-height: 24px; padding: 1px 8px; }
+.button:is(.primary, .danger) { font-weight: 550; }
+.button.primary { background: var(--blue); border-color: var(--blue); color: var(--on-blue); }
+.button.danger { background: color-mix(in srgb, var(--bad) 12%, var(--bg)); border-color: color-mix(in srgb, var(--bad) 50%, var(--bg)); color: var(--bad); }
+.icon-button { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: var(--small); color: var(--quiet); }
+.icon-button[aria-expanded='true'] { background: var(--high); color: var(--text); }
+.button:active, .icon-button:active { transform: scale(.97); }
+.button[aria-disabled='true'] { cursor: progress; }
+@media (hover: hover) {
+  .button:hover { background: var(--high); }
+  .button.primary:hover { background: color-mix(in srgb, var(--blue) 88%, var(--text)); }
+  .button.danger:hover { background: color-mix(in srgb, var(--bad) 20%, var(--bg)); }
+  .icon-button:hover { background: var(--high); color: var(--text); }
+}
+[aria-busy='true'] .icon { animation: turn 1s linear infinite; }
+@keyframes turn { to { transform: rotate(1turn); } }
+
+/* Servers */
+.rows { display: grid; gap: 2px; margin: 0 -6px; }
+.server { display: flex; align-items: center; gap: 2px; padding-right: 4px; border: 1px solid transparent; border-radius: var(--radius); }
+.server.chosen { background: var(--card); border-color: var(--line); }
+.server-main { flex: 1; min-width: 0; display: flex; gap: 10px; padding: 7px 4px 7px 9px; border-radius: var(--radius); text-align: left; }
+.server-text { min-width: 0; display: grid; gap: 1px; }
+.server-name { font-weight: 600; overflow-wrap: anywhere; }
+.meta { display: flex; flex-wrap: wrap; margin-left: -12px; clip-path: inset(0 0 0 12px); color: var(--quiet); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+/* The dot before the first fact of each line lies in the part that is cut off. */
+.meta > * { position: relative; min-width: 0; padding-left: 12px; overflow-wrap: anywhere; }
+.meta > *::before { content: '·' / ''; position: absolute; left: 4px; }
+.dot { width: 8px; height: 8px; margin-top: 5px; flex: none; border-radius: 50%; border: 1.5px solid var(--edge); }
+.dot.good { background: var(--good); border-color: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 20%, transparent); }
+.dot.warn { background: var(--warn); border-color: var(--warn); }
+.dot.bad { border-color: var(--bad); border-width: 2.5px; }
+.good { color: var(--good); }
+.warn { color: var(--warn); }
+.bad { color: var(--bad); }
+@media (hover: hover) { .server:not(.chosen):hover { background: var(--raised); } }
+
+/* Models */
+.total { margin-left: auto; color: var(--quiet); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.tools { display: flex; gap: 6px; margin: 4px 0 6px; }
+.search, .select { position: relative; display: grid; align-items: center; }
+.search { flex: 1; min-width: 0; }
+.search .icon, .select .icon { position: absolute; left: 8px; width: 13px; height: 13px; color: var(--quiet); pointer-events: none; }
+/* The icon and the words show what these are, so that a quiet line is enough. An empty field of a form has only its border. */
+.search input, .select select { width: 100%; height: 30px; padding: 0 8px 0 27px; border: 1px solid var(--line); border-radius: var(--small); background: var(--card); appearance: none; }
+.search input::placeholder { color: var(--quiet); opacity: 1; }
+.search input::-webkit-search-cancel-button { display: none; }
+.select option { background: var(--card); color: var(--text); }
+.model { display: flex; align-items: center; gap: 2px; padding-right: 4px; border-radius: var(--radius); content-visibility: auto; contain-intrinsic-height: auto 44px; }
+.model-main { flex: 1; min-width: 0; display: grid; gap: 1px; padding: 6px 4px 6px 9px; border: 0; border-radius: var(--radius); background: none; text-align: left; }
+.model > .button { margin-right: 4px; }
+button.model-main { cursor: pointer; touch-action: manipulation; }
+.model-main:focus-visible { outline-offset: -2px; }
+.model-name { font-weight: 600; overflow-wrap: anywhere; }
+.badge { display: inline-block; padding: 0 6px; border: 1px solid var(--line); border-radius: 9px; background: var(--high); color: var(--quiet); font-size: 11px; font-weight: 500; line-height: 16px; overflow-wrap: anywhere; }
+.model-name .badge { margin-left: 6px; vertical-align: 1px; }
+.unseen { position: absolute; top: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (hover: hover) { .model:hover { background: var(--raised); } }
+
+/* Operations */
+.operation { display: flex; gap: 8px; padding: 7px 4px 7px 9px; border-radius: var(--radius); }
+.operation-main { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.operation-head { display: flex; align-items: flex-start; gap: 6px; }
+.operation-head .model-name { flex: 1; min-width: 0; padding-top: 3px; }
+.section-head > .button:last-child { margin-left: auto; }
+.total + .button:last-child { margin-left: 0; }
+.mark { padding-top: 4px; color: var(--quiet); }
+.mark.good { color: var(--good); }
+.mark.warn { color: var(--warn); }
+.mark.bad { color: var(--bad); }
+.operation .icon-button { width: 24px; height: 24px; }
+.operation .hint:empty { display: none; }
+progress { display: block; width: 100%; height: 4px; margin: 3px 0 2px; border: 0; border-radius: 2px; overflow: hidden; appearance: none; background: var(--high); }
+progress::-webkit-progress-bar { background: none; }
+progress::-webkit-progress-value { background: var(--blue); }
+progress::-moz-progress-bar { background: var(--blue); }
+progress:not([value]) { background: linear-gradient(90deg, var(--high), var(--blue), var(--high)) 0 / 200%; animation: slide 1.6s linear infinite; }
+progress:not([value])::-moz-progress-bar { background: none; }
+@keyframes slide { from { background-position: 200%; } }
+@media (hover: hover) { .operation:hover { background: var(--raised); } }
+
+/* Details */
+.details, .details section { display: grid; gap: 6px; }
+.details { gap: 16px; }
+.details h3, dt { font-size: 11.5px; font-weight: 600; color: var(--quiet); }
+dl { display: grid; gap: 8px; margin: 0; }
+dl > div { display: grid; grid-template-columns: 104px 1fr; gap: 8px; }
+dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.badges { display: flex; flex-wrap: wrap; gap: 4px; }
+pre { max-height: 260px; margin: 0; padding: 9px 11px; overflow: auto; border: 1px solid var(--line); border-radius: var(--small); background: var(--raised); font: 11.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
+
+/* A command to run in a terminal */
+.command { display: flex; align-items: flex-start; gap: 6px; padding: 5px 5px 5px 9px; border: 1px solid var(--line); border-radius: var(--small); background: var(--raised); text-align: left; }
+.command code { flex: 1; min-width: 0; padding: 3px 0; font: 11.5px/1.5 var(--mono); overflow-wrap: anywhere; user-select: all; }
+.result .command { margin-top: 6px; }
+
+/* Notes, empty and loading */
+.hint { color: var(--quiet); font-size: 11.5px; overflow-wrap: anywhere; }
+.pad { padding: 4px 0 8px; }
+.notice { display: flex; gap: 8px; margin: 12px 12px 0; padding: 8px 10px; border-radius: var(--small); overflow-wrap: anywhere; }
+.section > .notice { margin: 0 0 12px; }
+.notice .icon { margin-top: 1px; }
+.notice.warn { background: color-mix(in srgb, var(--warn) 12%, var(--bg)); }
+.notice.bad { background: color-mix(in srgb, var(--bad) 12%, var(--bg)); }
+.empty { display: grid; justify-items: center; gap: 6px; max-width: 420px; margin: 0 auto; padding: 22px 8px; text-align: center; color: var(--text); }
+.empty h3 { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.empty-icon { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 4px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); color: var(--quiet); }
+.empty-icon .icon { width: 19px; height: 19px; }
+.empty h4 { margin: 6px 0 0; font-size: 12px; font-weight: 600; }
+.empty pre { justify-self: stretch; max-height: 170px; text-align: left; }
+.empty.warn .empty-icon { color: var(--warn); }
+.empty.bad .empty-icon { color: var(--bad); }
+.reason { overflow-wrap: anywhere; max-height: 12em; overflow-y: auto; }
+.empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
+.skeleton { display: grid; gap: 14px; padding: 8px 0; animation: appear .3s .2s both; }
+main > .skeleton { padding: 12px; }
+.skeleton p { display: flex; align-items: center; gap: 8px; }
+.skeleton span { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--blue); border-radius: 50%; animation: turn .8s linear infinite; }
+.skeleton div { display: grid; grid-template-columns: 8px 1fr; gap: 6px 10px; animation: breathe 1.6s ease-in-out infinite alternate; }
+.skeleton i { grid-column: 2; width: 45%; height: 8px; border-radius: 4px; background: var(--high); }
+.skeleton i:first-child { grid-column: 1; width: 8px; }
+.skeleton i:last-child { width: 100%; }
+@keyframes appear { from { opacity: 0; } }
+@keyframes breathe { to { opacity: .45; } }
+
+/* Dialogs, side sheets, menus, messages */
+dialog { padding: 0; border: 1px solid var(--line); background: var(--bg); color: var(--text); box-shadow: var(--shadow); }
+dialog::backdrop { background: var(--shade); backdrop-filter: blur(2px); }
+.dialog { width: min(440px, 100vw - 24px); max-width: none; max-height: calc(100dvh - 24px); margin: auto auto 12px; border-radius: 12px; background: var(--card); overflow: auto; }
+.sheet { width: min(520px, 100vw); max-width: none; height: 100dvh; max-height: none; margin: 0 0 0 auto; border-width: 0 0 0 1px; overflow: auto; }
+.dialog-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 10px 8px 10px 14px; border-bottom: 1px solid var(--line); background: var(--raised); }
+.dialog > .dialog-head { border-bottom: 0; background: inherit; }
+.dialog-head h2 { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 650; overflow-wrap: anywhere; }
+.dialog-body { padding: 14px; overflow-wrap: anywhere; }
+.dialog > .dialog-body { padding-top: 4px; }
+.dialog-body > p { color: var(--quiet); }
+.dialog-body > p + :is(.hint:not(:empty), .command) { margin-top: 10px; }
+.dialog-foot, .form-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.dialog-foot { padding: 0 14px 14px; }
+.form { display: grid; gap: 14px; }
+.form-foot .button { flex: 1 0 auto; }
+.field { display: grid; gap: 4px; }
+.field label, .field .label { font-weight: 600; }
+.optional { color: var(--quiet); font-weight: 400; }
+.field input {
+  width: 100%; min-height: 32px; padding: 5px 9px; border: 1px solid var(--edge); border-radius: var(--small); background: var(--raised);
+}
+.field input:focus-visible { outline-offset: -1px; }
+.field input[aria-invalid] { border-color: var(--bad); }
+fieldset.field { margin: 0; padding: 0; border: 0; }
+.field legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
+.field .choice { display: flex; align-items: center; gap: 8px; min-height: 26px; font-weight: 400; cursor: pointer; }
+.field .choice input { width: 15px; height: 15px; margin: 0; accent-color: var(--blue); cursor: pointer; }
+.field .choice input:focus-visible { outline-offset: 2px; }
+.segments { display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; gap: 2px; padding: 2px; border: 1px solid var(--edge); border-radius: var(--small); background: var(--raised); }
+.segments label { position: relative; display: grid; place-items: center; min-height: 26px; border: 1px solid transparent; border-radius: 4px; color: var(--quiet); font-weight: 550; }
+.segments label:has(:checked) { background: var(--high); border-color: var(--line); color: var(--text); }
+.segments label:has(:focus-visible) { outline: 2px solid var(--blue); outline-offset: 1px; }
+.segments input { position: absolute; inset: 0; min-height: 0; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.hint.warn { color: var(--warn); }
+.hint.error { color: var(--bad); font-weight: 550; }
+.saved { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 5px 5px 9px; border: 1px solid var(--line); border-radius: var(--small); background: var(--raised); }
+.saved > span { flex: 1; min-width: 100px; }
+.choices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -8px; }
+.field input[readonly] { color: var(--quiet); }
+.result p { display: flex; gap: 7px; padding: 7px 10px; border-radius: var(--small); overflow-wrap: anywhere; min-width: 0; }
+.result p.good { background: color-mix(in srgb, var(--good) 11%, var(--bg)); }
+.result p.bad { background: color-mix(in srgb, var(--bad) 11%, var(--bg)); }
+.result .icon { margin-top: 1px; }
+.result span { min-width: 0; }
+.menu { position: fixed; inset: auto; margin: 0; min-width: 160px; max-width: calc(100vw - 16px); padding: 4px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--text); box-shadow: var(--shadow); }
+.menu-item { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 28px; padding: 4px 9px; border-radius: 5px; text-align: left; }
+.menu-item .icon { color: var(--quiet); }
+.menu-item.danger, .menu-item.danger .icon { color: var(--bad); }
+.menu-item:focus-visible { outline-offset: -2px; background: var(--high); }
+@media (hover: hover) { .menu-item:hover { background: var(--high); } }
+#toasts { position: fixed; inset: auto 8px 8px; display: grid; gap: 6px; justify-items: center; pointer-events: none; }
+.toast { display: flex; gap: 8px; width: min(100%, 420px); padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow); overflow-wrap: anywhere; animation: rise .18s ease-out; }
+.toast span { min-width: 0; color: var(--text); }
+.toast .icon { margin-top: 1px; }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; transition: none !important; }
+}
+@media (forced-colors: active) {
+  :focus-visible { outline-color: Highlight; }
+  .server.chosen, .segments label:has(:checked) { border-color: Highlight; }
+  .dot.good { background: CanvasText; }
+  progress { appearance: auto; }
+}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toasts" role="status"></div>
+<p id="said" class="unseen" role="status"></p>
+<script type="module">
+// Every text the panel shows, except those that come from the worker.
+const TEXT = {
+  title: 'Ollama', close: 'Close', cancel: 'Cancel', tryAgain: 'Try again', refresh: 'Refresh',
+  servers: 'Servers', addServer: 'Add server', editServer: 'Edit server', removeServer: 'Remove server',
+  actionsOf: name => `Actions for ${name}`,
+  checkAgain: 'Check again', edit: 'Edit', remove: 'Remove', replace: 'Replace', keep: 'Keep it',
+  offline: 'The plugin does not answer. Trying again…',
+  lost: 'The plugin did not answer. This may have been carried out, so look at the list before you try again.',
+  noAnswer: 'The plugin did not answer. Try again.',
+  changedElsewhere: 'This server was changed or removed in the meantime.',
+  states: {
+    running: 'Running', 'not-running': 'Not running', 'not-installed': 'Not installed', 'not-answering': 'Not answering',
+    'not-connected': 'Not connected', 'sign-in': 'Sign-in needed', 'not-ollama': 'Not Ollama', 'too-old': 'Too old', 'not-checked': 'Not checked'
+  },
+  checking: name => `Checking ${name}…`, connect: 'Connect', connecting: 'Connecting…', copy: 'Copy', copied: 'Copied',
+  copyByHand: 'The text is selected. Copy it with the keyboard.',
+  asOf: time => `as of ${time}`,
+  models: count => `${number(count)} ${count === 1 ? 'model' : 'models'}`,
+  loaded: count => `${number(count)} in memory`,
+  next: {
+    token: 'Enter the access token of this server.',
+    address: 'Check the address of this server.',
+    update: 'Update Ollama on that computer, then try again.',
+    certificate: 'The server needs a certificate that this computer trusts. A private authority has to be added to the trusted certificates of this computer.',
+    retry: 'Check that the server is switched on and can be reached from this computer.',
+    install: 'Install Ollama, then try again.'
+  },
+  nextHere: { address: 'Another program may be using the address of Ollama. End it, start Ollama and try again.', retry: 'Wait a moment, then try again.' },
+  nextOverSsh: { address: 'Check the Ollama port of this server.', retry: 'Check that Ollama runs on that computer and uses this port, then try again.' },
+  enterToken: 'Enter token',
+  here: {
+    start: 'Start Ollama', starting: 'Starting…', stop: 'Stop Ollama', stopping: 'Stopping…', howToStop: 'How to stop Ollama',
+    download: 'Open download page', notOpened: 'The page could not be opened. Copy its address instead.', output: 'What Ollama printed last',
+    stopTitle: 'Stop Ollama on this computer?',
+    stopBody: running => `Programs that use it lose their connection, and the models leave the memory.${running.length ? ` This also ends ${running.join(', ')}.` : ''}`,
+    stopped: 'Ollama is stopped.'
+  },
+  modelsTitle: 'Models', inMemory: 'In memory', noneInMemory: 'No model is in memory.',
+  remote: 'Remote', details: 'Details', pull: 'Pull a model',
+  filter: 'Filter models', sortBy: 'Sort by', sorts: { name: 'Name', size: 'Size', modified: 'Modified' },
+  noMatch: text => `No model has “${text}” in its name.`,
+  noModels: 'No models are installed', noModelsText: name => `Pull a model to use it on ${name}.`,
+  modelsFailed: 'The models cannot be read', detailsFailed: 'The details cannot be read', modelGone: 'This model is no longer installed',
+  detailsShown: 'The details are shown.',
+  operations: 'Operations', clearEnded: 'Clear ended', resume: 'Resume', dismiss: 'Dismiss',
+  update: 'Update', delete: 'Delete', load: 'Load', unload: 'Unload', loading: 'Loading…',
+  operation: { pull: (model, server) => `the pull of ${model} on ${server}`, update: (model, server) => `the update of ${model} on ${server}`, load: (model, server) => `the loading of ${model} on ${server}` },
+  runs: { pull: 'Pulling', update: 'Updating', load: 'Loading' },
+  ends: { done: 'Done', failed: 'Failed', cancelled: 'Cancelled', interrupted: 'Interrupted' },
+  results: { current: 'Already up to date', updated: 'Updated', unknown: 'Download complete, change could not be verified', loaded: 'Loaded' },
+  started: name => `Started: ${name}.`, ended: (name, state) => `${state}: ${name}.`,
+  bytesOf: (completed, total) => `${completed} of ${total}`,
+  showMore: count => `Show ${number(count)} more`, showFewer: 'Show fewer',
+  pullForm: { title: server => `Pull a model to ${server}`, model: 'Model', hint: 'A name from ollama.com/library, for example gemma3:4b.', start: 'Pull', starting: 'Starting…' },
+  loadForm: {
+    title: (name, server) => `Load ${name} on ${server}`, legend: 'Keep it in memory', start: 'Load', starting: 'Starting…', hint: 'The time starts again each time the model is used.',
+    times: [[null, 'For the server’s own time'], ['5m', 'For 5 minutes'], ['30m', 'For 30 minutes'], ['1h', 'For 1 hour'], [-1, 'Until it is unloaded']]
+  },
+  unloading: name => `${name} is being unloaded.`,
+  deleteForm: {
+    title: name => `Delete ${name}?`,
+    body: (name, size, server) => `${name}${size ? ` (${size})` : ''} is deleted from ${server}. To use it again, it has to be pulled again.`,
+    changed: 'This is no longer the model you were asked about, so nothing was deleted.',
+    moved: 'The name or the address of this server was changed, so nothing was deleted.',
+    waits: running => `This has to wait for ${running}.`,
+    deleted: (name, server) => `${name} is deleted from ${server}.`
+  },
+  outOfDate: time => `Out of date, read at ${time}.`,
+  onGpu: (size, percent) => `${size} in GPU memory${percent === undefined ? '' : ` (${percent}%)`}`,
+  context: count => `${number(count)} tokens`,
+  untilUnloaded: 'Until unloaded', unloadsSoon: 'Unloads in under a minute', unloadsIn: minutes => `Unloads in ${number(minutes)} min`,
+  cut: 'This is only the first part. The rest was left out, because it is too long.',
+  detail: {
+    family: 'Family', parameterSize: 'Parameters', quantization: 'Quantization', format: 'Format', context: 'Context length', capabilities: 'Capabilities',
+    parameters: 'Settings', template: 'Template', license: 'License'
+  },
+  form: {
+    kind: 'Connection', kinds: { address: 'Address', ssh: 'SSH' },
+    host: 'SSH host', hostHint: 'A name from your SSH settings, or for example alice@gpu-box:2222. It has to accept your key without a question.',
+    port: 'Ollama port', portHint: 'The port that Ollama uses on that computer.',
+    address: 'Address', addressHint: 'For example 192.0.2.7:11434 or https://ollama.example.com',
+    name: 'Name', nameHint: 'Shown in the list. Without a name, the host is shown.', optional: 'optional',
+    token: 'Access token', tokenHint: 'Only for a server behind a sign-in, at an address that starts with https://.',
+    keepSaved: 'Keep the saved token', removeSaved: 'Remove the saved token',
+    tokenSaved: 'A token is saved.', tokenRemoved: 'The token is removed when you save.',
+    tokenBreak: 'What you pasted has a line break in it, so it is not one token.', tooLong: 'This is too long to be sent. Shorten what you entered.',
+    tokenEmptied: 'The address changed, so the token was cleared. Enter it again if this address needs one.',
+    test: 'Test connection', testing: 'Testing…', save: 'Save server', saving: 'Saving…',
+    works: version => `Connected. Ollama ${version} answers.`
+  },
+  saved: name => `${name} is saved.`,
+  removed: name => `${name} is removed.`,
+  removeTitle: name => `Remove ${name}?`,
+  removeBody: 'The server is removed from this list, and its saved token if it has one. Nothing changes on the server itself.'
+}
+
+const number = value => value.toLocaleString()
+
+function time(ms) {
+  const date = new Date(ms)
+  const today = date.toDateString() === new Date().toDateString()
+  return date.toLocaleString(undefined, { ...!today && { month: 'short', day: 'numeric' }, hour: '2-digit', minute: '2-digit' })
+}
+
+// Elements. Text only ever becomes a text node, so nothing a server sends is read as markup.
+
+const HANDLERS = ['onclick', 'oninput', 'onchange', 'onsubmit', 'onkeydown', 'onpaste']
+
+function fill(node, props, children) {
+  for (const [name, value] of Object.entries(props ?? {})) {
+    if (HANDLERS.includes(name)) node[name] = value
+    else if (value !== undefined && value !== null && value !== false) node.setAttribute(name, value === true ? '' : value)
+  }
+  node.append(...children.flat(Infinity).filter(child => child !== undefined && child !== null && child !== false))
+  return node
+}
+const el = (tag, props, ...children) => fill(document.createElement(tag), props, children)
+
+const ICONS = {
+  logo: ['M4 4h16v7H4z', 'M4 13h16v7H4z', 'M8 7.500h.01', 'M8 16.500h.01', 'M12 7.500h4', 'M12 16.500h4'],
+  plus: ['M12 5v14', 'M5 12h14'],
+  refresh: ['M20 11a8 8 0 0 0-14.3-4L4 9', 'M4 4v5h5', 'M4 13a8 8 0 0 0 14.3 4L20 15', 'M20 20v-5h-5'],
+  more: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
+  close: ['M6 6l12 12', 'M18 6 6 18'],
+  check: ['m5 12.5 4.5 4.5L19 7.5'],
+  alert: ['M12 4 2.8 20h18.4z', 'M12 10v4', 'M12 17h.01'],
+  edit: ['M4 20h4L19 9l-4-4L4 16z', 'm13 7 4 4'],
+  trash: ['M4 7h16', 'M9 7V4h6v3', 'm6 7 1 13h10l1-13', 'M10 11v5', 'M14 11v5'],
+  key: ['M14.5 14a5 5 0 1 0-4.6-3L3 18v3h4v-2h2v-2h2l1.500-3', 'M16 8h.01'],
+  plug: ['M9 3v5', 'M15 3v5', 'M6 8h12v3a6 6 0 0 1-12 0z', 'M12 17v4'],
+  info: ['M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z', 'M12 11v5', 'M12 8h.01'],
+  search: ['M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z', 'm20 20-4-4'],
+  sort: ['M7 5v14', 'm4 16 3 3 3-3', 'M13 6h7', 'M13 11h5', 'M13 16h3'],
+  box: ['m12 3 8 4.500v9L12 21l-8-4.500v-9z', 'm4 7.500 8 4.500 8-4.500', 'M12 12v9'],
+  download: ['M12 4v11', 'm7 11 5 5 5-5', 'M5 20h14'],
+  memory: ['M7 7h10v10H7z', 'M10 3v4', 'M14 3v4', 'M10 17v4', 'M14 17v4', 'M3 10h4', 'M3 14h4', 'M17 10h4', 'M17 14h4'],
+  copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'],
+  power: ['M12 3v9', 'M6.500 7a8 8 0 1 0 11 0'],
+  stop: ['M7 7h10v10H7z']
+}
+
+function icon(name) {
+  const make = (tag, props) => {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag)
+    for (const [key, value] of Object.entries(props)) node.setAttribute(key, value)
+    return node
+  }
+  const svg = make('svg', { viewBox: '0 0 24 24', class: `icon icon-${name}`, 'aria-hidden': 'true' })
+  svg.append(...ICONS[name].map(d => make('path', { d })))
+  return svg
+}
+
+const button = (label, onclick, { icon: name, tone = '', busy, ...props } = {}) =>
+  el('button', { type: 'button', class: `button ${tone}`, 'aria-disabled': busy ? 'true' : undefined, onclick: busy ? undefined : onclick, ...props }, name && icon(name), el('span', {}, label))
+
+let copied // the command that was copied a moment ago
+let copiedTimer
+
+// Orca refuses `navigator.clipboard` in a panel. What cannot be copied stays selected, to be copied by hand.
+function commandLine(command) {
+  const done = copied === command
+  return el('div', { class: 'command', 'data-key': command },
+    el('code', {}, command),
+    button(done ? TEXT.copied : TEXT.copy, event => {
+      const shown = event.currentTarget.parentElement
+      const mark = value => {
+        copied = value
+        for (const line of document.querySelectorAll('.command')) morph(line, commandLine(line.dataset.key))
+      }
+      getSelection().selectAllChildren(shown.querySelector('code'))
+      if (!document.execCommand('copy')) return say(TEXT.copyByHand)
+      clearTimeout(copiedTimer)
+      copiedTimer = setTimeout(mark, 2000)
+      mark(command)
+      say(TEXT.copied)
+    }, { icon: done ? 'check' : 'copy', tone: 'small' }))
+}
+
+const iconButton = (name, label, onclick, props) =>
+  el('button', { type: 'button', class: 'icon-button', 'aria-label': label, title: label, onclick, ...props }, icon(name))
+
+let menuOf // the button whose menu is open
+let menuHolds // whether what the menu is about is still there
+
+// Makes `old` look like `next` but keeps its elements, so that the focus, a selection and a click
+// that has begun survive a redraw. Children with a `data-key` are found again by it, and an element
+// with the same `data-made` is left as it is.
+function morph(old, next) {
+  if (old.nodeType === Node.TEXT_NODE) {
+    if (old.data !== next.data) old.data = next.data
+    return
+  }
+  if (old.dataset?.made && old.dataset.made === next.dataset.made) return
+  const kept = name => old === menuOf && ['aria-expanded', 'popovertarget'].includes(name) // these belong to the open menu
+  for (const { name } of [...old.attributes]) if (!next.hasAttribute(name) && !kept(name)) old.removeAttribute(name)
+  for (const { name, value } of next.attributes) if (old.getAttribute(name) !== value && !kept(name)) old.setAttribute(name, value)
+  for (const name of HANDLERS) if (old[name] !== next[name]) old[name] = next[name]
+
+  const key = node => node.dataset?.key
+  const wanted = new Set([...next.childNodes].map(key))
+  for (const child of [...old.childNodes]) if (key(child) && !wanted.has(key(child))) child.remove()
+  const known = new Map([...old.childNodes].filter(key).map(child => [key(child), child]))
+  let at = old.firstChild
+  for (const child of [...next.childNodes]) {
+    let same = known.get(key(child))
+    if (!key(child) && at && !key(at) && at.nodeName === child.nodeName) same = at
+    if (!same) old.insertBefore(child, at)
+    else {
+      if (same === at) at = at.nextSibling
+      else if (old.moveBefore) old.moveBefore(same, at)
+      else old.insertBefore(same, at)
+      morph(same, child)
+    }
+  }
+  while (at) {
+    const rest = at.nextSibling
+    at.remove()
+    at = rest
+  }
+}
+
+// What lies over the page
+
+let ids = 0
+
+// The focus stays inside, also at the ends, where the browser would hand it to Orca.
+function keepFocus(event) {
+  if (event.key !== 'Tab') return
+  const all = [...event.currentTarget.querySelectorAll('button, input, select, textarea, [tabindex="0"]')].filter(node => node.checkVisibility())
+  const [from, to] = event.shiftKey ? [all[0], all.at(-1)] : [all.at(-1), all[0]]
+  if (document.activeElement !== from) return
+  event.preventDefault()
+  to.focus()
+}
+
+// It closes when what it is about is gone, see `holds`.
+function openDialog({ title, body, actions, kind = 'dialog', message, holds }) {
+  const part = document.activeElement.closest('#app section')?.dataset.key
+  const id = `dialog-${++ids}`
+  const dialog = el('dialog', { class: kind, 'aria-labelledby': `${id}-title`, role: message && 'alertdialog', 'aria-describedby': message && `${id}-text`, onkeydown: keepFocus },
+    el('header', { class: 'dialog-head' }, el('h2', { id: `${id}-title` }, title), iconButton('close', TEXT.close, () => dialog.close())),
+    el('div', { class: 'dialog-body' }, message && el('p', { id: `${id}-text`, 'aria-live': 'polite' }, message), body),
+    actions && el('footer', { class: 'dialog-foot' }, actions), el('p', { class: 'unseen', role: 'status' }))
+  dialog.addEventListener('close', () => {
+    dialog.remove()
+    const words = dialog.lastChild.textContent
+    if (words && Date.now() - saidAt < 1000) say(words) // nobody may have heard them before it closed
+    // The browser gives the focus back to what had it, if that is still there.
+    if (document.activeElement === document.body) (document.querySelector(`#app section[data-key="${part}"] button`) ?? document.querySelector('#app button')).focus()
+  })
+  dialog.holds = holds
+  document.body.append(dialog)
+  dialog.showModal()
+  return dialog
+}
+const openSheet = options => openDialog({ ...options, kind: 'sheet' })
+
+// After every redraw.
+function updateOverlays() {
+  for (const dialog of document.querySelectorAll('dialog')) if (dialog.holds?.() === false) dialog.close()
+  if (!menuOf) return
+  const menu = document.querySelector('.menu:popover-open')
+  if (menuOf.isConnected && menuHolds()) menu.setAttribute('aria-label', menuOf.getAttribute('aria-label'))
+  else menu.hidePopover()
+}
+
+// `items`: { label, icon, danger, run }
+function openMenu(anchor, items, holds = () => true) {
+  if (menuOf === anchor || !holds()) return // the browser closes an open one, see popoverTargetElement
+  const menu = el('div', {
+    class: 'menu', role: 'menu', popover: 'auto', 'aria-label': anchor.getAttribute('aria-label'),
+    onkeydown(event) {
+      const all = [...menu.children]
+      const at = all.indexOf(document.activeElement)
+      const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[event.key]
+      if (to === undefined) {
+        if (event.key === 'Tab') menu.hidePopover()
+        return
+      }
+      event.preventDefault()
+      all.at(to % all.length).focus()
+    }
+  }, items.map(({ label, icon: name, danger, run }) => el('button', {
+    type: 'button', role: 'menuitem', tabindex: '-1', class: danger ? 'menu-item danger' : 'menu-item',
+    onclick() {
+      menu.hidePopover()
+      run()
+    }
+  }, icon(name), label)))
+  menu.addEventListener('beforetoggle', event => {
+    if (event.newState !== 'closed') return
+    menuOf = undefined
+    anchor.popoverTargetElement = null
+    anchor.setAttribute('aria-expanded', 'false')
+    window.removeEventListener('scroll', close, true)
+    window.removeEventListener('resize', close)
+    setTimeout(() => menu.remove())
+  })
+  const close = () => menu.hidePopover()
+  document.body.append(menu)
+  menu.showPopover() // closes one that is still open
+  menuOf = anchor
+  menuHolds = holds
+  anchor.setAttribute('aria-expanded', 'true')
+  setTimeout(() => { if (menuOf === anchor) anchor.popoverTargetElement = menu }) // not in this click, which would close it again
+  const { right, bottom, top } = anchor.getBoundingClientRect()
+  const { width, height } = menu.getBoundingClientRect()
+  menu.style.left = `${Math.max(8, right - width)}px`
+  menu.style.top = `${bottom + 4 + height < innerHeight ? bottom + 4 : Math.max(8, top - 4 - height)}px`
+  menu.firstChild.focus()
+  window.addEventListener('scroll', close, true)
+  window.addEventListener('resize', close)
+}
+
+function toast(text, tone = 'good') {
+  const node = el('div', { class: `toast ${tone}` }, icon(tone === 'good' ? 'check' : 'alert'), el('span', {}, text))
+  document.querySelector('#toasts').append(node)
+  setTimeout(() => node.remove(), tone === 'good' ? 4000 : 10_000)
+}
+
+let saidAt = 0
+
+// For screen readers, when something changes elsewhere on the page. Behind a dialog they hear nothing.
+function say(text) {
+  saidAt = Date.now()
+  const said = [...document.querySelectorAll('p.unseen')].at(-1)
+  said.textContent = said.textContent === text ? `${text}\u00a0` : text // the same text again would not be read out
+}
+
+const emptyState = ({ icon: name, tone = '', title, text, command, hint, output, actions }) => el('div', { class: `empty ${tone}` },
+  el('span', { class: 'empty-icon' }, icon(name)), el('h3', {}, title),
+  text && el('p', { class: 'reason' }, text), command && commandLine(command), hint && el('p', { class: 'hint' }, hint),
+  output && [el('h4', {}, TEXT.here.output), el('pre', { tabindex: '0', role: 'region', 'aria-label': TEXT.here.output }, output)],
+  actions && el('div', { class: 'empty-actions' }, actions))
+
+// The worker
+
+const TIME_LIMITS = { present: 120_000, state: 45_000 } // Orca's own 30 s would end them early
+const ask = (name, input = {}) => orca.plugin.request(name, input, { timeoutMs: TIME_LIMITS[name] ?? 60_000 })
+
+// Waits before the next try, but not when the page is shown again or runs again after a pause.
+// Orca says how long when it refuses a message because there were too many.
+const rest = (tries, error) => new Promise(resolve => {
+  const stop = new AbortController()
+  const done = () => { stop.abort(); clearTimeout(timer); resolve() }
+  const timer = setTimeout(done, error?.retryAfterMs ?? [500, 1000, 2000][Math.min(tries, 2)])
+  const back = () => document.hidden || error?.retryAfterMs || done()
+  for (const name of ['visibilitychange', 'resume']) document.addEventListener(name, back, { signal: stop.signal })
+})
+
+const app = {
+  state: null, // the last answer to `state`, and the number of the request it came for
+  turn: 0,
+  lists: {}, // per kind the last complete list: { at, items, head }
+  offline: false,
+  listeners: [],
+  on(fn) { app.listeners.push(fn) },
+  changed() { for (const fn of app.listeners) fn() },
+  // The items of a list, or null while it was never read for what is selected now.
+  items(kind) {
+    const list = app.lists[kind]
+    return list && list.at === place(kind) ? list.items : null
+  },
+  // What is known about the items on the page. The state can already be about newer ones.
+  head: kind => app.items(kind) ? app.lists[kind].head : app.state.lists[kind]
+}
+
+// What a list belongs to: a worker and, for the lists of one server, that server.
+const place = kind => {
+  const { worker, lists: { [kind]: { serverId, dest } } } = app.state
+  return `${worker} ${serverId} ${dest}`
+}
+
+const reading = {}
+
+// Gives a list when it is complete, and never one of an earlier worker, server or destination.
+async function readList(kind, onDone) {
+  const { serverId, dest, version: wanted } = app.state.lists[kind]
+  const at = place(kind)
+  const mine = reading[kind] = { at }
+  let version = wanted
+  let items = []
+  for (let from = 0, tries = 0; from !== null;) {
+    let part
+    try { part = await ask('list', { kind, serverId, dest, version, from }) } catch (error) { await rest(tries++, error) }
+    if (reading[kind] !== mine) return
+    if (!part) continue
+    tries = 0
+    if (!part.ok || part.serverId !== serverId || part.dest !== dest) break // the next state says what holds now
+    if (part.version !== version) items = []
+    version = part.version
+    items.push(...part.items)
+    from = part.next
+    if (from === null) onDone({ at, items, head: part })
+  }
+  reading[kind] = undefined
+}
+
+// A list with what the state says now. When the state knows a newer one, this one is out of date if that one is, or if a window opened since.
+function asKnown(kind, list) {
+  const last = app.state.lists[kind]
+  if (last.version === list.head.version) return { ...list, head: last }
+  if (!last.stale && last.opening === list.head.opening) return list
+  return { ...list, items: kind === 'servers' ? list.items.map(server => ({ ...server, stale: true })) : list.items, head: { ...list.head, stale: true } }
+}
+
+function update(kind) {
+  const at = place(kind)
+  const { version } = app.state.lists[kind]
+  const has = app.lists[kind]
+  if (reading[kind]?.at === at || (has?.at === at && has.head.version === version)) return
+  readList(kind, list => {
+    app.lists[kind] = asKnown(kind, list)
+    app.changed()
+  }).then(() => {
+    // Again only when the state went on meanwhile. Whatever else came is right until the next state.
+    if (!reading[kind] && (place(kind) !== at || app.state.lists[kind].version !== version)) update(kind)
+  })
+}
+
+let turns = 0
+
+// Requests for the state can overtake each other. What an earlier worker said last must not come after its successor.
+async function readState(input) {
+  const turn = ++turns
+  const answer = await ask('state', input)
+  if (!answer.ok) throw new Error(answer.error.message)
+  const { state } = app
+  if (state && (state.worker === answer.worker ? answer.revision < state.revision : turn < app.turn)) return
+  app.state = answer
+  app.turn = turn
+  app.offline = false
+  for (const kind of Object.keys(answer.lists)) {
+    if (app.lists[kind]) app.lists[kind] = asKnown(kind, app.lists[kind])
+    update(kind)
+  }
+  app.changed()
+}
+
+async function followState() {
+  for (let tries = 0; ;) {
+    try {
+      await readState({ worker: app.state?.worker ?? null, since: app.state?.revision ?? 0 })
+      tries = 0
+    } catch (error) {
+      if (tries === 2) {
+        app.offline = true
+        app.changed()
+      }
+      await rest(tries++, error)
+    }
+  }
+}
+
+// One of these is always pending. The worker answers it to ask whether the page is still there, and the next one says so.
+async function stayPresent(page) {
+  for (let tries = 0; ;) {
+    const { again, error } = await ask('present', { page }).catch(error => ({ error }))
+    if (again) tries = 0
+    else await rest(tries++, error)
+  }
+}
+
+// An action is never sent twice. Without an answer nobody knows whether it was carried out, so the state is read.
+async function act(name, input) {
+  try { return await ask(name, input) } catch {
+    readState({ worker: null, since: 0 }).catch(() => {})
+    return { ok: false, error: { field: null, kind: 'lost', message: TEXT.lost } }
+  }
+}
+
+const TONES = { running: 'good', 'not-answering': 'bad', 'not-ollama': 'bad', 'sign-in': 'warn', 'too-old': 'warn', 'not-connected': 'warn' }
+const isLocal = server => server.kind === 'local'
+const overSsh = server => server.kind === 'ssh'
+// An SSH server is only unchecked while it connects.
+const connecting = server => overSsh(server) && server.state === 'not-checked'
+const stateOf = server => connecting(server) ? TEXT.connecting : server.starting && server.state !== 'running' ? TEXT.here.starting : TEXT.states[server.state]
+const at = server => ({ serverId: server.id, dest: server.dest })
+// The list can be older than the state, which already names the server's new destination.
+const selectedServer = () => app.items('servers')?.find(({ id, dest }) => id === app.state.selected && dest === app.state.lists.models.dest)
+
+async function run(name, input, how = act) {
+  const answer = await how(name, input)
+  if (!answer.ok) toast(answer.error.message, 'bad')
+}
+
+let refreshing = false
+async function refresh(server) {
+  if (refreshing) return
+  refreshing = true
+  app.changed()
+  await run('refresh', at(server))
+  refreshing = false
+  app.changed()
+}
+
+const pageHead = () => el('header', { class: 'page-head' },
+  el('span', { class: 'logo' }, icon('logo')), el('h1', {}, TEXT.title),
+  iconButton('plus', TEXT.addServer, () => openServerForm()),
+  iconButton('refresh', TEXT.refresh, () => { const server = selectedServer(); if (server) refresh(server) }, { 'aria-busy': refreshing ? 'true' : 'false' }))
+
+const notice = (text, tone = 'warn') => el('p', { class: `notice ${tone}` }, icon('alert'), el('span', {}, text))
+
+const sectionHead = (title, count, ...more) => el('header', { class: 'section-head' },
+  el('h2', {}, title), count !== undefined && el('span', { class: 'count' }, number(count)), more)
+
+// A menu can stay open while another window changes its server. The state knows first where the selected one points.
+const latest = server => (server.id !== app.state.selected || server.dest === app.state.lists.models.dest) &&
+  app.items('servers')?.find(({ id, dest }) => id === server.id && dest === server.dest)
+
+function serverMenu(server) {
+  // What comes of it is shown for the selected server only, and selecting one connects it.
+  const items = connecting(server) ? [] : [server.next === 'connect' ? { label: TEXT.connect, icon: 'plug', run: () => run(server.id === app.state.selected ? 'connect' : 'select', at(server)) }
+    : { label: TEXT.checkAgain, icon: 'refresh', run: () => refresh(server) }]
+  if (isLocal(server)) items.push(...localMenu(server))
+  else {
+    items.push(
+      { label: TEXT.edit, icon: 'edit', run: () => openServerForm(latest(server)) },
+      { label: TEXT.remove, icon: 'trash', danger: true, run: () => confirmRemove(latest(server)) }
+    )
+  }
+  return items
+}
+
+function serverRow(server) {
+  const { id, name, state, version, installed, loaded, stale, checkedAt } = server
+  const facts = state === 'running' ? [version, installed !== null && TEXT.models(installed), loaded !== null && TEXT.loaded(loaded)] : []
+  if (stale && checkedAt) facts.push(TEXT.asOf(time(checkedAt)))
+  const chosen = id === app.state.selected
+  const labels = () => {
+    const now = latest(server)
+    return now && serverMenu(now).map(({ label }) => label).join()
+  }
+  const open = ({ currentTarget }) => {
+    const offered = labels()
+    openMenu(currentTarget, serverMenu(server), () => offered && labels() === offered)
+  }
+  return el('li', { class: chosen ? 'server chosen' : 'server', 'data-key': id },
+    el('button', { type: 'button', class: 'server-main', 'aria-current': chosen ? 'true' : undefined, title: server.address, onclick: () => run('select', at(server)) },
+      el('span', { class: `dot ${TONES[state] ?? ''}`, 'aria-hidden': 'true' }),
+      el('span', { class: 'server-text' },
+        el('span', { class: 'server-name' }, name),
+        el('span', { class: 'meta' }, el('span', { class: `state ${TONES[state] ?? ''}` }, stateOf(server)), facts.filter(Boolean).map(fact => el('span', {}, fact))))),
+    iconButton('more', TEXT.actionsOf(name), open, { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }))
+}
+
+function serverSection() {
+  const servers = app.items('servers')
+  return el('section', { class: 'section', 'data-key': 'servers' },
+    sectionHead(TEXT.servers, servers?.length),
+    servers ? el('ul', { class: 'rows' }, servers.map(serverRow)) : skeleton(2, TEXT.loading))
+}
+
+// The rows that are being read, with a dot and two lines each.
+const skeleton = (rows, words) => el('div', { class: 'skeleton' },
+  words && el('p', {}, el('span', {}), words), Array.from({ length: rows }, () => el('div', { 'aria-hidden': 'true' }, el('i', {}), el('i', {}), el('i', {}))))
+
+let seen // what was last seen of the selected server
+
+// After every redraw: gives what became of the selected server.
+function serverNews() {
+  const server = selectedServer()
+  if (!server) return
+  const { id, name, state, starting, reason, note } = server
+  const words = [`${name}: ${stateOf(server)}.`, state === 'running' ? note : !starting && reason].filter(Boolean).join(' ')
+  const news = seen?.id === id && seen.words !== words ? words : undefined
+  seen = { id, words }
+  return news
+}
+
+// What the panel says about a server that cannot be used, and what to do next.
+function serverProblem(server) {
+  const { state, reason, command, next, name, starting, output } = server
+  const actions = []
+  const connects = connecting(server)
+  if (isLocal(server)) actions.push(...localActions(server))
+  if (connects || next === 'connect') {
+    actions.push(button(TEXT.connect, () => run('connect', at(server)), { icon: connects ? 'refresh' : 'plug', tone: 'primary', busy: connects, 'aria-busy': connects ? 'true' : undefined, 'data-key': 'connect' }))
+  } else if (next === 'token') actions.push(button(TEXT.enterToken, () => openServerForm(server, 'token'), { icon: 'key', tone: 'primary', 'data-key': 'token' }))
+  else if (['address', 'certificate'].includes(next) && !isLocal(server)) actions.push(button(TEXT.editServer, () => openServerForm(server), { icon: 'edit', 'data-key': 'edit' }))
+  if (!connects && !starting && next !== 'connect') actions.push(button(TEXT.tryAgain, () => refresh(server), { icon: 'refresh', busy: refreshing, 'data-key': 'again' }))
+  return emptyState({
+    icon: { 'sign-in': 'key', 'not-running': 'power', 'not-installed': 'power' }[state] ?? 'plug', tone: TONES[state],
+    title: `${name}: ${stateOf(server)}`, actions,
+    ...!starting && { text: reason, command, output, hint: (overSsh(server) && TEXT.nextOverSsh[next]) || (isLocal(server) && TEXT.nextHere[next]) || TEXT.next[next] }
+  })
+}
+
+function serverContent() {
+  const server = selectedServer()
+  if (!server) return skeleton(3, app.items('servers') && TEXT.loading) // without the list, that one says it
+  return el('section', { class: 'section', tabindex: '-1', 'data-key': `content ${server.id} ${server.dest}`, 'aria-label': server.name },
+    server.state === 'not-checked' && !connecting(server) ? skeleton(3, TEXT.checking(server.name))
+      : server.state === 'running' ? [server.note && notice(server.note), runningContent(server)] : [serverProblem(server), app.items('memory') && app.head('memory').total > 0 && memorySection()])
+}
+
+function confirmRemove(server) {
+  let busy = false
+  const dialog = openDialog({
+    title: TEXT.removeTitle(server.name), message: TEXT.removeBody,
+    actions: [
+      button(TEXT.cancel, () => dialog.close()),
+      button(TEXT.removeServer, async () => {
+        if (busy) return
+        busy = true
+        const answer = await act('server.remove', at(server))
+        dialog.close()
+        toast(answer.ok ? TEXT.removed(server.name) : answer.error.message, answer.ok ? 'good' : 'bad')
+      }, { icon: 'trash', tone: 'danger' })
+    ]
+  })
+  dialog.querySelector('footer button').focus()
+}
+
+// The scheme, host, port and path of an address as it was typed, to see whether it still means the same.
+function destination(text) {
+  const address = text.trim()
+  try { return new URL(address.includes('://') ? address : `http://${address}`).href.replace(/\/$/, '') } catch { return address }
+}
+
+const MOST_INPUT = 64 * 1024 // more is refused by Orca
+
+function openServerForm(server, focus) {
+  const texts = TEXT.form
+  const id = `form-${++ids}`
+  let kind = server?.kind ?? 'address'
+  let hosts // the names in the person's SSH configuration
+  let token = server?.hasToken ? 'saved' : 'field' // or 'removed'
+  let typedFor // the destination a token was typed for
+  let emptied = false
+  let errors = {}
+  let result // of Test connection
+  let busy // 'test' or 'save'
+  let attempt = 0
+
+  const field = name => form.querySelector(`[name="${name}"]`)
+
+  function redraw() {
+    morph(form, draw())
+  }
+
+  const shown = () => ({ address: ['address', 'name', 'token'], ssh: ['host', 'port', 'name'] })[kind]
+
+  // What belongs to the other kind is hidden, so that a change of the kind takes nothing away.
+  const input = (name, label, hint, props) => el('div', { class: 'field', 'data-key': name, hidden: !shown().includes(name) },
+    el('label', { for: `${id}-${name}` }, label, name === 'name' && el('span', { class: 'optional' }, ` (${texts.optional})`)),
+    el('input', {
+      id: `${id}-${name}`, name, type: 'text', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
+      'aria-describedby': `${id}-${name}-hint`, 'aria-invalid': errors[name] ? 'true' : undefined, readonly: busy === 'save', oninput: () => changed(name), ...props
+    }),
+    el('p', { id: `${id}-${name}-hint`, class: errors[name] ? 'hint error' : 'hint', 'aria-live': 'polite' }, errors[name] ?? hint))
+
+  // The field would take a line break out and make another token of what was pasted.
+  function pasted(event) {
+    if (busy === 'save' || !/[\r\n]/.test(event.clipboardData.getData('text').trim())) return
+    event.preventDefault()
+    changed('token')
+    errors.token = texts.tokenBreak
+    redraw()
+  }
+
+  function tokenPart() {
+    const set = (value, label) => button(label, () => {
+      if (busy === 'save') return
+      outdated()
+      token = value
+      errors = {}
+      redraw()
+      form.querySelector('[data-key="token"] input, [data-key="saved"] button').focus()
+    }, { tone: 'small', 'aria-describedby': errors.token && token !== 'field' ? `${id}-token-hint` : undefined })
+    if (token === 'field') {
+      return [
+        input('token', texts.token, emptied ? texts.tokenEmptied : texts.tokenHint, { type: 'password', autocomplete: 'new-password', onpaste: pasted }),
+        server?.hasToken && el('div', { class: 'choices', 'data-key': 'choices' }, set('saved', texts.keepSaved), set('removed', texts.removeSaved))
+      ]
+    }
+    return el('div', { class: 'field', 'data-key': 'saved', role: 'group', 'aria-label': texts.token },
+      el('span', { class: 'label' }, texts.token),
+      el('div', { class: 'saved' }, icon('key'), el('span', {}, token === 'saved' ? texts.tokenSaved : texts.tokenRemoved),
+        token === 'saved' ? [set('field', TEXT.replace), set('removed', TEXT.remove)] : set('saved', TEXT.keep)),
+      errors.token && el('p', { id: `${id}-token-hint`, class: 'hint error' }, errors.token))
+  }
+
+  function changeKind(event) {
+    outdated()
+    errors = {}
+    kind = event.currentTarget.value
+    suggest()
+    redraw()
+  }
+
+  const kindPart = () => el('fieldset', { class: 'field', 'data-key': 'kind' },
+    el('legend', {}, texts.kind),
+    el('div', { class: 'segments' }, Object.entries(texts.kinds).map(([value, label]) => el('label', {},
+      el('input', { type: 'radio', name: 'kind', value, checked: value === kind, disabled: busy === 'save' && value !== kind, onchange: changeKind }), label))))
+
+  function suggest() {
+    if (kind !== 'ssh' || hosts) return
+    hosts = []
+    const read = () => ask('ssh.hosts').then(answer => {
+      hosts = answer.hosts ?? []
+      redraw()
+    }, error => { if (error?.retryAfterMs && form.isConnected) rest(0, error).then(read) }) // otherwise it goes without them
+    read()
+  }
+
+  const draw = () => el('form', { class: 'form', novalidate: true, onsubmit: save },
+    !server && kindPart(),
+    input('address', texts.address, texts.addressHint, { value: kind === 'address' ? server?.address : undefined, required: true, inputmode: 'url' }),
+    input('host', texts.host, texts.hostHint, { value: kind === 'ssh' ? server?.address : undefined, required: true, list: `${id}-hosts` }),
+    el('datalist', { id: `${id}-hosts` }, hosts?.map(value => el('option', { value }))),
+    input('port', texts.port, texts.portHint, { value: server?.port ?? 11434, inputmode: 'numeric' }),
+    input('name', texts.name, texts.nameHint, { value: server?.name }),
+    tokenPart(),
+    el('div', { class: 'result', role: 'status' }, result && el('p', { class: result.ok ? 'good' : 'bad' }, icon(result.ok ? 'check' : 'alert'), el('span', {}, result.text)),
+      result?.command && commandLine(result.command)),
+    el('footer', { class: 'form-foot' },
+      button(busy === 'test' ? texts.testing : texts.test, test, { icon: 'plug', busy }),
+      button(busy === 'save' ? texts.saving : texts.save, undefined, { icon: 'check', tone: 'primary', busy, type: 'submit' })))
+
+  // A test that is still running was about another input.
+  function outdated() {
+    attempt++
+    busy = result = undefined
+  }
+
+  function changed(name) {
+    outdated()
+    delete errors[name]
+    const typed = field('token')
+    if (name === 'token') {
+      typedFor = typed.value ? destination(field('address').value) : undefined
+      emptied = false
+    } else if (name === 'address' && typed?.value && destination(field('address').value) !== typedFor) {
+      typed.value = ''
+      typedFor = undefined
+      emptied = true
+    }
+    if (name === 'address') delete errors.token
+    if (name === 'port') delete errors.host // together they can be those of another server
+    if (['address', 'host'].includes(name) && !field('name').value.trim()) delete errors.name // the name was made from this
+    redraw()
+  }
+
+  async function send(job) {
+    if (busy) return
+    const typed = field('token')?.value
+    const form = {
+      id: server?.id ?? null, dest: server?.dest ?? null,
+      input: { kind, name: field('name').value, ...kind === 'ssh' ? { host: field('host').value, port: field('port').value } : { address: field('address').value } },
+      ...kind === 'address' && { ...token === 'removed' && { token: null }, ...token === 'field' && (typed || server?.hasToken) && { token: typed } }
+    }
+    errors = {}
+    if (new Blob([JSON.stringify(form)]).size > MOST_INPUT) {
+      result = { ok: false, text: texts.tooLong }
+      return redraw()
+    }
+    const mine = ++attempt
+    busy = job
+    result = undefined
+    redraw()
+    const answer = job === 'save' ? await act('server.save', form)
+      : await ask('server.test', form).catch(() => ({ ok: false, error: { field: null, message: TEXT.noAnswer } }))
+    if (mine !== attempt && job === 'test') return
+    busy = undefined
+    if (!answer.ok) {
+      const { field: name, message, command } = answer.error
+      if (shown().includes(name)) errors[name] = message
+      else result = { ok: false, text: message, command }
+    }
+    return answer
+  }
+
+  function showErrors() {
+    redraw()
+    form.querySelector('[aria-invalid], .field:has(.error) button')?.focus()
+  }
+
+  async function test() {
+    const answer = await send('test')
+    if (!answer) return
+    if (server && !latest(server)) {
+      errors = {}
+      result = { ok: false, text: TEXT.changedElsewhere }
+    }
+    else if (answer.ok) result = { ok: true, text: texts.works(answer.version) }
+    showErrors()
+  }
+
+  async function save(event) {
+    event.preventDefault()
+    const answer = await send('save')
+    if (!answer) return
+    if (!answer.ok && !dialog.open) return toast(answer.error.message, 'bad')
+    if (answer.ok) {
+      dialog.close()
+      return toast(TEXT.saved(field('name').value.trim() || field(kind === 'ssh' ? 'host' : 'address').value.trim()))
+    }
+    showErrors()
+  }
+
+  const form = el('form')
+  suggest()
+  morph(form, draw())
+  const dialog = openDialog({ title: server ? TEXT.editServer : TEXT.addServer, body: form })
+  if (focus === 'token') form.querySelector('[data-key="token"] input, [data-key="saved"] button').focus()
+  else field(kind === 'ssh' ? 'host' : 'address').focus()
+}
+
+// The installed models of the selected server, those in its memory, and the details of one.
+let filter = ''
+let sort = 'name'
+const SORTS = {
+  name: (a, b) => a.name.localeCompare(b.name),
+  size: (a, b) => (b.size ?? 0) - (a.size ?? 0),
+  modified: (a, b) => (Date.parse(b.modified) || 0) - (Date.parse(a.modified) || 0)
+}
+
+// What the menu of a model offers. Each function gives the items for one model.
+const modelActions = Object.assign(model => modelActions.from.flatMap(fn => fn(model)), {
+  from: [model => [{ label: TEXT.details, icon: 'info', run: () => openDetails(model) }]],
+  add(fn) { modelActions.from.push(fn) }
+})
+
+// As Ollama writes them: 1 GB is 1,000,000,000 bytes.
+function bytes(value) {
+  const at = Math.min(4, Math.floor(Math.log10(Math.max(1, value)) / 3))
+  return `${(value / 1000 ** at).toLocaleString(undefined, { maximumSignificantDigits: 3 })} ${['B', 'kB', 'MB', 'GB', 'TB'][at]}`
+}
+
+const meta = facts => el('span', { class: 'meta' }, facts.filter(Boolean).map(fact => el('span', {}, fact)))
+
+function modelRow(model) {
+  const { name, size, parameters, quantization, family, modified, remote } = model
+  const date = Date.parse(modified) // the year 1 when the server does not know
+  const loading = loadingOn(model)
+  const labels = () => {
+    const now = app.items('models')?.find(({ is }) => is === model.is)
+    return now && modelActions(now).map(({ label }) => label).join()
+  }
+  const open = ({ currentTarget }) => {
+    const offered = labels()
+    openMenu(currentTarget, modelActions(model), () => labels() === offered)
+  }
+  return el('li', { class: 'model', 'data-key': name },
+    el('button', { type: 'button', class: 'model-main', onclick: () => openDetails(model) },
+      el('span', { class: 'model-name' }, name, remote && el('span', { class: 'badge' }, TEXT.remote)),
+      meta([loading && TEXT.loading, size && !remote && bytes(size), parameters, quantization, family, date >= 0 && new Date(date).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })])),
+    loading && cancelLoading(loading),
+    iconButton('more', TEXT.actionsOf(name), open, { 'aria-haspopup': 'menu', 'aria-expanded': 'false' }))
+}
+
+function untilUnload(expires) {
+  if (expires === null) return TEXT.untilUnloaded
+  if (!expires) return
+  const minutes = (Date.parse(expires) - Date.now()) / 60_000
+  return minutes < 1 ? TEXT.unloadsSoon : TEXT.unloadsIn(Math.ceil(minutes))
+}
+
+function memoryRow(model) {
+  const { name, size, vram, context, expires } = model
+  const loading = loadingOn(model)
+  return el('li', { class: 'model', 'data-key': name },
+    el('div', { class: 'model-main' },
+      el('span', { class: 'model-name' }, name),
+      meta([loading && TEXT.loading, size && bytes(size), vram !== undefined && TEXT.onGpu(bytes(vram), size > 0 ? Math.round(vram / size * 100) : undefined), context && TEXT.context(context), !loading && untilUnload(expires)])),
+    loading ? cancelLoading(loading) : selectedServer().state === 'running' && button(TEXT.unload, () => unload(name), { tone: 'small', 'data-key': 'unload', 'aria-label': `${TEXT.unload} ${name}` }))
+}
+
+// When a list was read, if that is no longer now, and what is wrong with it.
+function listNote({ stale, readAt, note }) {
+  const text = [stale && readAt && TEXT.outOfDate(time(readAt)), note].filter(Boolean).join(' ')
+  return text && el('p', { class: stale && note ? 'hint warn' : 'hint' }, text)
+}
+
+function memorySection() {
+  const head = app.head('memory')
+  const items = app.items('memory')
+  if (!items || head.readAt === null) return head.note && el('section', { class: 'section', 'data-key': 'memory' }, sectionHead(TEXT.inMemory), listNote({ ...head, stale: true }))
+  return el('section', { class: 'section', 'data-key': 'memory' },
+    sectionHead(TEXT.inMemory, head.total), listNote(head),
+    head.total ? el('ul', { class: 'rows' }, items.map(memoryRow)) : el('p', { class: 'hint' }, TEXT.noneInMemory))
+}
+
+let made = {} // what the rows on the page were made from, because 2,000 of them take a while
+
+function modelRows(items) {
+  const loads = app.items('operations')?.filter(({ kind, state }) => kind === 'load' && state === 'running').map(({ id }) => id).join()
+  const same = made.items === items && made.filter === filter && made.sort === sort && made.loads === loads && document.querySelector(`[data-made="${made.id}"]`)
+  if (same) return el('div', { 'data-key': 'rows', 'data-made': made.id })
+  made = { items, filter, sort, loads, id: ++ids }
+  const wanted = filter.trim().toLowerCase()
+  const shown = items.filter(({ name }) => name.toLowerCase().includes(wanted)).sort(SORTS[sort])
+  return el('div', { 'data-key': 'rows', 'data-made': made.id },
+    shown.length ? el('ul', { class: 'rows' }, shown.map(modelRow)) : el('p', { class: 'hint pad' }, TEXT.noMatch(filter.trim())),
+    el('p', { class: 'unseen', role: 'status', 'data-key': 'found' }, wanted && TEXT.models(shown.length)))
+}
+
+function modelSection(server) {
+  const head = app.head('models')
+  const items = app.items('models')
+  const failed = head.note && (head.readAt === null || (head.stale && !head.total))
+  const pull = () => button(TEXT.pull, () => openPull(), { icon: 'download', tone: 'primary' })
+  if (failed) {
+    return emptyState({
+      icon: 'alert', tone: 'bad', title: TEXT.modelsFailed, text: head.note,
+      actions: button(TEXT.tryAgain, () => refresh(server), { icon: 'refresh', busy: refreshing })
+    })
+  }
+  if (!items || head.readAt === null) return skeleton(3, TEXT.loading)
+  if (!head.total) return [listNote(head), emptyState({ icon: 'box', title: TEXT.noModels, text: TEXT.noModelsText(server.name), actions: pull() })]
+  return [
+    sectionHead(TEXT.modelsTitle, head.total, el('span', { class: 'total' }, head.size !== null && bytes(head.size)),
+      button(TEXT.pullForm.start, () => openPull(), { icon: 'download', tone: 'small', 'aria-label': TEXT.pull })),
+    listNote(head),
+    items.length > 0 && el('div', { class: 'tools', 'data-key': 'tools' },
+      el('label', { class: 'search' }, icon('search'),
+        el('input', { type: 'search', name: 'filter', placeholder: TEXT.filter, 'aria-label': TEXT.filter, autocomplete: 'off', spellcheck: 'false', value: filter, oninput(event) { filter = event.target.value; app.changed() } })),
+      el('label', { class: 'select' }, icon('sort'),
+        el('select', { name: 'sort', 'aria-label': TEXT.sortBy, onchange(event) { sort = event.target.value; app.changed() } },
+          Object.keys(SORTS).map(name => el('option', { value: name, selected: name === sort }, TEXT.sorts[name]))))),
+    items.length > 0 && modelRows(items)
+  ]
+}
+
+const runningContent = server => [memorySection(), el('section', { class: 'section', 'data-key': 'models' }, modelSection(server))]
+
+async function openDetails({ name }) {
+  const server = selectedServer()
+  const said = el('p', { class: 'unseen', role: 'status' })
+  const body = el('div', { class: 'details' }, skeleton(4, TEXT.loading))
+  const sheet = openSheet({ title: name, body: [said, body], holds: () => server.id === app.state.selected && server.dest === app.state.lists.models.dest })
+  said.textContent = TEXT.loading
+  let answer
+  for (let tries = 0; sheet.open && !answer;) {
+    try { answer = await ask('model.show', { ...at(server), model: name }) } catch (error) { await rest(tries++, error) }
+  }
+  if (!sheet.open) return
+  const { ok, error } = answer
+  const gone = error?.kind === 'missing'
+  body.replaceChildren(...ok ? details(answer) : [emptyState(gone ? { icon: 'box', title: TEXT.modelGone } : { icon: 'alert', tone: 'bad', title: TEXT.detailsFailed, text: error.message })])
+  said.textContent = ok ? TEXT.detailsShown : gone ? TEXT.modelGone : `${TEXT.detailsFailed}. ${error.message}`
+  if (gone) run('refresh', at(server))
+}
+
+function details({ details, cut }) {
+  const names = TEXT.detail
+  const { capabilities, context, parameters, template, license, ...facts } = { ...details }
+  const short = { ...facts, context: context && TEXT.context(context) }
+  const left = name => cut.includes(name) && el('p', { class: 'hint warn' }, TEXT.cut)
+  return [
+    el('dl', {}, ['family', 'parameterSize', 'quantization', 'format', 'context'].filter(name => short[name]).map(name => el('div', {}, el('dt', {}, names[name]), el('dd', {}, short[name], left(name)))),
+      capabilities?.length > 0 && el('div', {}, el('dt', {}, names.capabilities), el('dd', { class: 'badges' }, capabilities.map(text => el('span', { class: 'badge' }, text)), left('capabilities')))),
+    ...Object.entries({ parameters, template, license }).filter(([, text]) => text).map(([name, text]) => el('section', {},
+      el('h3', {}, names[name]), el('pre', { tabindex: '0', role: 'region', 'aria-label': names[name] }, text), left(name)))
+  ]
+}
+
+// What runs on the servers and what has ended there, for all servers, and the form that starts a pull.
+const MARKS = { running: ['download', ''], interrupted: ['alert', 'warn'], done: ['check', 'good'], failed: ['alert', 'bad'], cancelled: ['close', ''] }
+const FEW = 4
+let showAll = false
+let started = [] // what was asked for and is not in the list yet. Resume keeps the id, so the time tells the runs apart.
+const lastStates = new Map()
+const told = new Set() // the runs whose end was said
+
+// What answers there is no Ollama that can be used, so nothing is offered for its models.
+const unusable = id => ['not-ollama', 'too-old'].includes(app.items('servers')?.find(server => server.id === id)?.state)
+
+const operationName = ({ kind, model, serverName }) => TEXT.operation[kind](model, serverName)
+const operationState = ({ kind, state, result }) => state === 'running' ? TEXT.runs[kind] : TEXT.results[result] ?? TEXT.ends[state]
+
+function operationRow(op) {
+  const { id, kind, model, serverId, serverName, state, reason, resumable, endedAt } = op
+  const { status, completed, total, percent } = app.items('running')?.find(one => one.id === id) ?? {}
+  const running = state === 'running'
+  const [mark, tone] = running && kind === 'load' ? ['memory', ''] : MARKS[state]
+  const name = operationName(op)
+  const does = (request, label, how) => ({ 'data-key': label, 'aria-label': `${label} ${name}`, onclick: () => run(`operation.${request}`, { id }, how) })
+  return el('li', { class: 'operation', 'data-key': id },
+    el('span', { class: `mark ${tone}` }, icon(mark)),
+    el('div', { class: 'operation-main' },
+      el('div', { class: 'operation-head' },
+        el('span', { class: 'model-name' }, model),
+        running && button(TEXT.cancel, undefined, { tone: 'small', ...does('cancel', TEXT.cancel) }),
+        resumable && !unusable(serverId) && button(TEXT.resume, undefined, { tone: 'small', ...does('resume', TEXT.resume, begin) }),
+        !running && iconButton('close', TEXT.dismiss, undefined, { ...does('dismiss', TEXT.dismiss), title: TEXT.dismiss })),
+      meta([
+        el('span', { class: tone }, operationState(op)), serverName, !running && time(endedAt),
+        running && percent != null && `${percent}%`, running && total && TEXT.bytesOf(bytes(completed), bytes(total))
+      ]),
+      running && el('progress', { max: 100, value: percent, 'aria-label': name }),
+      el('p', { class: 'hint' }, running ? status : reason)))
+}
+
+function operationSection() {
+  const all = app.items('operations')
+  if (!all?.length) return
+  const inState = (...states) => all.filter(({ state }) => states.includes(state))
+  const running = inState('running')
+  const ended = inState('done', 'failed', 'cancelled')
+  const sorted = [...running, ...inState('interrupted'), ...ended]
+  const few = Math.max(FEW, running.length)
+  return el('section', { class: 'section', 'data-key': 'operations' },
+    sectionHead(TEXT.operations, all.length, ended.length > 0 && button(TEXT.clearEnded, () => run('operation.clearEnded'), { tone: 'small' })),
+    el('ul', { class: 'rows' }, (showAll ? sorted : sorted.slice(0, few)).map(operationRow)),
+    all.length > few && button(showAll ? TEXT.showFewer : TEXT.showMore(all.length - few), () => { showAll = !showAll; app.changed() }, { tone: 'small', 'data-key': 'more', 'aria-expanded': String(showAll) }))
+}
+
+// Starts an operation. The answer names the one that runs, which can be an earlier one of the same model.
+async function begin(name, input) {
+  const answer = await act(name, input)
+  if (answer.ok) {
+    started.push(answer)
+    app.changed()
+  }
+  return answer
+}
+
+// After every redraw: gives what started and ended, and brings what was asked for into view.
+function operationNews() {
+  const all = app.items('operations') ?? []
+  const asked = all.filter(op => started.some(({ id, startedAt }) => id === op.id && startedAt === op.startedAt))
+  started = started.filter(({ id, startedAt }) => !all.some(op => op.id === id && op.startedAt >= startedAt))
+  const run = ({ id, startedAt }) => `${id} ${startedAt}`
+  const news = all.filter(op => op.state === 'running' ? asked.includes(op) : !told.has(run(op)) && (asked.includes(op) || lastStates.get(op.id) === 'running'))
+  for (const op of news) if (op.state !== 'running') told.add(run(op))
+  const words = news.map(op => op.state === 'running' ? TEXT.started(operationName(op)) : TEXT.ended(operationName(op), operationState(op))).join(' ')
+  for (const { id, state } of all) lastStates.set(id, state)
+  if (asked.length) document.querySelector(`[data-key="${asked[0].id}"]`)?.scrollIntoView({ block: 'nearest' })
+  return words
+}
+
+// A form that starts an operation on the selected server. `ask` draws what it asks for, `input` reads it.
+function openStart(request, texts, { title, symbol, ask, input }) {
+  const server = selectedServer()
+  const id = `start-${++ids}`
+  let busy = false
+  let error
+
+  const draw = () => el('form', { class: 'form', novalidate: true, onsubmit: send, oninput() { error = undefined; morph(form, draw()) } },
+    ask(el('p', { id, class: error ? 'hint error' : 'hint', 'aria-live': 'polite' }, error ?? texts.hint),
+      { 'aria-describedby': id, 'aria-invalid': error ? 'true' : undefined, readonly: busy }, busy),
+    el('footer', { class: 'form-foot' }, button(busy ? texts.starting : texts.start, undefined, { icon: symbol, tone: 'primary', busy, type: 'submit' })))
+
+  async function send(event) {
+    event.preventDefault()
+    if (busy) return
+    busy = true
+    error &&= '\u00a0' // the same words again would not be read out
+    morph(form, draw())
+    const answer = await begin(request, { ...at(server), server: server.name, ...input(form.elements) })
+    busy = false
+    if (answer.ok) return dialog.close()
+    if (!dialog.open) return toast(answer.error.message, 'bad')
+    error = answer.error.message
+    morph(form, draw())
+    focus()
+  }
+
+  const form = draw()
+  const focus = () => form.querySelector('input:checked, input:not([type="radio"])').focus()
+  const dialog = openDialog({ title, body: form, holds: () => !app.items('servers') || (latest(server)?.name === server.name && !unusable(server.id)) }) // another server can have the name by now
+  focus()
+}
+
+const openPull = (texts = TEXT.pullForm) => openStart('model.pull', texts, {
+  title: texts.title(selectedServer().name), symbol: 'download', input: ({ model }) => ({ model: model.value }),
+  ask: (hint, props) => el('div', { class: 'field' }, el('label', { for: 'pull-model' }, texts.model),
+    el('input', { id: 'pull-model', name: 'model', type: 'text', maxlength: 1000, required: true, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', ...props }), hint)
+})
+
+const openLoad = (model, texts = TEXT.loadForm) => openStart('model.load', texts, {
+  title: texts.title(model.name, selectedServer().name), symbol: 'memory', input: ({ time }) => ({ model: model.name, keepAlive: texts.times[time.value][0] }),
+  ask: (hint, _, busy) => el('fieldset', { class: 'field', 'aria-describedby': hint.id, 'aria-disabled': busy ? 'true' : undefined, onclick: event => { if (busy) event.preventDefault() } }, el('legend', {}, texts.legend),
+    texts.times.map(([, label], i) => el('label', { class: 'choice' }, el('input', { type: 'radio', name: 'time', value: i, checked: i === 0 }), label)), hint)
+})
+
+// Asks before a model is deleted, and asks again when the model or its server is no longer what it asked about.
+function openDelete({ name, size, digest, remote }) {
+  const texts = TEXT.deleteForm
+  let { id: serverId, dest, name: server } = selectedServer()
+  let busy = false
+  const words = () => texts.body(name, size && !remote && bytes(size), server)
+  const message = document.createTextNode(words())
+  const note = el('p', { class: 'hint warn', role: 'status' })
+
+  async function send() {
+    if (busy) return
+    busy = true
+    confirm.setAttribute('aria-disabled', 'true')
+    note.textContent = '' // the same words again would not be read out
+    const { ok, changed, error } = await act('model.delete', { serverId, dest, server, model: name, digest: digest ?? null })
+    busy = false
+    if (ok && !changed) {
+      dialog.close()
+      return toast(texts.deleted(name, server))
+    }
+    const why = !ok ? error.message : changed.moved ? texts.moved : texts.changed
+    if (!dialog.open) return toast(why, 'bad')
+    if (ok) {
+      ({ dest, server, size, digest, remote } = changed)
+      message.data = words()
+    }
+    note.textContent = why
+    const old = confirm
+    old.replaceWith(confirm = ask()) // a click that began before this question does not answer it
+    cancel.focus()
+  }
+
+  const ask = () => button(TEXT.delete, send, { icon: 'trash', tone: 'danger' })
+  const cancel = button(TEXT.cancel, () => dialog.close())
+  let confirm = ask()
+  const dialog = openDialog({ title: texts.title(name), message, body: note, actions: [cancel, confirm], holds: () => !unusable(serverId) })
+  cancel.focus()
+}
+
+const cancelLoading = op => button(TEXT.cancel, () => run('operation.cancel', { id: op.id }), { tone: 'small', 'data-key': 'cancel', 'aria-label': `${TEXT.cancel} ${operationName(op)}` })
+
+async function unload(name) {
+  const { ok, error } = await act('model.unload', { ...at(selectedServer()), model: name })
+  toast(ok ? TEXT.unloading(name) : error.message, ok ? 'good' : 'bad')
+}
+
+modelActions.add(model => model.remote || loadingOn(model) ? [] : [
+  { label: TEXT.load, icon: 'memory', run: () => openLoad(model) },
+  ...app.items('memory')?.some(({ is }) => is === model.is) ? [{ label: TEXT.unload, icon: 'close', run: () => unload(model.name) }] : []
+])
+// `is` is the same for all names of a model.
+const runningOn = model => app.items('operations')?.find(({ state, is, serverId }) => state === 'running' && is === model.is && serverId === app.state.selected)
+
+function loadingOn(model) {
+  const running = runningOn(model)
+  return running?.kind === 'load' ? running : undefined
+}
+
+function askDelete(model) {
+  const running = runningOn(model)
+  if (running) toast(TEXT.deleteForm.waits(operationName(running)), 'bad')
+  else openDelete(model)
+}
+
+modelActions.add(model => [
+  { label: TEXT.update, icon: 'refresh', run: () => run('model.update', { ...at(selectedServer()), model: model.name }, begin) },
+  { label: TEXT.delete, icon: 'trash', danger: true, run: () => askDelete(model) }
+])
+
+// Starting and stopping Ollama on this computer.
+
+const start = { label: TEXT.here.start, icon: 'power', run: () => run('local.start', {}) }
+
+const localMenu = ({ next, starting, stop, stopHint }) => [
+  next === 'start' && !starting && start,
+  stop && { label: TEXT.here.stop, icon: 'stop', danger: true, run: confirmStop },
+  stopHint && { label: TEXT.here.howToStop, icon: 'info', run: () => showStopHint(stopHint) }
+].filter(Boolean)
+
+const localActions = ({ next, starting, stop, command }) => [
+  (starting || next === 'start') && button(starting ? TEXT.here.starting : start.label, start.run, { icon: starting ? 'refresh' : start.icon, tone: 'primary', busy: starting, 'aria-busy': starting ? 'true' : undefined, 'data-key': 'start' }),
+  next === 'install' && button(TEXT.here.download, () => openPage(command), { icon: 'download', tone: 'primary', 'data-key': 'install' }),
+  stop && button(TEXT.here.stop, confirmStop, { icon: 'stop', 'data-key': 'stop' })
+].filter(Boolean)
+
+// Orca asks the person first, and does this in its desktop app only.
+async function openPage(url) {
+  const { opened, reason } = await orca.shell.openExternal(url).catch(() => ({ opened: false }))
+  if (!opened && reason !== 'cancelled') toast(TEXT.here.notOpened, 'bad')
+}
+
+const here = () => app.items('servers')?.find(isLocal)
+
+function confirmStop() {
+  const which = here().stop
+  let busy = false
+  const ends = () => (app.items('operations') ?? []).filter(op => op.state === 'running' && op.serverId === here()?.id)
+  const words = () => TEXT.here.stopBody(ends().map(operationName))
+  const message = document.createTextNode(words())
+  const cancel = button(TEXT.cancel, () => dialog.close())
+  const stop = button(TEXT.here.stop, async () => {
+    if (busy) return
+    busy = true
+    stop.setAttribute('aria-disabled', 'true')
+    stop.querySelector('span').textContent = TEXT.here.stopping
+    const answer = await act('local.stop', { which, named: ends().map(({ id }) => id) })
+    dialog.close()
+    toast(answer.ok ? TEXT.here.stopped : answer.error.message, answer.ok ? 'good' : 'bad')
+  }, { icon: 'stop', tone: 'danger' })
+  const dialog = openDialog({
+    title: TEXT.here.stopTitle, message, actions: [cancel, stop],
+    holds() {
+      if (!busy && message.data !== words()) message.data = words() // an operation can start or end meanwhile
+      return busy || here()?.stop === which
+    }
+  })
+  cancel.focus()
+}
+
+const showStopHint = ({ text, command }) => openDialog({ title: TEXT.here.howToStop, body: [el('p', {}, text), command && commandLine(command)], holds: () => Boolean(here()?.stopHint) })
+
+const root = document.querySelector('#app')
+
+function render() {
+  const focused = document.activeElement
+  const row = focused.closest('#app li')
+  const near = [row, row?.nextElementSibling, row?.previousElementSibling, focused.closest('#app section'), root]
+  morph(root, el('div', { id: 'app' },
+    pageHead(),
+    el('main', {},
+      app.offline && notice(TEXT.offline),
+      app.state?.problem && notice(app.state.problem),
+      app.state ? [serverSection(), operationSection(), serverContent()] : skeleton(3, TEXT.loading))))
+  // What had the focus can be gone, so that it goes to what is next to it. While a server's lists are read, that is their section.
+  if (!focused.isConnected) {
+    const next = near.find(node => node?.isConnected && (node.matches('[tabindex]') || node.querySelector('button')))
+    ;(next.querySelector('button') ?? next).focus()
+  }
+  updateOverlays()
+}
+
+app.on(render)
+app.on(() => {
+  const news = [serverNews(), operationNews()].filter(Boolean).join(' ')
+  if (news) say(news)
+})
+render()
+const page = `${Date.now()} ${Math.random()}` // crypto.randomUUID is missing where Orca is served over plain http
+stayPresent(page)
+followState()
+</script>
+</body>
+</html>

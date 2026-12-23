@@ -1,0 +1,36 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "ollama-manager",
+  "name": "Ollama Manager",
+  "version": "0.1.0",
+  "description": "Manage Ollama on this computer and on other servers: models, downloads and what is in memory.",
+  "icon": "assets/icon.png",
+  "cover": { "path": "assets/cover.png", "alt": "The Ollama panel in Orca’s sidebar with three servers, a download in progress and a model in memory." },
+  "license": "Apache-2.0",
+  "repository": "https://github.com/mubeda/orca-ollama-manager",
+  "engines": { "orca": ">=1.4.291" },
+  "pluginApi": 1,
+  "main": "worker/main.mjs",
+  "contributes": {
+    "panels": [{ "id": "ollama", "title": "Ollama", "entry": "panel/ollama.html" }],
+    "commands": [{ "id": "openPanel", "title": "Ollama: Open the panel" }],
+    "statusBarItems": [{ "id": "ollama", "icon": "bot", "tooltip": "Open Ollama Manager", "command": "openPanel" }],
+    "settings": [
+      {
+        "key": "notifyWhenPullEnds",
+        "title": "Tell me when a download ends",
+        "description": "Shows a notification when a model was downloaded, or could not be, while the panel is closed.",
+        "type": "boolean",
+        "default": true
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "notifications:show" },
+    { "kind": "storage:own" },
+    { "kind": "secrets:own" },
+    { "kind": "settings:own" }
+  ]
+}
