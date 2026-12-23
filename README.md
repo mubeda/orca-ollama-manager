@@ -83,8 +83,8 @@ The tests use stand-ins for Ollama and `ssh`. They never start your Ollama, chan
 | Check | macOS | Linux | Windows |
 |---|---|---|---|
 | Automated tests | yes | yes | yes |
-| Certificates trusted and distrusted on the real system | pending | yes | yes |
-| The system's own SSH client keeps to the plugin's rules | yes, on GitHub's machine pending | yes | yes |
+| Certificates trusted and distrusted on the real system | yes | yes | yes |
+| The system's own SSH client keeps to the plugin's rules | yes | yes | yes |
 | The plugin in Orca | pending | yes | yes |
 | A real SSH host, from the plugin in Orca | pending | yes | no SSH server there |
 | Start and Stop with a stand-in `ollama`, from the plugin in Orca | pending | yes | yes |

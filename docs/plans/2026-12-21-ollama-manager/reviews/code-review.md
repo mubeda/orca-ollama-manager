@@ -1007,3 +1007,20 @@ Antigravity `gemini-4-neon-high`: no findings. It named Codex's number 1 as harm
 | Antigravity | cross-vendor | 0 | 0 | 0 |
 
 Codex was then asked for its decision, as the user delegated it: "Approved: commit and push these changes to the open pull request".
+
+## The documents with the first green run on all three systems (2026-12-23)
+
+GitHub's run of 3004ec2 passed on macOS, Linux and Windows. The change after it holds only documents. Codex `gpt-6.3-astra` high and Antigravity `gemini-4-neon-high` reviewed it once each, read-only, against the facts of the runs.
+
+| Finding | Label | Outcome |
+|---|---|---|
+| Codex 1, low: "in the others the job was cancelled" reads as if the two macOS jobs that had a machine and failed in the trust check had been cancelled, too | suggestion | Fixed. The row tells the two apart |
+
+Antigravity: no findings.
+
+| Source | Record | Fixed | Rejected or kept | Deferred |
+|---|---|---|---|---|
+| Codex | cross-vendor | 1 | 0 | 0 |
+| Antigravity | cross-vendor | 0 | 0 | 0 |
+
+Codex was then asked for its decision, as the user delegated it: "Approved: commit and push these changes to the open pull request".
