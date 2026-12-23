@@ -1,10 +1,10 @@
 # Ollama Manager for Orca
 
-Status: Approved 2026-12-22 (revision 4, by Codex `gpt-6.3-astra`, approvals delegated by the user)
+Status: Approved 2026-12-22 (revision 5, by Codex `gpt-6.3-astra`, approvals delegated by the user)
 Size: full    Mode: quick    Type: feature
 Source: conversation 2026-12-21 (a new Orca plugin to control local and remote Ollama servers, using the Git Control plugin and File-Burrito as examples)
 Scenario format: v1
-Revision: 4
+Revision: 5
 
 ## Problem
 
@@ -218,7 +218,7 @@ The panel SHALL show each server as one of Running, Not running (This computer o
 #### Scenario: R5-S3 Slow server
 - GIVEN an address that accepts connections and never answers
 - WHEN the server is checked
-- THEN it shows Not answering within 10 seconds, and the other servers stay usable meanwhile.
+- THEN it shows Not answering within 10 seconds, and the other servers stay usable meanwhile. A server is asked one thing at a time. So the time counts from when what a person asked of it before, such as a deletion or the details of a model, has its answer or has failed. A request also goes out only when a page has said that it is there (R22), which takes a moment, and up to 3 seconds in a busy window.
 #### Scenario: R5-S4 Late answer for another server
 - GIVEN a slow answer from server A is pending
 - WHEN the person selects server B and the answer of A arrives
@@ -406,7 +406,7 @@ WHEN a person opens a model, the panel SHALL show its family, parameter size, qu
 - THEN the panel says that the model is no longer installed and refreshes the list.
 
 ### R13. Pulling models  [Must]
-WHEN a person pulls a model by name, the plugin SHALL download it to the selected server and show the reported status, the downloaded bytes and, once the server gives a total, a percentage, updated at least every 2 seconds while the server reports progress.
+WHEN a person pulls a model by name, the plugin SHALL download it to the selected server and show the reported status, the downloaded bytes and, once the server gives a total, a percentage, updated at least every 2 seconds while the server reports progress. This holds with the panel open in up to two windows at once. Orca limits the messages of all windows together, so updates can come later with more windows, and also with two when the person selects one server after another meanwhile (see Constraints and assumptions, where it says how a page tells that it is open).
 #### Scenario: R13-S1 Two pulls at once
 - GIVEN a pull runs on server A
 - WHEN the person starts a pull of another model on server B
@@ -559,7 +559,7 @@ WHEN a person confirms the deletion of a model, the plugin SHALL delete it only 
 - THEN nothing is deleted on either destination, also when both hold the same model, and the plugin asks again.
 
 ### R20. Models in memory  [Must]
-WHILE the panel shows a running server, the panel SHALL list the models that server holds in memory with their memory, the part in GPU memory, context length and time until unload, refreshed every 5 seconds.
+WHILE the panel shows a running server, the panel SHALL list the models that server holds in memory with their memory, the part in GPU memory, context length and time until unload, refreshed every 5 seconds. The time of R20-S1 holds with the panel open in up to two windows at once.
 #### Scenario: R20-S1 Loaded from elsewhere
 - GIVEN the panel shows a server without loaded models, the connection for refreshing is open, and no other request to that server is running
 - WHEN another program loads one, and the server answers within 1 second
@@ -609,7 +609,7 @@ WHEN a person loads or unloads an installed model, the plugin SHALL ask that ser
 - THEN the running load with Cancel is shown in place of Load and Unload.
 
 ### R22. No unseen traffic  [Must]
-WHILE the panel is closed and no operation runs, the plugin SHALL contact no server.
+WHILE the panel is closed and no operation runs, the plugin SHALL send no request to any server, starting half a second after the closing at the latest, whatever the number of windows. The one exception is a word that the page sent before it closed and that Orca delivers late: it still counts for the request it was asked for. An SSH connection that was being prepared at the closing can still open, and deliver a request that was given to it before the closing. No later request goes through it, and it ends a minute after the last answer that came through it.
 #### Scenario: R22-S1 Orca open all day
 - GIVEN added servers and a closed panel
 - WHEN 10 minutes pass without an operation
@@ -690,7 +690,7 @@ The panel SHALL follow Orca's light or dark theme, work at widths from 280 pixel
 - The repository is Apache-2.0. No code or styles are copied from Git Control, which is MIT by another author.
 - SSH servers use the OpenSSH client that is on this computer (agent's call: it carries the person's configuration, keys and agent).
 - When the panel opens, This computer, the address servers and a selected SSH server are checked once, and the selected one again every 30 seconds while it is connected. Other SSH servers are reached only when selected or connected by hand (agent's call: a view that is open should be current, and a tunnel should not open unasked).
-- Each open page always has a request to the worker pending, and starts the next one before the last one ends. Orca ends a pending request when its panel closes (Orca authoring guide), so the worker knows at once and stops refreshing when the last panel closed. This does not depend on timers in the page, which a browser slows down in a window in the background. A page whose requests all ran out counts as closed until it asks again, which it does as soon as it runs.
+- Each open page always has a request to the worker pending. The worker answers it when it has to know whether the panel is still open: right before each request that only an open panel allows goes out to a server, also when that request waited for its turn behind another one or for its connection, before a notification, and at the latest after 10 seconds. Only the requests of a running operation go out without this. A page that is there sends the next request at once, which counts for half a second from when the page was asked, and in any case for what it was asked for, because a page in a busy window can need longer and would otherwise never count as open, and with several windows the first that does so decides. Before a notification, and before the first request over a new SSH connection, it is always asked anew. A deletion asks only the pages that were open when it reached the worker, so a panel that is opened later does not send it. A known limit: a window that opens in the moment between the confirmation in the page and its arrival at the worker, some 100 ms, counts as one of them. Orca takes 120 messages in 10 seconds from all windows of a plugin together, so the pause between two updates of a window is 0.4 seconds times the number of windows. With two windows a pull and a Start right after both were opened need about 100 of them, and the times of R13 and R20-S1 hold. This counts lists that fit into one message each, which is up to 1,990 models and about 500 KiB; a longer list takes one more message for each further part in each window. Each selection of another server needs about 9 more, so several of them within 10 seconds can use up the rest. Then, and with more windows, updates come as soon as Orca takes them, and a panel whose answer Orca refuses for more than 3 seconds counts as closed until it is heard again: its lists are not refreshed in that time, and a pull that ends then is told in a notification. A message that Orca refuses is sent again when Orca says so, except an action, whose outcome the page reads from the state. One that sends none for 3 seconds counts as closed until it asks again, which it does as soon as it runs, and has then answered once. Where Orca ends a pending request, or shows a new page of the panel in the same window, the worker knows at once that the older page is gone. The Orca authoring guide says that this happens when the panel closes, but Orca 1.4.317 does it only when the window closes or the request's time limit ends (measured on Linux on 2026-12-22: 107 seconds after the panel was closed). This does not depend on timers in the page, which a browser slows down in a window in the background.
 - The computer's own trust decides about certificates on every new connection, and no result is kept. On Linux that is its list of trusted authorities, read again for each connection, because Node keeps the list it read first for as long as the plugin runs. TLS sessions are not resumed. On macOS and Windows Node reads only part of it (tried 2026-12-21), so there the system's own check decides (SecTrust on macOS, the Windows certificate chain engine for the purpose of server authentication), with programs that come with the system. The host name is checked on every system. All of it happens before any part of a request is sent. No system is asked to look up revoked certificates online, so a private network without a way to the authority works the same on all three. Where a Linux computer has none of the usual files with trusted authorities, or an organization blocks PowerShell on Windows, no `https` server can be used, and the reason says so (R8-S6).
 - The selected server's installed models are read again with its 30-second check.
 - The panel is opened from the status bar through Orca's own command-line tool, because the host API has no method for it. That needs a project showing, and Orca shows a fixed message when a plugin's command fails (Orca authoring guide; Orca source at v1.4.317).
@@ -825,3 +825,4 @@ The user asked that approvals go to Codex (`gpt-6.3-astra`, high). "Codex" below
 - 2026-12-21 Approval rounds of revision 2 by Codex, delegated by the user / Result: approved after nine rounds. Changed on the way: trust in certificates is decided by the computer on every new connection, a lost connection affects only what used it, one jump host is held to the same rules as the SSH host, and no setting of the person's SSH configuration can loosen the host key check.
 - 2026-12-21 Review of revision 2 by Antigravity (`gemini-4-neon-high`) / Result: eight findings, all taken over in revision 3: a stopped Ollama and a normally closed connection behind SSH, loads beside pulls, what happens after a pull whose refresh connection was lost, several windows, no online lookup of revoked certificates, trust for one host only where the system offers it, SSH settings only where the client knows them, and two more checks per system.
 - 2026-12-22 Q: What does an SSH server show whose pull or load has no answer yet (R4-S9), after the reviewers read it differently? / Recommended: Connecting until the first answer, because only an answer says that it runs / Decision: approved as revision 4, with no other change (Codex, delegated by the user).
+- 2026-12-22 Evidence: in Orca 1.4.317 a closed panel's pending requests go on until their time limit, so no notification came and refreshing went on for up to two minutes, against R17-S4 and R22-S2 / Recommended: the worker asks the page before it acts, with every requirement unchanged / Decision: revision 5, approved (Codex), last with the wording after the code review of the same day.
