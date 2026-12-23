@@ -1037,3 +1037,33 @@ Codex `gpt-6.3-astra` high: no findings. Antigravity `gemini-4-neon-high`: no fi
 | Antigravity | cross-vendor | 0 | 0 | 0 |
 
 Codex was then asked for its decision, as the user delegated it: "Approved: commit and push these changes to the open pull request".
+
+## The checks in the owner's own Orca on macOS (2026-12-23)
+
+The owner said yes to their own Orca on the Mac and to one start of their Ollama. The change is documents only: the macOS cells of `docs/verification.md`, the README's table, and task 4.2 in `progress.md`. Both reviewers got the list of what was observed beside the diff.
+
+Codex `gpt-6.3-astra` high, 6 findings, all verified against the spec, the plan and the code:
+
+1. High: the README counted the plugin in Orca on macOS as passed although opening from the status bar was not run, and the Windows SSH host was not marked. The spec says that such a check stays pending. Fixed: both cells say pending, and the sentence that explains the word is back.
+2. Medium: `hasToken` comes from the saved key name, not from the key store (`worker/servers.mjs`), so it proved nothing about the token after a restart. Fixed by a second check: after the restart the server was checked again and was Not answering, not asking for a sign-in, which `tokenFor` makes it do when the token cannot be read. The search for the token's text now counts the files it could not read: none of 12,462.
+3. Medium: the task was closed while the Ollama that the check started still ran, and nothing said that step 6 was done. Fixed: Ollama was ended by its process id after `/api/ps` showed no model in memory, and the record and the log say what was removed, unloaded and ended.
+4. Medium: a timeout was written as "a machine without an SSH server", and the key that was used was claimed. Fixed: the cell gives the words of the answer and claims neither.
+5. Medium: equal counts were written as the same files, and the folder of blobs as the store. Fixed: the cell gives the counts and what was counted.
+6. Low: requests were written as the panel's own buttons, and an answer as a drawn sheet. Fixed in the cells and the log.
+
+Antigravity `gemini-4-neon-high`, 5 findings:
+
+1. High: the same as Codex 2. Fixed as there.
+2. High: what was not run was called "not seen" or "yes, without clicks", against the spec's word "pending". Fixed: the word is pending everywhere, also for the Windows SSH host. Its advice to leave 4.2 open is not followed: with these cells the task's Done when holds, as Codex read it too, and the log says that acceptance stays pending for macOS and Windows.
+3. Medium: the leftover `sshd` and GitHub's run of ece01eb were missing in `docs/verification.md`, and the check copy uses the same helper as the tests. Fixed: both are recorded, the leftovers as from the tests or the check copy, and as open against point 6 of the end-to-end verification.
+4. Medium: the same as Codex 6. Fixed.
+5. Low: the same as Codex 4, 5 and 6. Fixed.
+
+| Source | Record | Fixed | Rejected or kept | Deferred |
+|---|---|---|---|---|
+| Codex | cross-vendor | 6 | 0 | 0 |
+| Antigravity | cross-vendor | 5 | 0 (one piece of advice in finding 2 not followed, with the reason) | 0 |
+
+Codex was then asked for its decision, as the user delegated it. First answer: "Not approved", because the log said that the token lies in no file in clear text, while the search covered Orca's two folders. Fixed: the log names what was searched.
+
+Second answer, after the fix: "Approved: commit and push these changes to the open pull request".
