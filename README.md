@@ -89,9 +89,9 @@ The tests use stand-ins for Ollama and `ssh`. They never start your Ollama, chan
 | Automated tests | yes | yes | yes |
 | Certificates trusted and distrusted on the real system | yes | yes | yes |
 | The system's own SSH client keeps to the plugin's rules | yes | yes | yes |
-| The plugin in Orca | pending: drawn and token storage yes, opening from the status bar not yet | yes | yes |
+| The plugin in Orca | pending: drawn and token storage yes, opened from the status bar by a press through the accessibility interface, not yet by a mouse click | yes | yes |
 | A real SSH host, from the plugin in Orca | yes | yes | pending: no SSH server there |
-| A host that Orca is connected to is offered, from the plugin in Orca | pending: offered yes, its form not opened yet | not planned | not planned |
+| A host that Orca is connected to is offered, from the plugin in Orca | pending: offered yes, form opened filled in, the saved host seen Running with its models; the press on Save itself was not seen | not planned | not planned |
 | Start and Stop with a stand-in `ollama`, from the plugin in Orca | yes | yes | yes |
 | Start with the real Ollama | yes | not planned | not planned |
 
