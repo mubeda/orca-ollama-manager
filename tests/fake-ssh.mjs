@@ -93,8 +93,13 @@ function play([folder, ...args]) {
   if (mute) return process.stdin.resume().on('end', () => process.exit(0))
   const asked = Number(target.slice(target.lastIndexOf(':') + 1))
   if (asked === 11434 && !ports[asked]) return end('refused')
-  const socket = connect(ports[asked] ?? asked, '127.0.0.1', () => writeFileSync(join(folder, `port ${socket.localPort}`), String(process.pid)))
-  socket.on('error', () => end('refused'))
+  let stands = false
+  const socket = connect(ports[asked] ?? asked, '127.0.0.1', () => {
+    stands = true
+    writeFileSync(join(folder, `port ${socket.localPort}`), String(process.pid))
+  })
+  // OpenSSH 10.6 ends with 0 and says nothing when a connection that stood is reset. Only one that never stood is refused.
+  socket.on('error', () => stands ? process.exit(0) : end('refused'))
   socket.on('close', () => process.exit(0))
   process.stdin.pipe(socket).pipe(process.stdout)
 }

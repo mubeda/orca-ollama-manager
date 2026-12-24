@@ -22,7 +22,7 @@ const WINDOWS = process.platform === 'win32'
 const RUNS = [{ status: 'pulling' }, 60_000]
 const SILENT = { silent: true }
 const LOOKS = 500 // in this time the plugin's timers look for work more than once
-const short = ms => WINDOWS ? ms * 5 : ms // a limit for SSH that a test shortens: the first reading waits for a program, which needs seconds to start on a busy Windows machine
+const short = ms => ms * 5 // a limit for SSH that a test shortens: the first reading waits for three programs, which need seconds to start on a busy machine
 
 async function soon(check, what = 'waited 15 s in vain', ms = 15_000) {
   for (const end = Date.now() + ms; Date.now() < end; await wait(10)) {
@@ -454,7 +454,7 @@ test('the reading after an unload that times out beside a pull leaves the SSH se
 })
 
 test('a second window that opens while an SSH server is asked uses its connection, and one that times out is not asked again', async t => {
-  const { page, far, here, open, runs, ask } = await behind(t, { timings: LATE, limits: { ...LIMITS, sshMs: short(800) }, presentLimit: 60_000 })
+  const { page, worker, far, here, open, runs, ask } = await behind(t, { timings: LATE, limits: { ...LIMITS, sshMs: short(800) }, presentLimit: 60_000 })
   const held = Promise.withResolvers()
   const asked = () => far.requests.filter(({ path }) => path === '/api/version').length
   const refresh = async rule => {
@@ -474,7 +474,8 @@ test('a second window that opens while an SSH server is asked uses its connectio
   assert.equal((await reached(page, here, 'not-answering')).stale, false)
   const count = far.requests.length
   await wait(300)
-  assert.deepEqual([(await reached(page, here, 'not-answering')).state, far.requests.length, runs().length], ['not-answering', count, 1])
+  // That it rests tells at once. A process that should not start can take longer than this wait on a busy machine.
+  assert.deepEqual([(await reached(page, here, 'not-answering')).state, far.requests.length, runs().length, worker.state.rests(here.serverId, here.dest)], ['not-answering', count, 1, true])
 })
 
 for (const path of ['/api/tags', '/api/ps']) for (const late of [false, true]) {
@@ -486,14 +487,14 @@ for (const path of ['/api/tags', '/api/ps']) for (const late of [false, true]) {
 }
 
 test('an SSH server whose regular reading times out while a second window opens is not asked again, and that is no old news', async t => {
-  const { page, far, here, open, runs } = await behind(t, { timings: { ...LATE, memoryMs: 100 }, limits: { ...LIMITS, sshMs: short(800) }, presentLimit: 60_000 })
+  const { page, worker, far, here, open, runs } = await behind(t, { timings: { ...LATE, memoryMs: 100 }, limits: { ...LIMITS, sshMs: short(800) }, presentLimit: 60_000 })
   far.behavior['/api/ps'] = SILENT
   const count = paths(far, '/api/ps')
   await soon(() => paths(far, '/api/ps') > count)
   open(undefined, undefined, 60_000)
   assert.equal((await reached(page, here, 'not-answering')).stale, false)
   await wait(300)
-  assert.deepEqual([(await page.server(() => true, here.serverId)).state, runs().length], ['not-answering', 1])
+  assert.deepEqual([(await page.server(() => true, here.serverId)).state, runs().length, worker.state.rests(here.serverId, here.dest)], ['not-answering', 1, true])
 })
 
 test('a connection that was being prepared when the panel closed carries no request', async t => {
@@ -846,6 +847,18 @@ test('a question that met the closing connection is asked again, and an answer t
   assert.equal((await early.page.server(() => true, early.here.serverId)).state, 'not-connected')
 })
 
+each('a question that met a connection which Ollama reset is asked again', async (t, client) => {
+  const { page, far, here, ask } = await behind(t, { client, timings: LATE, presentLimit: 60_000 })
+  far.behavior['/api/ps'] = { reset: true, once: true }
+  far.loaded.push({ ...model('one'), size_vram: 5, context_length: 4096 }) // so that the second answer shows
+  const { requests: { length }, stats: { connections } } = far
+  await ask('refresh')
+  const since = far.requests.slice(length).map(({ method, path }) => `${method} ${path}`)
+  // Nothing but the refresh asks here, so the second question for the memory is the first one again, and there is no third.
+  assert.deepEqual([since.slice(0, 2), since.filter(asked => asked.endsWith('/api/ps')).length, far.stats.connections - connections], [['GET /api/ps', 'GET /api/ps'], 2, 1])
+  assert.deepEqual([(await page.server(() => true, here.serverId)).state, (await heads(page)).memory.stale, (await page.list('memory')).map(({ name }) => name)], ['running', false, ['one']])
+})
+
 // When it connects
 
 test('the panel in another window brings a lost connection back', async t => {
@@ -1071,7 +1084,7 @@ test('a slow connection has more time than an address, and a silent Ollama behin
   const { far, here, page, alive } = await behind(t, { hosts: { 'gpu-box': { slow: 200 } }, limits: { ...limits, sshMs: 15_000 } })
   assert.equal(far.stats.connections, 1)
   page.close()
-  const mute = await behind(t, { far: { behavior: { '*': SILENT } }, limits: { ...limits, sshMs: WINDOWS ? 10_000 : 3000 }, state: 'not-answering' }) // a program needs seconds to start on a busy Windows
+  const mute = await behind(t, { far: { behavior: { '*': SILENT } }, limits: { ...limits, sshMs: short(2000) }, state: 'not-answering' })
   assert.equal(mute.server.reason, 'The server did not answer in time.')
   await soon(() => !mute.alive().length)
   await wait(LOOKS)
