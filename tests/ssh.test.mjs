@@ -511,14 +511,24 @@ test('a connection that was being prepared when the panel closed carries no requ
 })
 
 test('no process starts for a panel that was just closed', async t => {
-  const { page, runs, alive } = await behind(t, { far: { models: [model('one')] }, idleMs: 100, timings: { ...FAST, hereMs: 60_000, memoryMs: 300 } })
-  const { length } = runs()
-  await soon(() => runs().length > length + 1) // each reading needs a new one
-  await soon(() => !alive().length)
+  const idleMs = 100
+  assert.ok(FAST.checkMs > 2 * idleMs)
+  const { page, far, all, alive } = await behind(t, { far: { models: [model('one')] }, idleMs, timings: { ...FAST, hereMs: 60_000, memoryMs: 60_000 } })
+  // A round of reading that took longer than a pause is followed by a whole pause. In it the connection idles out, and then
+  // the panel closes, at a set time before the next round is due. It must not close while a round prepares a connection,
+  // because that one may still start its process, and nothing outside the worker tells when one does.
+  const held = Promise.withResolvers()
+  const asked = paths(far, '/api/tags')
+  far.behavior['/api/tags'] = { until: held.promise, once: true } // the last request of a round
+  await soon(() => paths(far, '/api/tags') > asked)
+  await wait(FAST.checkMs + 100)
+  held.resolve()
+  await wait(2 * idleMs)
   page.close()
-  const now = runs().length
+  const now = all().length
   await wait(1000)
-  assert.equal(runs().length, now)
+  assert.equal(all().length, now) // not even a question for the configuration, with which a connection begins
+  await soon(() => !alive().length)
 })
 
 test('a lost connection for reading leaves the operations alone, and only a person brings it back', async t => {
