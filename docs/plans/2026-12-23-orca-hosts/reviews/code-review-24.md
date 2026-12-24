@@ -50,3 +50,29 @@ Tally: Codex 4 fixed, 1 rejected; Antigravity no findings. The tests did not cha
 ## Approval
 
 Codex (`gpt-6.3-astra`, effort high), delegated by the owner, read the frozen copy with the measurements and the output of every review: "Approved: commit, push the branch test/ssh-follow-ups and open a pull request against fix/ssh-tests-under-load". A merge was not asked for; it is the owner's.
+
+## Round 32, after the merges: the records of pull requests 5 to 7
+
+This review ran before rounds 29 to 31, which are in code-review-29.md, and was first called round 29, too. It has the next free number here.
+
+The change: four lines of `progress.md` and three rows of `docs/verification.md`, records only. Reviewed by Codex (`gpt-6.3-astra`, effort high) and Antigravity (`gemini-4-neon-high`) on one frozen copy, each processed separately. Writers: claude. Record of each: cross-vendor review.
+
+| Reviewer | Finding | Severity | Outcome | Evidence or change |
+|---|---|---|---|---|
+| Codex 1 | The row for Windows names commit 47d362e for the longer SSH limits, and no record says so | low | Fixed | The commit is the right one by the repository's history, which the reviewers did not have. The row names pull request 6 and its merge commit now, as the other records do. |
+| Codex 2 | "It passed on that machine" says that two macOS runs had the same machine | low | Fixed | True: only the kind of machine is known. The line says "in GitHub's macOS run of b0e2748" now. |
+| Antigravity 1 | The same as Codex 1 | low | Fixed | With Codex 1. |
+
+Tally: Codex 2 fixed; Antigravity 1 fixed.
+
+## Round 33: the records brought in line with pull request 9
+
+The change: lines of `progress.md`, the heading and note of round 32 above, and three rows of `docs/verification.md`, records only. Reviewed by Codex (`gpt-6.3-astra`, effort high) and Antigravity (`gemini-4-neon-high`) on one frozen copy, each processed separately. Writers: claude. Record of each: cross-vendor review.
+
+| Reviewer | Finding | Severity | Outcome | Evidence or change |
+|---|---|---|---|---|
+| Codex 1 | The log says "the cause was found" for GitHub's failure of 49ffeab, which was reproduced on the Mac only | low | Fixed | True, by code-review-29.md, lines 7 to 11. The line says that a cause was found and reproduced on the Mac, that GitHub's run had shown the same error, and that what the browser did in it was not recorded. |
+| Antigravity 1 | "So did the run of ec3a198" gives that run the versions of macOS, Node and OpenSSH of another run | low | Fixed | True: the supplied evidence does not establish those versions. The sentence stands alone now and names only what is known. |
+| Antigravity 2 | The same as Codex 1 | low | Fixed | With Codex 1. |
+
+Tally: Codex 1 fixed; Antigravity 2 fixed.
