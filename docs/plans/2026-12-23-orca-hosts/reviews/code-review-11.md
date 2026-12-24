@@ -43,6 +43,7 @@ There were six versions before this one, and the review rounds below are why. Al
 
 - Under CPU load from ten busy processes the old test did not fail in 30 runs, and neither did the first version. Why was not measured. Likely a reading then takes longer than the pause, so that the two moments no longer fall together; against that stands one of the two failures on the Mac, which came while two virtual machines ran their suites on it. So runs under load say whether the changed test fails on a product that is right, not whether the old race is gone.
 - This version under that load, on a Mac with 12 cores that had other work as well (load average 109 at the end): alone, 0 failures in 30 runs. The whole file, `tests/ssh.test.mjs`, 20 times: 17 runs passed. In two runs one test failed, "an SSH server whose regular reading times out while a second window opens is not asked again, and that is no old news". In one run at least five failed, all of them tests about a reading that times out; the script kept the first five lines of that run, so it is not known whether more failed, nor whether this test was among them. Every failure that was kept is a test that stands before this one in the file, and so ran before it, and each ran for 15 s, which is how long the tests wait for something. These failures were not looked into, and the file was not run under load on `main` to compare.
+- Added on 2026-12-24, after pull request 4 was merged (49ffeab), about a run that ended before the merge; the test and the lines above are as they were. The whole file was run again under the same kind of load: the file as the branch of pull request 4 had it and the file as `main` had it before the merge, in turns, 20 times each, with every failing test kept. The ten load processes ended during run 18 of the branch's file, so the first 17 runs of each side were wholly under load: 12 of those 17 did not pass with the branch's file, 13 of 17 with the file of `main`. Run 18 of the branch's file did not pass; the five runs after it passed (two of the branch's file, three of the other). This test failed in none of the 40 runs, in its old form in the file of `main` and in this version in the branch's, and each run that did not pass counted 76 tests. The 87 failures are in twelve other tests, eight of them with the branch's file, eleven with the file of `main`, seven on both sides; 85 were waits of 15 s that ended in vain, 72 of them for a server to become running. So the file does not pass 20 times in a row under load, which the brief of this task had set as a measure, and it did not before this change either. Why those tests fail under load was not looked into. The run of 17 of 20 above kept only part of its output and says nothing against this one.
 - `npm test` on the idle Mac, once: exit 0, 656 tests, 655 passed, 1 skipped, none failed.
 
 ## Round 11, review 1: Codex
@@ -172,3 +173,22 @@ Codex (`gpt-6.3-astra`, effort high), delegated by the owner, read the frozen co
 
 - First answer: "Not approved: commit, push and pull request, because `code-review-11.md:154` attributes all five failures to the held-request wait when only one failure’s output was inspected, and lines 11 and 17 report +126 ms as the process start when it was the log immediately before `spawn`." Those three sentences were changed, and nothing else.
 - Second answer: "Approved: commit, push the branch fix/ssh-closed-panel-test and open a pull request against main". The merge was not asked for; it is the owner's.
+
+## Round 17, after the merge: the line about the load run, and two other records
+
+What was reviewed: the line added to "The fix" above about the load run of the night to 2026-12-24, one clause in `docs/verification.md`, and three lines appended to the log in `progress.md`. Records only; no code and no test.
+
+Review 1. Review: code review, round 17. Writers: claude. Reviewer vendor: codex (`gpt-6.3-astra`, effort high). Record: cross-vendor review. Verdict: needs attention, 1 finding (low); "The load-run counts match the supplied output".
+
+| # | Finding | Severity | Outcome | Evidence or change |
+|---|---|---|---|---|
+| 1 | The added line says it was added before pull request 4 was merged; the merged file does not hold it | low | Fixed | True: the run ended before the merge, the line was written after it. The line says so now. |
+
+Review 2. Review: code review, round 17, the same frozen copy. Writers: claude. Reviewer vendor: antigravity (`gemini-4-neon-high`). Record: cross-vendor review. Verdict: needs attention, 2 findings (1 medium, 1 low).
+
+| # | Finding | Severity | Outcome | Evidence or change |
+|---|---|---|---|---|
+| 1 | The same sentence as Codex's finding; and "this branch" and "here" against `main` no longer fit once `main` holds the merged test | medium | Fixed | True. The line names the file as the branch of pull request 4 had it and the file as `main` had it before the merge. |
+| 2 | "The owner's measure", with a quote, is on record nowhere in the repository | low | Fixed | Searched `docs/` and `README.md`: the words stand in no record. The measure comes from the brief of this task, which the owner started; the line says that, without a quote and without giving it to the owner as a word of theirs. |
+
+Tally of round 17: Codex 1 fixed; Antigravity 2 fixed.
