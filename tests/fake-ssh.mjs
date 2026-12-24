@@ -25,7 +25,8 @@ export const says = (kind, host, jump) => [...TEXTS[kind], ...jump ? [THROUGH_JU
 
 // `settings.hosts[name]` holds what `-G` prints for that host (`config`), what no option can change
 // (`fixed`), how long that takes (`slow`), and with which text a connection is refused (`refuse`, and by
-// the jump host with `there`, `after` some time). With `helper` it starts a process, as `ssh` does for a jump host,
+// the jump host with `there`, `after` some time). With `helper` it starts a process, as `ssh` does for a jump host
+// (it ends after the longest time a test has, because nobody ends it when the test run itself is killed),
 // and with `mute` it never comes to the port. `pidAt` gives the process whose connection there comes from a port.
 // `settings.ports[asked]` is the port it connects to in place of `asked`. Without that, 11434 is refused: a person's own Ollama is there.
 export function fakeSsh(settings = {}) {
@@ -79,7 +80,7 @@ function play([folder, ...args]) {
   const { config, fixed, slow = 0, refuse, after = 0, there, helper, mute } = hosts[host] ?? {}
   // A process that leads its own group has no controlling terminal: only a new session gives it that here.
   const group = query || process.platform === 'win32' ? undefined : Number(execFileSync('ps', ['-o', 'pgid=', '-p', String(process.pid)], { timeout: 60_000 }))
-  const helps = helper && !query ? spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 'ignore', 'inherit'] }).pid : undefined
+  const helps = helper && !query ? spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120_000)'], { stdio: ['ignore', 'ignore', 'inherit'] }).pid : undefined
   appendFileSync(join(folder, 'log'), `${JSON.stringify({ args, query, pid: process.pid, helps, ownSession: group === process.pid, askpass: process.env.SSH_ASKPASS_REQUIRE })}\n`)
 
   if (query) {
