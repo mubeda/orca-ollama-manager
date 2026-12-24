@@ -318,6 +318,18 @@ test('a model that is gone says so, and the list is read again, also while anoth
   await box.until(async () => (await names(box.page)).length === 9)
 })
 
+test('the tests send no click to what covers a button', async t => {
+  const box = await open(t, { local: { models: [model('one')] } })
+  await box.page.evaluate(() => {
+    const cover = document.createElement('div')
+    cover.style.cssText = 'position: fixed; inset: 0; z-index: 9'
+    cover.onclick = () => { window.covered = true }
+    document.body.append(cover)
+  })
+  await assert.rejects(box.click('Pull a model'), /the click never reached button Pull a model/)
+  assert.equal(await box.page.evaluate(() => window.covered), undefined)
+})
+
 test('markup in a license is text', async t => {
   const license = '<img src=x onerror="window.ran = true"><script>window.ran = true</script>'
   const box = await open(t, { local: { models: [model('bad', { show: { license, template: license, parameters: license, capabilities: [license] } })] } })

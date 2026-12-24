@@ -74,14 +74,20 @@ export async function drive(page) {
     // A pointer acts on the window in front. Chromium on Linux and Windows draws a tab behind once a second, so the two frames below took 2 s there.
     await page.bringToFront()
     const found = await until(find, `no ${what}`)
-    // Scrolling closes a menu, so what has to be scrolled to is there before the click.
-    await found.evaluate(node => {
-      node.scrollIntoView({ block: 'nearest' })
+    // Scrolling closes a menu, so what has to be scrolled to is there before the click. Puppeteer's own click would scroll in its middle when it
+    // finds the button covered, which a model's row does in the first frame after a redraw. What is covered gets no click here, and is tried again.
+    await found.evaluate((node, block) => {
+      node.scrollIntoView({ block })
       window.hit = false
       window.addEventListener('click', ({ target }) => { window.hit = node.contains(target) }, { capture: true, once: true })
       return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+    }, tries === 5 ? 'nearest' : 'center') // at the edge the head of a dialog can lie over it
+    const at = await found.evaluate(node => {
+      const { x, y, width, height } = node.getBoundingClientRect()
+      const middle = [x + width / 2, y + height / 2]
+      return node.contains(document.elementFromPoint(...middle)) && middle
     })
-    await found.click().catch(() => {}) // it was drawn anew
+    if (at) await page.mouse.click(...at)
     if (await page.evaluate(() => window.hit)) return
     assert.ok(tries > 1, `the click never reached ${what}`)
     await press(find, what, tries - 1)
