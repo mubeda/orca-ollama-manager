@@ -2,7 +2,7 @@
 // answers: { silent }, { endless }, { redirect }, { status, body }, { text }, { delay }, { until: a promise }.
 // `behavior.pull` is the script of a pull, or gives it for a model: an object is a line, a string is sent as it is, a number
 // waits, as a promise does, and 'close' ends the connection. With `{ close }` it ends after the answer, with `{ drop }`
-// before one and with `{ half }` within one. `once` is for one request.
+// before one, with `{ reset }` it is reset there, and with `{ half }` it ends within one. `once` is for one request.
 import http from 'node:http'
 import https from 'node:https'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -37,6 +37,7 @@ export async function startOllama({ port: wanted = 0, version = '0.40.25', model
     if (rule.once) delete behavior[api]
     if (rule.close) response.setHeader('connection', 'close')
     if (rule.drop) return request.socket.destroy()
+    if (rule.reset) return request.socket.resetAndDestroy()
     if (rule.half) return response.writeHead(200, { 'content-length': 100 }).write('{', () => request.socket.destroy())
     if (rule.silent) return
     if (rule.endless) {

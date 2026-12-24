@@ -846,6 +846,18 @@ test('a question that met the closing connection is asked again, and an answer t
   assert.equal((await early.page.server(() => true, early.here.serverId)).state, 'not-connected')
 })
 
+each('a question that met a connection which Ollama reset is asked again', async (t, client) => {
+  const { page, far, here, ask } = await behind(t, { client, timings: LATE, presentLimit: 60_000 })
+  far.behavior['/api/ps'] = { reset: true, once: true }
+  far.loaded.push({ ...model('one'), size_vram: 5, context_length: 4096 }) // so that the second answer shows
+  const { requests: { length }, stats: { connections } } = far
+  await ask('refresh')
+  const since = far.requests.slice(length).map(({ method, path }) => `${method} ${path}`)
+  // Nothing but the refresh asks here, so the second question for the memory is the first one again, and there is no third.
+  assert.deepEqual([since.slice(0, 2), since.filter(asked => asked.endsWith('/api/ps')).length, far.stats.connections - connections], [['GET /api/ps', 'GET /api/ps'], 2, 1])
+  assert.deepEqual([(await page.server(() => true, here.serverId)).state, (await heads(page)).memory.stale, (await page.list('memory')).map(({ name }) => name)], ['running', false, ['one']])
+})
+
 // When it connects
 
 test('the panel in another window brings a lost connection back', async t => {
