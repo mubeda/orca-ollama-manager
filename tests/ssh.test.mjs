@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, fork } from 'node:child_process'
+import { subscribe } from 'node:diagnostics_channel'
 import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
@@ -56,11 +57,15 @@ function listening(pids) {
 
 // The client: the stand-in, or the real one with an sshd of the test, where the host is behind a jump host.
 
+// Every process of this file, the moment it is started. What the stand-in writes into its log comes later, on a busy machine much later.
+const started = []
+subscribe('child_process', ({ process }) => started.push(process))
+
 function standIn({ hosts }) {
   const ssh = fakeSsh({ hosts: { 'gpu-box': { helper: true }, ...hosts } })
   const runs = () => ssh.runs().filter(({ query }) => !query)
   return {
-    ssh: { program: ssh.program, home: ssh.folder }, all: ssh.runs, runs, set: ssh.set, remove: ssh.remove, pidAt: ssh.pidAt,
+    ssh: { program: ssh.program, home: ssh.folder }, all: ssh.runs, runs, starts: () => started.filter(({ spawnfile }) => spawnfile === ssh.program).map(({ spawnargs }) => spawnargs.includes('-G') ? '-G' : '-W'), set: ssh.set, remove: ssh.remove, pidAt: ssh.pidAt,
     alive: () => runs().flatMap(({ pid, helps }) => [pid, helps]).filter(pid => pid && lives(pid))
   }
 }
@@ -454,7 +459,7 @@ test('the reading after an unload that times out beside a pull leaves the SSH se
 })
 
 test('a second window that opens while an SSH server is asked uses its connection, and one that times out is not asked again', async t => {
-  const { page, worker, far, here, open, runs, ask } = await behind(t, { timings: LATE, limits: { ...LIMITS, sshMs: short(800) }, presentLimit: 60_000 })
+  const { page, worker, far, here, open, starts, ask } = await behind(t, { timings: LATE, limits: { ...LIMITS, sshMs: short(800) }, presentLimit: 60_000 })
   const held = Promise.withResolvers()
   const asked = () => far.requests.filter(({ path }) => path === '/api/version').length
   const refresh = async rule => {
@@ -462,20 +467,20 @@ test('a second window that opens while an SSH server is asked uses its connectio
     far.behavior['/api/version'] = rule
     const done = ask('refresh')
     await soon(() => asked() > before)
+    const pages = worker.state.pages()
     open(undefined, undefined, 60_000)
-    return done
+    await soon(() => worker.state.pages() > pages) // the worker knows the window while the question has no answer
+    return { done }
   }
-  const first = refresh({ until: held.promise, once: true })
-  await wait(100)
+  const { done } = await refresh({ until: held.promise, once: true })
   held.resolve()
-  await first
+  await done
   await soon(async () => !(await reached(page, here, 'running')).stale)
-  await refresh({ silent: true })
+  await (await refresh({ silent: true })).done
   assert.equal((await reached(page, here, 'not-answering')).stale, false)
   const count = far.requests.length
   await wait(300)
-  // That it rests tells at once. A process that should not start can take longer than this wait on a busy machine.
-  assert.deepEqual([(await reached(page, here, 'not-answering')).state, far.requests.length, runs().length, worker.state.rests(here.serverId, here.dest)], ['not-answering', count, 1, true])
+  assert.deepEqual([(await reached(page, here, 'not-answering')).state, far.requests.length, starts(), worker.state.rests(here.serverId, here.dest)], ['not-answering', count, ['-G', '-G', '-W'], true])
 })
 
 for (const path of ['/api/tags', '/api/ps']) for (const late of [false, true]) {
@@ -487,14 +492,14 @@ for (const path of ['/api/tags', '/api/ps']) for (const late of [false, true]) {
 }
 
 test('an SSH server whose regular reading times out while a second window opens is not asked again, and that is no old news', async t => {
-  const { page, worker, far, here, open, runs } = await behind(t, { timings: { ...LATE, memoryMs: 100 }, limits: { ...LIMITS, sshMs: short(800) }, presentLimit: 60_000 })
+  const { page, worker, far, here, open, starts } = await behind(t, { timings: { ...LATE, memoryMs: 100 }, limits: { ...LIMITS, sshMs: short(800) }, presentLimit: 60_000 })
   far.behavior['/api/ps'] = SILENT
   const count = paths(far, '/api/ps')
   await soon(() => paths(far, '/api/ps') > count)
   open(undefined, undefined, 60_000)
   assert.equal((await reached(page, here, 'not-answering')).stale, false)
   await wait(300)
-  assert.deepEqual([(await page.server(() => true, here.serverId)).state, runs().length, worker.state.rests(here.serverId, here.dest)], ['not-answering', 1, true])
+  assert.deepEqual([(await page.server(() => true, here.serverId)).state, starts(), worker.state.rests(here.serverId, here.dest)], ['not-answering', ['-G', '-G', '-W'], true])
 })
 
 test('a connection that was being prepared when the panel closed carries no request', async t => {
@@ -847,9 +852,9 @@ test('a question that met the closing connection is asked again, and an answer t
   assert.equal((await early.page.server(() => true, early.here.serverId)).state, 'not-connected')
 })
 
-each('a question that met a connection which Ollama reset is asked again', async (t, client) => {
+for (const how of ['reset', 'drop']) each(`a question that met a connection which Ollama ${how === 'reset' ? 'reset' : 'closed'} is asked again`, async (t, client) => {
   const { page, far, here, ask } = await behind(t, { client, timings: LATE, presentLimit: 60_000 })
-  far.behavior['/api/ps'] = { reset: true, once: true }
+  far.behavior['/api/ps'] = { [how]: true, once: true }
   far.loaded.push({ ...model('one'), size_vram: 5, context_length: 4096 }) // so that the second answer shows
   const { requests: { length }, stats: { connections } } = far
   await ask('refresh')
