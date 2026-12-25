@@ -59,6 +59,7 @@ function serverRow(server) {
   const { id, name, state, version, installed, loaded, stale, checkedAt } = server
   const facts = state === 'running' ? [version, installed !== null && TEXT.models(installed), loaded !== null && TEXT.loaded(loaded)] : []
   if (stale && checkedAt) facts.push(TEXT.asOf(time(checkedAt)))
+  if (server.answering) facts.unshift(TEXT.chat.answering)
   const chosen = id === app.state.selected
   const labels = () => {
     const now = latest(server)
@@ -129,6 +130,7 @@ function serverProblem(server) {
   } else if (next === 'token') actions.push(button(TEXT.enterToken, () => openServerForm(server, 'token'), { icon: 'key', tone: 'primary', 'data-key': 'token' }))
   else if (['address', 'certificate'].includes(next) && !isLocal(server)) actions.push(button(TEXT.editServer, () => openServerForm(server), { icon: 'edit', 'data-key': 'edit' }))
   if (!connects && !starting && next !== 'connect') actions.push(button(TEXT.tryAgain, () => refresh(server), { icon: 'refresh', busy: refreshing, 'data-key': 'again' }))
+  if (!chatting()) actions.push(chatButton(server))
   return emptyState({
     icon: { 'sign-in': 'key', 'not-running': 'power', 'not-installed': 'power' }[state] ?? 'plug', tone: TONES[state],
     title: `${name}: ${stateOf(server)}`, actions,
@@ -140,20 +142,30 @@ function serverContent() {
   const server = selectedServer()
   if (!server) return skeleton(3, app.items('servers') && TEXT.loading) // without the list, that one says it
   return el('section', { class: 'section', tabindex: '-1', 'data-key': `content ${server.id} ${server.dest}`, 'aria-label': server.name },
-    server.state === 'not-checked' && !connecting(server) ? skeleton(3, TEXT.checking(server.name))
+    server.state === 'not-checked' && !connecting(server) ? [skeleton(3, TEXT.checking(server.name)), chatButton(server)]
       : server.state === 'running' ? [server.note && notice(server.note), runningContent(server)] : [serverProblem(server), app.items('memory') && app.head('memory').total > 0 && memorySection()])
 }
 
+const hasChat = server => Boolean(app.items('servers')?.find(({ id }) => id === server?.id)?.chatted)
+
 function confirmRemove(server) {
   let busy = false
+  let chat // whether the question says that it ends the chat
+  const message = document.createTextNode('')
+  const holds = () => {
+    if (busy || chat === hasChat(server)) return
+    chat = hasChat(server)
+    message.data = [TEXT.removeBody, chat && TEXT.chat.endedByRemoval].filter(Boolean).join(' ')
+  }
+  holds()
   const dialog = openDialog({
-    title: TEXT.removeTitle(server.name), message: TEXT.removeBody,
+    title: TEXT.removeTitle(server.name), message, holds,
     actions: [
       button(TEXT.cancel, () => dialog.close()),
       button(TEXT.removeServer, async () => {
         if (busy) return
         busy = true
-        const answer = await act('server.remove', at(server))
+        const answer = await act('server.remove', { ...at(server), chat })
         dialog.close()
         toast(answer.ok ? TEXT.removed(server.name) : answer.error.message, answer.ok ? 'good' : 'bad')
       }, { icon: 'trash', tone: 'danger' })
@@ -183,6 +195,7 @@ function openServerForm(server, focus, offer) {
   let result // of Test connection
   let busy // 'test' or 'save'
   let attempt = 0
+  let chat // whether the form says that it can end the chat
 
   const field = name => form.querySelector(`[name="${name}"]`)
 
@@ -270,6 +283,7 @@ function openServerForm(server, focus, offer) {
     input('port', texts.port, texts.portHint, { value: server?.port ?? 11434, inputmode: 'numeric' }),
     input('name', texts.name, texts.nameHint, { value: server?.name }),
     tokenPart(),
+    server && el('p', { class: 'hint warn', 'data-key': 'chat', role: 'status' }, (chat = hasChat(server)) && TEXT.chat.endedByForm),
     el('div', { class: 'result', role: 'status' }, result && el('p', { class: result.ok ? 'good' : 'bad' }, icon(result.ok ? 'check' : 'alert'), el('span', {}, result.text)),
       result?.command && commandLine(result.command)),
     el('footer', { class: 'form-foot' },
@@ -304,7 +318,7 @@ function openServerForm(server, focus, offer) {
     if (busy) return
     const typed = field('token')?.value
     const form = {
-      id: server?.id ?? null, dest: server?.dest ?? null,
+      id: server?.id ?? null, dest: server?.dest ?? null, ...chat && { chat },
       input: { kind, name: field('name').value, ...kind === 'ssh' ? { host: field('host').value, port: field('port').value } : { address: field('address').value } },
       ...kind === 'address' && { ...token === 'removed' && { token: null }, ...token === 'field' && (typed || server?.hasToken) && { token: typed } }
     }
@@ -361,7 +375,7 @@ function openServerForm(server, focus, offer) {
   suggest()
   morph(form, draw())
   const dialog = openDialog({
-    title: server ? TEXT.editServer : TEXT.addServer, body: form,
+    title: server ? TEXT.editServer : TEXT.addServer, body: form, holds() { if (server && chat !== hasChat(server)) redraw() },
     again: offer && (() => [...document.querySelectorAll('#app .offer')].find(row => row.dataset.key === offerKey(offer.name))?.querySelector('button'))
   })
   if (focus === 'token') form.querySelector('[data-key="token"] input, [data-key="saved"] button').focus()

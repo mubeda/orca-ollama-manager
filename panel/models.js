@@ -95,14 +95,14 @@ function modelSection(server) {
   if (failed) {
     return emptyState({
       icon: 'alert', tone: 'bad', title: TEXT.modelsFailed, text: head.note,
-      actions: button(TEXT.tryAgain, () => refresh(server), { icon: 'refresh', busy: refreshing })
+      actions: [button(TEXT.tryAgain, () => refresh(server), { icon: 'refresh', busy: refreshing }), chatButton(server)]
     })
   }
-  if (!items || head.readAt === null) return skeleton(3, TEXT.loading)
-  if (!head.total) return [listNote(head), emptyState({ icon: 'box', title: TEXT.noModels, text: TEXT.noModelsText(server.name), actions: pull() })]
+  if (!items || head.readAt === null) return [skeleton(3, TEXT.loading), chatButton(server)]
+  if (!head.total) return [listNote(head), emptyState({ icon: 'box', title: TEXT.noModels, text: TEXT.noModelsText(server.name), actions: [pull(), chatButton(server)] })]
   return [
     sectionHead(TEXT.modelsTitle, head.total, el('span', { class: 'total' }, head.size !== null && bytes(head.size)),
-      button(TEXT.pullForm.start, () => openPull(), { icon: 'download', tone: 'small', 'aria-label': TEXT.pull })),
+      button(TEXT.pullForm.start, () => openPull(), { icon: 'download', tone: 'small', 'aria-label': TEXT.pull }), chatButton(server)),
     listNote(head),
     items.length > 0 && el('div', { class: 'tools', 'data-key': 'tools' },
       el('label', { class: 'search' }, icon('search'),

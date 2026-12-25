@@ -54,7 +54,7 @@ body {
   margin: 0; background: var(--bg); color: var(--text);
   font: 12.5px/1.45 var(--orca-font-sans, system-ui), system-ui, sans-serif; -webkit-font-smoothing: antialiased;
 }
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 h1, h2, h3, p, ul { margin: 0; padding: 0; }
 ul { list-style: none; }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
@@ -152,7 +152,8 @@ button.model-main { cursor: pointer; touch-action: manipulation; }
 .operation-head { display: flex; align-items: flex-start; gap: 6px; }
 .operation-head .model-name { flex: 1; min-width: 0; padding-top: 3px; }
 .section-head > .button:last-child { margin-left: auto; }
-.total + .button:last-child { margin-left: 0; }
+.total ~ .button:last-child { margin-left: 0; }
+@media (max-width: 319px) { .section-head > .button > .icon { display: none; } }
 .mark { padding-top: 4px; color: var(--quiet); }
 .mark.good { color: var(--good); }
 .mark.warn { color: var(--warn); }
@@ -211,6 +212,53 @@ main > .skeleton { padding: 12px; }
 .skeleton i:last-child { width: 100%; }
 @keyframes appear { from { opacity: 0; } }
 @keyframes breathe { to { opacity: .45; } }
+
+/* Chat */
+.chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.chat-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 12px 8px 6px; border-bottom: 1px solid var(--line); }
+.chat-head h1 { flex: 1; min-width: 0; margin: 0; overflow: hidden; font-size: 13.5px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.chat-head .button[aria-disabled='true'] { cursor: default; opacity: .55; }
+.chat-model { flex: 1 0 100%; order: 1; padding-left: 6px; }
+.chat-model .icon { left: 14px; }
+.chat-model select { text-overflow: ellipsis; }
+.talk { flex: 1; min-height: 0; padding: 12px; overflow: hidden auto; }
+.talk:focus-visible { outline-offset: -2px; }
+.turn { display: grid; gap: 10px; }
+.turn + .turn { margin-top: 16px; }
+.turn > * { min-width: 0; }
+.said { justify-self: end; max-width: 88%; padding: 7px 11px; border: 1px solid var(--line); border-radius: 12px 12px 3px 12px; background: var(--high); }
+.said p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.answer { display: grid; gap: 6px; }
+.answer > * { min-width: 0; }
+.answer > h3 { font-size: 11.5px; font-weight: 600; color: var(--quiet); overflow-wrap: anywhere; }
+.answer-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+/* With kerning the system font of a Mac takes seconds for a word of 250,000 letters. */
+:is(.text, .said p, .chat-field textarea) { font-kerning: none; }
+.text { display: grid; gap: 8px; overflow-wrap: anywhere; }
+.text * { min-width: 0; }
+.text :is(h3, h4, h5, h6) { margin: 4px 0 0; font-size: 13px; font-weight: 650; }
+.text h3 { font-size: 14px; }
+.text :is(ul, ol) { display: grid; gap: 3px; margin: 0; padding-left: 20px; }
+.text ul { list-style: disc; }
+.text li > :is(ul, ol, p, .code, blockquote) { margin-top: 4px; }
+.text blockquote { display: grid; gap: 6px; margin: 0; padding-left: 10px; border-left: 3px solid var(--edge); color: var(--quiet); }
+.text hr { width: 100%; margin: 2px 0; border: 0; border-top: 1px solid var(--line); }
+.text a { color: var(--blue); }
+.text :not(pre) > code { padding: 1px 4px; border-radius: 4px; background: var(--high); font: 11.5px/1.4 var(--mono); }
+.code { border: 1px solid var(--line); border-radius: var(--small); background: var(--raised); }
+.code-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 4px 3px 10px; border-bottom: 1px solid var(--line); color: var(--quiet); font-size: 11.5px; }
+.code pre { max-height: none; border: 0; background: none; white-space: pre; overflow-wrap: normal; }
+.chat-form { display: grid; gap: 6px; padding: 8px 12px 12px; border-top: 1px solid var(--line); }
+.chat-notes { display: grid; gap: 6px; max-height: 30vh; overflow-y: auto; }
+.chat-field { display: flex; align-items: flex-end; gap: 6px; }
+.chat-field textarea {
+  flex: 1; min-width: 0; min-height: 32px; max-height: 33vh; padding: 6px 9px; resize: none; field-sizing: content;
+  border: 1px solid var(--edge); border-radius: var(--small); background: var(--raised);
+}
+.chat-field textarea:focus-visible { outline-offset: -1px; }
+.chat-field textarea::placeholder { color: var(--quiet); opacity: 1; }
+.chat-field .button { min-height: 32px; }
+@media (min-width: 420px) { .chat-model { flex: 0 1 40%; order: 0; padding: 0; } .chat-model .icon { left: 8px; } }
 
 /* Dialogs, side sheets, menus, messages */
 dialog { padding: 0; border: 1px solid var(--line); background: var(--bg); color: var(--text); box-shadow: var(--shadow); }
@@ -377,6 +425,23 @@ const TEXT = {
     test: 'Test connection', testing: 'Testing…', save: 'Save server', saving: 'Saving…',
     works: version => `Connected. Ollama ${version} answers.`
   },
+  chat: {
+    open: 'Chat', title: name => `Chat with ${name}`, back: 'Back to the lists', new: 'New chat', model: 'Model', choose: 'Choose a model', early: 'The conversation is still being read. Try again in a moment.',
+    conversation: 'Conversation', message: 'Message', you: 'You', send: 'Send', stop: 'Stop', stopping: 'Stopping…', again: 'Regenerate', code: 'Code',
+    empty: 'Nothing was written yet. The conversation is kept only as long as the plugin runs.',
+    sending: 'Sending…', thinking: 'Thinking…', loading: 'The model has not answered yet. One that is not in memory is loaded first.',
+    nothing: 'The model gave no answer.', begins: model => `${model} answers.`,
+    ends: { complete: 'The answer is complete.', stopped: 'Stopped', failed: 'The answer failed.' }, ended: 'The answer ended.', discarded: 'The chat was discarded.',
+    tokens: count => `${number(count)} ${count === 1 ? 'token' : 'tokens'}`, perSecond: value => `${fixed(value)} tokens/s`, seconds: value => `${fixed(value)} s`,
+    unencrypted: 'Messages to this server are not encrypted.', remote: 'Messages to this model leave the server, with the conversation so far.',
+    noModel: 'This server has no model that can chat.', gone: model => `${model} is no longer in the list. Choose another model.`, mute: model => `${model} cannot chat. Choose another model.`,
+    away: name => `${name} is not running, so nothing was sent.`, tooLong: 'This is too long to be sent. Shorten it.', busy: 'Orca takes no more messages at the moment. Try again.',
+    restarted: 'The chat ended, because the plugin was started again.', notTaken: 'The plugin did not take this message, so it was not sent.',
+    unsure: 'The plugin was started again, so it cannot say whether this message was sent.',
+    newTitle: 'Start a new chat?', newBody: name => `The conversation with ${name} is discarded, and an answer that is being written ends.`, discarding: 'The conversation is being discarded…',
+    notCopied: 'The answer could not be copied.', answering: 'Answering', answer: model => `the answer of ${model}`,
+    endedByForm: 'Another address, SSH host, port or token ends the chat with this server.', endedByRemoval: 'The chat with it ends, too.'
+  },
   saved: name => `${name} is saved.`,
   removed: name => `${name} is removed.`,
   removeTitle: name => `Remove ${name}?`,
@@ -384,6 +449,7 @@ const TEXT = {
 }
 
 const number = value => value.toLocaleString()
+const fixed = value => value.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 
 function time(ms) {
   const date = new Date(ms)
@@ -393,14 +459,15 @@ function time(ms) {
 
 // Elements. Text only ever becomes a text node, so nothing a server sends is read as markup.
 
-const HANDLERS = ['onclick', 'oninput', 'onchange', 'onsubmit', 'onkeydown', 'onpaste']
+const HANDLERS = ['onclick', 'oninput', 'onchange', 'onsubmit', 'onkeydown', 'onpaste', 'onscroll', 'onbeforeinput']
 
 function fill(node, props, children) {
   for (const [name, value] of Object.entries(props ?? {})) {
     if (HANDLERS.includes(name)) node[name] = value
     else if (value !== undefined && value !== null && value !== false) node.setAttribute(name, value === true ? '' : value)
   }
-  node.append(...children.flat(Infinity).filter(child => child !== undefined && child !== null && child !== false))
+  // One by one: an answer can have more parts than a call takes arguments.
+  for (const child of children.flat(Infinity)) if (child !== undefined && child !== null && child !== false) node.append(child)
   return node
 }
 const el = (tag, props, ...children) => fill(document.createElement(tag), props, children)
@@ -425,7 +492,10 @@ const ICONS = {
   memory: ['M7 7h10v10H7z', 'M10 3v4', 'M14 3v4', 'M10 17v4', 'M14 17v4', 'M3 10h4', 'M3 14h4', 'M17 10h4', 'M17 14h4'],
   copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'],
   power: ['M12 3v9', 'M6.500 7a8 8 0 1 0 11 0'],
-  stop: ['M7 7h10v10H7z']
+  stop: ['M7 7h10v10H7z'],
+  chat: ['M4 5h16v11H11l-5 4v-4H4z'],
+  back: ['M19 12H5', 'm11 6-6 6 6 6'],
+  send: ['M12 19V5', 'm6 11 6-6 6 6']
 }
 
 function icon(name) {
@@ -442,28 +512,51 @@ function icon(name) {
 const button = (label, onclick, { icon: name, tone = '', busy, ...props } = {}) =>
   el('button', { type: 'button', class: `button ${tone}`, 'aria-disabled': busy ? 'true' : undefined, onclick: busy ? undefined : onclick, ...props }, name && icon(name), el('span', {}, label))
 
-let copied // the command that was copied a moment ago
+let copied // what was copied a moment ago
 let copiedTimer
 
-// Orca refuses `navigator.clipboard` in a panel. What cannot be copied stays selected, to be copied by hand.
-function commandLine(command) {
-  const done = copied === command
-  return el('div', { class: 'command', 'data-key': command },
-    el('code', {}, command),
-    button(done ? TEXT.copied : TEXT.copy, event => {
-      const shown = event.currentTarget.parentElement
-      const mark = value => {
-        copied = value
-        for (const line of document.querySelectorAll('.command')) morph(line, commandLine(line.dataset.key))
+// Orca refuses `navigator.clipboard` in a panel. With `from`, which finds the element to copy, what cannot be copied stays
+// selected, to be copied by hand. `text` is copied without an element of its own. `key` names it.
+function copyButton(key, { from, text }) {
+  const look = done => [done ? 'check' : 'copy', done ? TEXT.copied : TEXT.copy]
+  const [symbol, label] = look(copied === key)
+  return button(label, ({ currentTarget }) => {
+    const mark = value => {
+      copied = value
+      for (const node of document.querySelectorAll('[data-copy]')) {
+        const [symbol, label] = look(node.dataset.copy === copied)
+        node.querySelector('.icon').replaceWith(icon(symbol))
+        node.querySelector('span').textContent = label
       }
-      getSelection().selectAllChildren(shown.querySelector('code'))
-      if (!document.execCommand('copy')) return say(TEXT.copyByHand)
-      clearTimeout(copiedTimer)
-      copiedTimer = setTimeout(mark, 2000)
-      mark(command)
-      say(TEXT.copied)
-    }, { icon: done ? 'check' : 'copy', tone: 'small' }))
+    }
+    if (!(from ? copyFrom(from(currentTarget)) : copyText(text, currentTarget))) {
+      return currentTarget.closest('.command') ? say(TEXT.copyByHand) : toast(from ? TEXT.copyByHand : TEXT.chat.notCopied, 'bad')
+    }
+    clearTimeout(copiedTimer)
+    copiedTimer = setTimeout(mark, 2000)
+    mark(key)
+    say(TEXT.copied)
+  }, { icon: symbol, tone: 'small', 'data-copy': key })
 }
+
+function copyFrom(node) {
+  getSelection().selectAllChildren(node)
+  return document.execCommand('copy')
+}
+
+function copyText(text, focused) {
+  const field = el('textarea', { class: 'unseen', readonly: true, 'aria-hidden': 'true' })
+  field.value = text
+  document.body.append(field)
+  field.select()
+  const done = document.execCommand('copy')
+  field.remove()
+  focused.focus({ preventScroll: true })
+  return done
+}
+
+const commandLine = command => el('div', { class: 'command', 'data-key': command },
+  el('code', {}, command), copyButton(command, { from: node => node.closest('.command').querySelector('code') }))
 
 const iconButton = (name, label, onclick, props) =>
   el('button', { type: 'button', class: 'icon-button', 'aria-label': label, title: label, onclick, ...props }, icon(name))
@@ -492,7 +585,7 @@ function morph(old, next) {
   let at = old.firstChild
   for (const child of [...next.childNodes]) {
     let same = known.get(key(child))
-    if (!key(child) && at && !key(at) && at.nodeName === child.nodeName) same = at
+    if (!key(child) && at && !key(at) && at.nodeName === child.nodeName && at.getAttribute?.('href') === child.getAttribute?.('href')) same = at // a link stays one to its address
     if (!same) old.insertBefore(child, at)
     else {
       if (same === at) at = at.nextSibling
@@ -708,6 +801,7 @@ function asKnown(kind, list) {
 }
 
 function update(kind) {
+  if (kind === 'running' && chatting()) return // the chat view shows nothing of it
   const at = place(kind)
   const { version, count } = app.state.lists[kind]
   const has = app.lists[kind]
@@ -853,6 +947,7 @@ function serverRow(server) {
   const { id, name, state, version, installed, loaded, stale, checkedAt } = server
   const facts = state === 'running' ? [version, installed !== null && TEXT.models(installed), loaded !== null && TEXT.loaded(loaded)] : []
   if (stale && checkedAt) facts.push(TEXT.asOf(time(checkedAt)))
+  if (server.answering) facts.unshift(TEXT.chat.answering)
   const chosen = id === app.state.selected
   const labels = () => {
     const now = latest(server)
@@ -923,6 +1018,7 @@ function serverProblem(server) {
   } else if (next === 'token') actions.push(button(TEXT.enterToken, () => openServerForm(server, 'token'), { icon: 'key', tone: 'primary', 'data-key': 'token' }))
   else if (['address', 'certificate'].includes(next) && !isLocal(server)) actions.push(button(TEXT.editServer, () => openServerForm(server), { icon: 'edit', 'data-key': 'edit' }))
   if (!connects && !starting && next !== 'connect') actions.push(button(TEXT.tryAgain, () => refresh(server), { icon: 'refresh', busy: refreshing, 'data-key': 'again' }))
+  if (!chatting()) actions.push(chatButton(server))
   return emptyState({
     icon: { 'sign-in': 'key', 'not-running': 'power', 'not-installed': 'power' }[state] ?? 'plug', tone: TONES[state],
     title: `${name}: ${stateOf(server)}`, actions,
@@ -934,20 +1030,30 @@ function serverContent() {
   const server = selectedServer()
   if (!server) return skeleton(3, app.items('servers') && TEXT.loading) // without the list, that one says it
   return el('section', { class: 'section', tabindex: '-1', 'data-key': `content ${server.id} ${server.dest}`, 'aria-label': server.name },
-    server.state === 'not-checked' && !connecting(server) ? skeleton(3, TEXT.checking(server.name))
+    server.state === 'not-checked' && !connecting(server) ? [skeleton(3, TEXT.checking(server.name)), chatButton(server)]
       : server.state === 'running' ? [server.note && notice(server.note), runningContent(server)] : [serverProblem(server), app.items('memory') && app.head('memory').total > 0 && memorySection()])
 }
 
+const hasChat = server => Boolean(app.items('servers')?.find(({ id }) => id === server?.id)?.chatted)
+
 function confirmRemove(server) {
   let busy = false
+  let chat // whether the question says that it ends the chat
+  const message = document.createTextNode('')
+  const holds = () => {
+    if (busy || chat === hasChat(server)) return
+    chat = hasChat(server)
+    message.data = [TEXT.removeBody, chat && TEXT.chat.endedByRemoval].filter(Boolean).join(' ')
+  }
+  holds()
   const dialog = openDialog({
-    title: TEXT.removeTitle(server.name), message: TEXT.removeBody,
+    title: TEXT.removeTitle(server.name), message, holds,
     actions: [
       button(TEXT.cancel, () => dialog.close()),
       button(TEXT.removeServer, async () => {
         if (busy) return
         busy = true
-        const answer = await act('server.remove', at(server))
+        const answer = await act('server.remove', { ...at(server), chat })
         dialog.close()
         toast(answer.ok ? TEXT.removed(server.name) : answer.error.message, answer.ok ? 'good' : 'bad')
       }, { icon: 'trash', tone: 'danger' })
@@ -977,6 +1083,7 @@ function openServerForm(server, focus, offer) {
   let result // of Test connection
   let busy // 'test' or 'save'
   let attempt = 0
+  let chat // whether the form says that it can end the chat
 
   const field = name => form.querySelector(`[name="${name}"]`)
 
@@ -1064,6 +1171,7 @@ function openServerForm(server, focus, offer) {
     input('port', texts.port, texts.portHint, { value: server?.port ?? 11434, inputmode: 'numeric' }),
     input('name', texts.name, texts.nameHint, { value: server?.name }),
     tokenPart(),
+    server && el('p', { class: 'hint warn', 'data-key': 'chat', role: 'status' }, (chat = hasChat(server)) && TEXT.chat.endedByForm),
     el('div', { class: 'result', role: 'status' }, result && el('p', { class: result.ok ? 'good' : 'bad' }, icon(result.ok ? 'check' : 'alert'), el('span', {}, result.text)),
       result?.command && commandLine(result.command)),
     el('footer', { class: 'form-foot' },
@@ -1098,7 +1206,7 @@ function openServerForm(server, focus, offer) {
     if (busy) return
     const typed = field('token')?.value
     const form = {
-      id: server?.id ?? null, dest: server?.dest ?? null,
+      id: server?.id ?? null, dest: server?.dest ?? null, ...chat && { chat },
       input: { kind, name: field('name').value, ...kind === 'ssh' ? { host: field('host').value, port: field('port').value } : { address: field('address').value } },
       ...kind === 'address' && { ...token === 'removed' && { token: null }, ...token === 'field' && (typed || server?.hasToken) && { token: typed } }
     }
@@ -1155,7 +1263,7 @@ function openServerForm(server, focus, offer) {
   suggest()
   morph(form, draw())
   const dialog = openDialog({
-    title: server ? TEXT.editServer : TEXT.addServer, body: form,
+    title: server ? TEXT.editServer : TEXT.addServer, body: form, holds() { if (server && chat !== hasChat(server)) redraw() },
     again: offer && (() => [...document.querySelectorAll('#app .offer')].find(row => row.dataset.key === offerKey(offer.name))?.querySelector('button'))
   })
   if (focus === 'token') form.querySelector('[data-key="token"] input, [data-key="saved"] button').focus()
@@ -1259,14 +1367,14 @@ function modelSection(server) {
   if (failed) {
     return emptyState({
       icon: 'alert', tone: 'bad', title: TEXT.modelsFailed, text: head.note,
-      actions: button(TEXT.tryAgain, () => refresh(server), { icon: 'refresh', busy: refreshing })
+      actions: [button(TEXT.tryAgain, () => refresh(server), { icon: 'refresh', busy: refreshing }), chatButton(server)]
     })
   }
-  if (!items || head.readAt === null) return skeleton(3, TEXT.loading)
-  if (!head.total) return [listNote(head), emptyState({ icon: 'box', title: TEXT.noModels, text: TEXT.noModelsText(server.name), actions: pull() })]
+  if (!items || head.readAt === null) return [skeleton(3, TEXT.loading), chatButton(server)]
+  if (!head.total) return [listNote(head), emptyState({ icon: 'box', title: TEXT.noModels, text: TEXT.noModelsText(server.name), actions: [pull(), chatButton(server)] })]
   return [
     sectionHead(TEXT.modelsTitle, head.total, el('span', { class: 'total' }, head.size !== null && bytes(head.size)),
-      button(TEXT.pullForm.start, () => openPull(), { icon: 'download', tone: 'small', 'aria-label': TEXT.pull })),
+      button(TEXT.pullForm.start, () => openPull(), { icon: 'download', tone: 'small', 'aria-label': TEXT.pull }), chatButton(server)),
     listNote(head),
     items.length > 0 && el('div', { class: 'tools', 'data-key': 'tools' },
       el('label', { class: 'search' }, icon('search'),
@@ -1491,7 +1599,9 @@ function loadingOn(model) {
 
 function askDelete(model) {
   const running = runningOn(model)
+  const { answering } = selectedServer()
   if (running) toast(TEXT.deleteForm.waits(operationName(running)), 'bad')
+  else if (answering?.is === model.is) toast(TEXT.deleteForm.waits(TEXT.chat.answer(answering.model)), 'bad')
   else openDelete(model)
 }
 
@@ -1528,7 +1638,8 @@ function confirmStop() {
   const which = here().stop
   let busy = false
   const ends = () => (app.items('operations') ?? []).filter(op => op.state === 'running' && op.serverId === here()?.id)
-  const words = () => TEXT.here.stopBody(ends().map(operationName))
+  const answer = () => here()?.answering
+  const words = () => TEXT.here.stopBody([...ends().map(operationName), ...answer() ? [TEXT.chat.answer(answer().model)] : []])
   const message = document.createTextNode(words())
   const cancel = button(TEXT.cancel, () => dialog.close())
   const stop = button(TEXT.here.stop, async () => {
@@ -1536,9 +1647,9 @@ function confirmStop() {
     busy = true
     stop.setAttribute('aria-disabled', 'true')
     stop.querySelector('span').textContent = TEXT.here.stopping
-    const answer = await act('local.stop', { which, named: ends().map(({ id }) => id) })
+    const done = await act('local.stop', { which, named: [...ends(), answer()].filter(Boolean).map(({ id }) => id) })
     dialog.close()
-    toast(answer.ok ? TEXT.here.stopped : answer.error.message, answer.ok ? 'good' : 'bad')
+    toast(done.ok ? TEXT.here.stopped : done.error.message, done.ok ? 'good' : 'bad')
   }, { icon: 'stop', tone: 'danger' })
   const dialog = openDialog({
     title: TEXT.here.stopTitle, message, actions: [cancel, stop],
@@ -1552,26 +1663,731 @@ function confirmStop() {
 
 const showStopHint = ({ text, command }) => openDialog({ title: TEXT.here.howToStop, body: [el('p', {}, text), command && commandLine(command)], holds: () => Boolean(here()?.stopHint) })
 
+// The answer of a model as elements. Only what is listed here is made, and every text goes into a text node.
+// Both steps look at each character a few times at most, however many marks begin and never end.
+
+const MOST_LEVELS = 8 // of quotes and lists. What lies deeper is shown as it was written.
+const FENCE = /^( {0,3})(`{3,}(?!`)|~{3,}(?!~))([^`]*)$/s
+const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*))?$/s
+const BREAK = /^ {0,3}([-*_])\s*(?:\1\s*){2,}$/
+const QUOTE = /^ {0,3}>[ \t]?/
+const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(\s.*)?$/s
+const indent = line => line.length - line.trimStart().length
+
+// A tab is as wide as four spaces, and code keeps it. So it goes with three marks that count as white space, too.
+const markdown = text => blocks(text.replace(/\r\n?/g, '\n').replaceAll('\v', ' ').replaceAll('\t', '\t\v\v\v').split('\n'), 0)
+const cut = (line, width) => line.slice(width).replace(/^\v+/, rest => ' '.repeat(rest.length)) // what is left of a tab
+
+function blocks(lines, level) {
+  const made = []
+  let words = [] // the lines of a paragraph
+  const paragraph = () => {
+    if (words.length) made.push(el('p', {}, inner(words.join('\n'))))
+    words = []
+  }
+  const deeper = level < MOST_LEVELS
+  const begins = line => FENCE.test(line) || HEADING.test(line) || BREAK.test(line) || QUOTE.test(line)
+
+  // The items of a list that begins at `from`. Gives where it ends.
+  function list(from) {
+    const kind = line => /\d/.test(ITEM.exec(line)[2])
+    const ordered = kind(lines[from])
+    const outer = indent(lines[from])
+    const items = []
+    let at = from
+    let blank = [] // the lines without a text before this one
+    while (at < lines.length) {
+      const line = lines[at]
+      if (!line.trim()) {
+        blank.push(line)
+        at++
+        continue
+      }
+      const own = ITEM.test(line) && !BREAK.test(line) && indent(line) < outer + 2
+      if (own && indent(line) >= outer && kind(line) === ordered) {
+        const [, space, mark, rest = ''] = ITEM.exec(line)
+        items.push({ inset: space.length + mark.length + 1, lines: [cut(rest, 1)] })
+      } else if (indent(line) >= outer + 2) { // it belongs to the item, also when its mark is wider than that
+        const { inset, lines } = items.at(-1)
+        for (const one of [...blank, line]) lines.push(cut(one, Math.min(indent(one), inset)))
+      } else if (!blank.length && !own && !begins(line)) items.at(-1).lines.push(line)
+      else break
+      blank = []
+      at++
+    }
+    const start = Number.parseInt(lines[from].trimStart(), 10)
+    made.push(el(ordered ? 'ol' : 'ul', ordered && start !== 1 ? { start: String(start) } : {}, items.map(({ lines }) => {
+      const inside = blocks(lines, level + 1)
+      return el('li', {}, inside[0]?.localName === 'p' ? [[...inside[0].childNodes], inside.slice(1)] : inside)
+    })))
+    return at
+  }
+
+  for (let at = 0; at < lines.length;) {
+    const line = lines[at]
+    const fence = FENCE.exec(line)
+    const heading = HEADING.exec(line)
+    if (fence) {
+      paragraph()
+      const [, space, mark, about] = fence
+      const code = []
+      const ends = text => text.trim().length >= mark.length && indent(text) < 4 && [...new Set(text.trim())].join('') === mark[0]
+      while (++at < lines.length && !ends(lines[at])) code.push(cut(lines[at], Math.min(indent(lines[at]), space.length)))
+      made.push(codeBlock(code.join('\n').replaceAll('\t\v\v\v', '\t'), about.trim().split(/\s/)[0]))
+      at++
+    } else if (!line.trim()) {
+      paragraph()
+      at++
+    } else if (heading) {
+      paragraph()
+      made.push(el(`h${Math.min(6, heading[1].length + 2)}`, {}, inner((heading[2] ?? '').replace(/\s#+\s*$|^#+\s*$/, ''))))
+      at++
+    } else if (BREAK.test(line)) {
+      paragraph()
+      made.push(el('hr'))
+      at++
+    } else if (deeper && QUOTE.test(line)) {
+      paragraph()
+      const quoted = []
+      for (; at < lines.length && QUOTE.test(lines[at]); at++) quoted.push(cut(lines[at], QUOTE.exec(lines[at])[0].length))
+      made.push(el('blockquote', {}, blocks(quoted, level + 1)))
+    } else if (deeper && ITEM.test(line)) {
+      paragraph()
+      at = list(at)
+    } else {
+      words.push(line.trimStart())
+      at++
+    }
+  }
+  paragraph()
+  return made
+}
+
+const SPECIAL = /[\\`*_[\]!<\n]/g
+const SPACE = /^\s?$/
+const WORD = /[\p{L}\p{N}]/u
+const PLAIN = /[!-/:-@[-`{-~]/ // what a backslash makes plain
+const TARGET = /\(\s*(<[^<>\n]*>|[^\s()<>]+(?:\([^\s()<>]*\)[^\s()<>]*)*)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/y
+const AUTO = /<(https?:\/\/[^\s<>]+)>/iy
+
+// A complete address of the web, or nothing.
+function webAddress(text) {
+  if (!/^https?:\/\//i.test(text)) return
+  try { return new URL(text).href } catch {}
+}
+
+function openLink(event) {
+  event.preventDefault()
+  openPage(event.currentTarget.href)
+}
+
+const link = (address, nodes) => el('a', { href: address, title: address, onclick: openLink }, nodes)
+
+// Text beside text becomes one.
+function put(nodes, node) {
+  if (typeof node === 'string' && typeof nodes.at(-1) === 'string') nodes[nodes.length - 1] += node
+  else if (node !== '') nodes.push(node)
+}
+
+// The forms within a text. A mark that can begin something opens a frame, and what ends it takes the frames that opened since
+// along. The marks of those were plain text.
+function inner(written) {
+  const text = written.replace(/[\t\v]/g, ' ')
+  const frames = [{ mark: '', nodes: [] }]
+  const open = {} // where the last frame of `*`, `**`, `_` and `__` is
+  const brackets = [] // where those of `[` and `![` are
+  const add = node => put(frames.at(-1).nodes, node)
+  const begin = mark => frames.push({ mark, nodes: [] }) - 1
+
+  // Gives what is in the frame at `from`, without its mark.
+  function end(from) {
+    const [first, ...more] = frames.splice(from)
+    for (const mark in open) if (open[mark] >= from) delete open[mark]
+    while (brackets.at(-1) >= from) brackets.pop()
+    for (const { mark, nodes } of more) for (const node of [mark, ...nodes]) put(first.nodes, node)
+    return first.nodes
+  }
+
+  // The runs of backticks by their length, the last one first.
+  const ticks = {}
+  for (const { 0: { length }, index } of [...text.matchAll(/`+/g)].reverse()) (ticks[length] ??= []).push(index)
+
+  // What stands at `at`. Gives where it ends.
+  const forms = {
+    '\n'(at) {
+      add(el('br'))
+      return at + 1
+    },
+    '\\'(at) {
+      const plain = PLAIN.test(text[at + 1] ?? '')
+      add(plain ? text[at + 1] : '\\')
+      return at + (plain ? 2 : 1)
+    },
+    '`'(at) {
+      const [{ length }] = /`+/.exec(text.slice(at, at + 1000))
+      const all = ticks[length] ?? []
+      while (all.at(-1) <= at) all.pop()
+      if (!all.length) {
+        add('`'.repeat(length))
+        return at + length
+      }
+      const code = text.slice(at + length, all.at(-1)).replaceAll('\n', ' ')
+      add(el('code', {}, code.startsWith(' ') && code.endsWith(' ') && /[^ ]/.test(code) ? code.slice(1, -1) : code))
+      return all.at(-1) + length
+    },
+    '*': emphasis,
+    _: emphasis,
+    '['(at) {
+      brackets.push(begin('['))
+      return at + 1
+    },
+    '!'(at) {
+      if (text[at + 1] !== '[') {
+        add('!')
+        return at + 1
+      }
+      brackets.push(begin('!['))
+      return at + 2
+    },
+    ']'(at) {
+      const from = brackets.pop()
+      TARGET.lastIndex = at + 1
+      const [whole, target] = (from !== undefined && TARGET.exec(text)) || []
+      const address = target && webAddress(target.replace(/^<|>$/g, ''))
+      if (!address) {
+        add(']')
+        return at + 1
+      }
+      const nodes = end(from)
+      add(link(address, nodes.length ? nodes : [address]))
+      brackets.length = 0
+      return at + 1 + whole.length
+    },
+    '<'(at) {
+      AUTO.lastIndex = at
+      const [whole, target] = AUTO.exec(text) ?? []
+      const address = target && webAddress(target)
+      add(address ? link(address, [target]) : '<')
+      if (address) brackets.length = 0 // no link is in another one
+      return at + (address ? whole.length : 1)
+    }
+  }
+
+  function emphasis(at) {
+    const char = text[at]
+    let size = 1
+    while (text[at + size] === char) size++
+    const [before, after] = [text[at - 1] ?? '', text[at + size] ?? '']
+    const begins = !SPACE.test(after) && !(char === '_' && WORD.test(before))
+    const ends = !SPACE.test(before) && !(char === '_' && WORD.test(after))
+    let left = size > 3 ? 0 : size
+    const marks = () => [char + char, char].filter(mark => mark.length <= left && mark in open).sort((a, b) => open[b] - open[a])
+    for (let mark; ends && ([mark] = marks()) && mark;) {
+      add(el(mark.length > 1 ? 'strong' : 'em', {}, end(open[mark])))
+      left -= mark.length
+    }
+    for (const mark of begins ? [char + char, char] : []) {
+      if (left < mark.length) continue
+      open[mark] = begin(mark)
+      left -= mark.length
+    }
+    add(char.repeat(size > 3 ? size : left))
+    return at + size
+  }
+
+  for (let at = 0; at < text.length;) {
+    SPECIAL.lastIndex = at
+    const next = SPECIAL.exec(text)?.index ?? text.length
+    add(text.slice(at, next))
+    at = next < text.length ? forms[text[next]](next) : next
+  }
+  return end(0)
+}
+
+const codeBlock = (code, language) => el('div', { class: 'code' },
+  el('div', { class: 'code-head' }, el('span', {}, language), copyButton(code, { from: node => node.closest('.code').querySelector('code') })),
+  el('pre', { tabindex: '0', role: 'region', 'aria-label': [TEXT.chat.code, language].filter(Boolean).join(' ') }, el('code', {}, code)))
+
+// The chat with a model of the selected server. What was typed stays in the page, the conversation is the worker's.
+
+const MOST_MESSAGE = 64 * 1024 // Orca refuses more
+const talks = new Map() // by server: what the page has of its conversation, and what the person typed for it
+let chatShown // unknown until the first state says what this window showed last
+let following // the reading that goes on, and with its server and destination `where`
+
+const newTalk = to => ({ to, whole: false, worker: null, chat: null, version: null, model: null, modelBy: null, modelAt: 0, modelTurn: 0, waiting: null, awaited: [], turns: [], draft: '', problem: null })
+
+function talkOf(server) {
+  if (!talks.has(server.id)) talks.set(server.id, newTalk(server.to))
+  const talk = talks.get(server.id)
+  renew(talk, server.to)
+  return talk
+}
+// `to` is higher after each change of the address or the token. The list of servers and the conversation arrive on their own,
+// so either can tell of it first. Nothing that was typed for one destination is left for another one.
+function renew(talk, to) {
+  if (to <= talk.to) return
+  const { sending, problem } = talk
+  Object.assign(talk, newTalk(to), { sending: undefined, lost: undefined, picked: undefined, first: undefined, ending: undefined, stopping: undefined })
+  if (sending && sending.version === undefined) tell(talk, TEXT.changedElsewhere)
+  else if (problem === TEXT.changedElsewhere) talk.problem = problem // the reply came first
+}
+
+const chatting = () => chatShown === true
+// The server that the chat view is about. While the list with another one is on its way, the chat that is there stays.
+const shownServer = () => chatting() ? selectedServer() ?? (document.querySelector('.chat') ? viewed : undefined) : undefined
+const modelsKnown = () => Boolean(app.items('models') && app.head('models').readAt !== null)
+const chatModels = () => (app.items('models') ?? []).filter(({ chat }) => chat !== false).sort(SORTS.name)
+const missing = ({ view }, model) => view.mute.includes(model) ? TEXT.chat.mute(model) : TEXT.chat.gone(model)
+const modelOf = talk => talk.picked?.model ?? talk.model
+const answering = ({ turns }) => turns.at(-1)?.answer.state === 'writing' ? turns.at(-1).answer : null
+const lastSeen = ({ turns }) => turns.at(-1)?.answer.id ?? null
+const about = (server, { to, chat }) => ({ ...at(server), to, chat })
+
+// What ends something is sent again when Orca took no more messages, and only then: a lost reply can mean that it was done.
+// `wanted` says whether it is still what the person chose last.
+async function insist(name, input, wanted = () => true) {
+  for (let tries = 0; ; tries++) {
+    const turn = ++turns
+    try { return { ...await ask(name, input), turn } } catch (error) {
+      if (!error.retryAfterMs) return
+      await rest(tries, error)
+      if (!wanted()) return
+    }
+  }
+}
+
+function showChat(shown) {
+  chatShown = shown
+  insist('chat.view', { shown }, () => chatShown === shown)
+  if (!shown) for (const kind of ['running', 'operations']) update(kind)
+  app.changed()
+}
+
+function openChat(model) {
+  const server = selectedServer()
+  if (model) pick(server, model)
+  showChat(true)
+  document.querySelector('#app textarea')?.focus()
+}
+
+function closeChat() {
+  showChat(false)
+  ;(document.querySelector('#app [data-key="chat"]') ?? document.querySelector('#app button')).focus()
+}
+
+// Reading
+
+function followChat() {
+  if (app.state) chatShown ??= app.state.chat
+  const server = shownServer()
+  const where = server && `${server.id} ${server.dest}`
+  if (where === following?.where) return
+  following = server && { where }
+  if (server) readChat(server, following)
+}
+
+async function readChat(server, mine) {
+  for (let tries = 0; following === mine;) {
+    const talk = talkOf(server)
+    const last = talk.turns.at(-1)
+    const { lost } = talk
+    const turn = ++turns
+    let news
+    try {
+      news = await ask('chat.read', {
+        ...at(server), worker: talk.worker, chat: talk.chat, version: lost && !lost.asked ? null : talk.version, turns: talk.turns.length,
+        answer: last?.answer.id ?? null, length: last?.answer.text.length ?? 0, sent: lost?.id ?? null
+      })
+      if (!news.ok) throw new Error(news.error.message)
+    } catch (error) {
+      await rest(tries++, error)
+      continue
+    }
+    if (following !== mine || talks.get(server.id) !== talk) return
+    tries = 0
+    take(talk, news, lost, turn)
+    app.changed()
+  }
+}
+
+// Of one start of the plugin the higher version is the newer one. Of two starts it is the one that was asked later.
+function selected(talk, { worker, version, model }, turn) {
+  if (worker === talk.modelBy ? version >= talk.modelAt : turn > talk.modelTurn) Object.assign(talk, { model, modelBy: worker, modelAt: version, modelTurn: turn })
+}
+
+function take(talk, news, lost, turn) {
+  const was = answering(talk)
+  const known = new Set(talk.turns.map(({ answer }) => answer.id))
+  if (news.to < talk.to) return // the list of servers told of a newer one already
+  renew(talk, news.to)
+  const { whole } = talk
+  talk.awaited = whole ? [] : [...talk.awaited, talk.sending?.id, talk.waiting?.id] // shown as on its way before the first reading was whole
+  const again = talk.worker !== null && news.worker !== talk.worker
+  const another = news.chat !== talk.chat
+  if (again || another) {
+    if (again && talk.turns.length) tell(talk, TEXT.chat.restarted)
+    talk.turns = []
+  }
+  news.turns.forEach((turn, i) => {
+    const old = talk.turns[news.from + i]
+    const { offset, ...answer } = turn.answer
+    talk.turns[news.from + i] = { ...old, ...turn, answer: { ...answer, text: (offset ? old.answer.text.slice(0, offset) : '') + answer.text } }
+  })
+  talk.turns.length = news.from + news.turns.length
+  const { worker, chat, waiting } = news
+  selected(talk, news, turn) // a choice of this window can be newer
+  Object.assign(talk, { worker, chat, waiting, version: news.more ? null : news.version, whole: whole || !news.more })
+  if (lost && talk.lost === lost) {
+    lost.asked = true
+    if (news.taken) taken(talk, news)
+    else if (waiting?.id !== lost.id) {
+      const { stopped } = talk.sending
+      talk.sending = talk.lost = undefined
+      if (lost.worker !== worker) tell(talk, TEXT.chat.unsure)
+      else if (!stopped) tell(talk, TEXT.chat.notTaken)
+    }
+  }
+  shown(talk)
+  if (talk.problem === TEXT.chat.early) talk.problem = null
+  if (talk.stopping && ![waiting, answering(talk), talk.sending].some(one => talk.stopping.includes(one?.id))) talk.stopping = undefined
+  // The beginning and the end of an answer are said, and nothing of its text.
+  const words = []
+  const now = was && talk.turns.findLast(({ answer }) => answer.id === was.id)?.answer
+  if (now) words.push(TEXT.chat.ends[now.state])
+  else if (was && !again) words.push(another ? TEXT.chat.discarded : TEXT.chat.ended) // or it was asked for again since
+  for (const { answer: { id, model, state } } of talk.turns) {
+    if (!known.has(id) && (whole || talk.awaited.includes(id) || state === 'writing')) words.push(TEXT.chat.begins(model), TEXT.chat.ends[state]) // what ended before the first reading is not news
+  }
+  if (words.some(Boolean)) say(words.filter(Boolean).join(' '))
+}
+
+function tell(talk, text) {
+  talk.problem = text
+  say(text)
+}
+
+// Wishes
+
+// The text that was sent leaves the field, unless the person changed it. What was typed behind it stays. It counts as being sent until the page has the
+// conversation with it, so that nothing else is offered in between.
+function taken(talk, { version }) {
+  talk.draft = talk.draft.slice(talk.sending.text?.length)
+  Object.assign(talk, { sending: { ...talk.sending, text: undefined, version }, lost: undefined })
+  shown(talk)
+}
+function shown(talk) {
+  const { chat, version } = talk.sending ?? {}
+  if (version !== undefined && (talk.chat !== chat || (talk.version ?? 0) >= version)) talk.sending = undefined
+}
+
+// The text in the field is another one from `at` on.
+function edited(talk, at) {
+  const { text } = talk.sending ?? {}
+  if (text !== undefined && (at < text.length || !talk.draft.startsWith(text))) talk.sending.text = undefined
+}
+
+async function pick(server, model, first) {
+  const talk = talkOf(server)
+  const mine = talk.picked = { model }
+  if (!first) talk.problem = null
+  app.changed()
+  const answer = await insist('chat.model', { ...about(server, talk), model, ...first && { first } }, () => talk.picked === mine)
+  if (talk.picked !== mine) return
+  if (answer?.ok) selected(talk, answer, answer.turn) // what was read can be newer
+  else if (answer) tell(talk, answer.error.message)
+  talk.picked = undefined
+  app.changed()
+}
+
+// The first model by name is selected when none was, once the page knows that.
+function pickFirst() {
+  const server = chatting() ? selectedServer() : undefined
+  const talk = server && talkOf(server)
+  const [first] = chatModels()
+  if (!first || !talk?.chat || talk.first === talk.chat || modelOf(talk) !== null || server.state !== 'running') return
+  talk.first = talk.chat // it is asked for once
+  pick(server, first.name, true)
+}
+
+async function wish(name, server, text) {
+  const talk = talkOf(server)
+  const model = modelOf(talk)
+  if (talk.sending || talk.waiting || answering(talk)) return
+  if (!talk.chat) return tell(talk, TEXT.chat.early), app.changed()
+  if (server.state !== 'running') return tell(talk, TEXT.chat.away(server.name)), app.changed()
+  const { models, listed } = talk.view
+  const found = models.find(({ name }) => name === model)
+  if (!model || (!found && listed)) return tell(talk, model ? missing(talk, model) : TEXT.chat.choose), app.changed()
+  const id = `${Date.now()} ${Math.random()}`
+  const input = { ...about(server, talk), mark: lastSeen(talk), id, model, remote: Boolean(found?.remote), ...text !== undefined && { text } }
+  if (new TextEncoder().encode(JSON.stringify(input)).length > MOST_MESSAGE) return tell(talk, TEXT.chat.tooLong), app.changed()
+  talk.problem = null
+  talk.sending = { id, text, chat: talk.chat, worker: talk.worker }
+  app.changed()
+  const answer = await ask(name, input).catch(error => ({ lost: !error.retryAfterMs }))
+  if (talk.sending?.id !== id) return // it is known already, or the server is another one now
+  if (answer.ok) taken(talk, answer)
+  else if (answer.lost) {
+    talk.lost = { id, worker: talk.sending.worker }
+    following = undefined // the reading that waits did not ask for it
+  } else {
+    const { stopped } = talk.sending
+    talk.sending = undefined
+    // Without a wish of this window it was ended by another one, or because the page could not be reached.
+    if (answer.error?.kind !== 'cancelled') tell(talk, answer.error?.message ?? TEXT.chat.busy)
+    else if (!stopped) tell(talk, TEXT.chat.notTaken)
+  }
+  app.changed()
+}
+
+function send(server) {
+  const { draft } = talkOf(server)
+  if (draft.trim()) wish('chat.send', server, draft)
+}
+
+async function stopAnswer(server) {
+  const talk = talkOf(server)
+  // The message of this window can be on its way after one of another window that it hears of late, or before one.
+  const ids = [answering(talk), talk.waiting, talk.sending].filter(Boolean).map(({ id }) => id)
+  if (ids.every(id => talk.stopping?.includes(id))) return // also when there is none
+  talk.stopping = ids
+  if (talk.sending) talk.sending.stopped = true
+  app.changed()
+  const answer = await insist('chat.stop', { ...at(server), ids })
+  if (talk.stopping === ids && !(answer?.ok && answering(talk))) talk.stopping = undefined
+  app.changed()
+}
+
+function askNewChat(server) {
+  const talk = talkOf(server)
+  const { chat } = talk
+  const dialog = openDialog({
+    title: TEXT.chat.newTitle, message: TEXT.chat.newBody(server.name),
+    actions: [
+      button(TEXT.cancel, () => dialog.close()),
+      button(TEXT.chat.new, () => {
+        dialog.close()
+        discard(server, talk)
+        document.querySelector('.chat textarea')?.focus()
+      }, { icon: 'trash', tone: 'danger' })
+    ],
+    holds: () => talk.chat === chat && talks.get(server.id) === talk && selectedServer()?.id === server.id
+  })
+  dialog.querySelector('footer button').focus()
+}
+
+async function discard(server, talk) {
+  const { chat } = talk
+  // While more of the conversation is on its way, the message of another window can follow one that the person did not see.
+  const seen = { mark: lastSeen(talk), waiting: [talk.waiting?.after === lastSeen(talk) && talk.waiting, talk.sending].filter(Boolean).map(({ id }) => id) }
+  talk.ending = chat
+  if (talk.sending) talk.sending.stopped = true
+  talk.problem = null
+  app.changed()
+  const answer = await insist('chat.new', { ...about(server, talk), ...seen })
+  if (talk.ending !== chat) return
+  talk.ending = undefined
+  if (answer && !answer.ok) tell(talk, answer.error.message)
+  app.changed()
+}
+
+// The view
+
+const drawn = id => document.getElementById(id)?.dataset.made
+// An element that is on the page already is not made again, see `morph`. The length is a part of it, because an ended answer can arrive in parts.
+const kept = (tag, props, id, made, inside) => el(tag, { ...props, id, 'data-key': id, 'data-made': made }, drawn(id) !== made && inside())
+
+function turnView(turn, server, talk, last) {
+  const { id, text, answer } = turn
+  const inside = () => [
+    el('div', { class: 'said' }, el('h3', { class: 'unseen' }, TEXT.chat.you), el('p', {}, text)),
+    el('div', { class: 'answer' }, el('h3', { class: 'meta-name' }, answer.model), answerView(answer), answerFoot(answer, server, talk, last))
+  ]
+  if (last) return el('div', { class: 'turn', id: `turn ${id}`, 'data-key': `turn ${id}` }, inside())
+  return kept('div', { class: 'turn' }, `turn ${id}`, `past ${answer.id}`, inside)
+}
+
+function answerView(answer) {
+  const { id, state, text } = answer
+  if (!text.trim()) return
+  if (state === 'writing') return el('div', { class: 'text', id: `text ${id}`, 'data-key': `text ${id}` }, markdown(text))
+  return kept('div', { class: 'text' }, `text ${id}`, `${state} ${id} ${text.length}`, () => markdown(text))
+}
+
+function answerFoot(answer, server, talk, last) {
+  const { state, text, thinking, reason, stats } = answer
+  const empty = !text.trim()
+  const lines = []
+  if (state === 'writing' && empty) lines.push(el('p', { class: 'hint wait' }, thinking ? TEXT.chat.thinking : TEXT.chat.loading))
+  if (state === 'complete' && empty) lines.push(el('p', { class: 'hint' }, TEXT.chat.nothing))
+  if (state === 'stopped') lines.push(el('p', { class: 'hint' }, TEXT.chat.ends.stopped))
+  if (state === 'failed') lines.push(el('p', { class: 'hint error' }, reason))
+  const { tokens, perSecond, seconds } = stats ?? {}
+  const facts = [tokens !== undefined && TEXT.chat.tokens(tokens), perSecond !== undefined && TEXT.chat.perSecond(perSecond), seconds !== undefined && TEXT.chat.seconds(seconds)].filter(Boolean)
+  if (state === 'complete' && facts.length) lines.push(meta(facts))
+  const free = !talk.sending && !talk.waiting
+  if (state !== 'writing') lines.push(el('div', { class: 'answer-actions', 'data-key': 'actions' },
+    !empty && !(last && talk.version === null) && copyButton( // not while more of it is on its way
+      `answer ${answer.id}`, { text }),
+    last && button(TEXT.chat.again, () => wish('chat.regenerate', server), { icon: 'refresh', tone: 'small', busy: !free, 'data-key': `again ${answer.id} ${talk.does}`, onkeydown: once })))
+  return lines
+}
+
+const unencrypted = ({ kind, address }) => {
+  if (kind !== 'address' || !address.startsWith('http:')) return false
+  const { hostname } = new URL(address)
+  return !(hostname === 'localhost' || hostname === '[::1]' || /^127(\.\d+){3}$/.test(hostname))
+}
+
+function modelMenu(server, talk) {
+  const model = modelOf(talk)
+  const { models } = talk.view
+  const known = models.some(({ name }) => name === model)
+  return el('label', { class: 'select chat-model' }, icon('box'),
+    el('select', { name: 'model', 'aria-label': TEXT.chat.model, onchange: ({ target }) => target.value && pick(server, target.value) },
+      !known && el('option', { value: '' }, model ?? TEXT.chat.choose),
+      models.map(({ name }) => el('option', { value: name }, name))))
+}
+
+function chatView(server) {
+  const talk = talkOf(server)
+  const { turns, problem } = talk
+  const model = modelOf(talk)
+  const running = server.state === 'running'
+  // The lists are those of the selected server. What the person sees is what is sent.
+  if (server === selectedServer()) talk.view = { models: chatModels(), listed: modelsKnown(), mute: (app.items('models') ?? []).filter(({ chat }) => chat === false).map(({ name }) => name) }
+  const { models, listed: read } = talk.view
+  const found = models.find(({ name }) => name === model)
+  const busy = answering(talk) ?? talk.waiting ?? talk.sending
+  const listed = running && read
+  // Another button for each thing that it can do, so that a press that began on one does not end on another.
+  talk.does = busy ? `stop ${busy.id}` : `send ${server.id} ${talk.chat} ${found?.remote} ${model}`
+  const ending = talk.ending === talk.chat && talk.ending
+  const lines = [
+    unencrypted(server) && TEXT.chat.unencrypted, found?.remote && TEXT.chat.remote,
+    listed && !models.length ? TEXT.chat.noModel : listed && model && !found && missing(talk, model)
+  ].filter(Boolean)
+  const note = (tone, text) => el('p', { class: `hint ${tone}` }, text)
+  const notes = [
+    ending && note('', TEXT.chat.discarding), (talk.waiting || talk.sending) && note('wait', TEXT.chat.sending),
+    ...lines.map(text => note('warn', text)), problem && !lines.includes(problem) && note('error', problem)
+  ].filter(Boolean)
+  return el('section', { class: 'chat', 'data-key': 'chat', 'aria-label': TEXT.chat.title(server.name), onkeydown: event => escape(event, server) },
+    el('header', { class: 'chat-head' },
+      iconButton('back', TEXT.chat.back, closeChat, { 'data-key': 'back' }), el('h1', {}, server.name), modelMenu(server, talk),
+      button(TEXT.chat.new, () => askNewChat(server), { icon: 'edit', tone: 'small', 'data-key': 'new', busy: !turns.length || Boolean(ending) })),
+    app.offline && notice(TEXT.offline),
+    el('div', { class: 'talk', role: 'region', 'aria-label': TEXT.chat.conversation, tabindex: '0', 'data-key': 'talk', onscroll: ({ target }) => follow(target) },
+      turns.length ? turns.map((turn, i) => turnView(turn, server, talk, i === turns.length - 1)) : talk.chat && running && el('p', { class: 'hint pad' }, TEXT.chat.empty),
+      !running && (server.state === 'not-checked' && !connecting(server) ? skeleton(3, TEXT.checking(server.name)) : serverProblem(server))),
+    el('form', { class: 'chat-form', 'data-key': 'form', onsubmit: event => { event.preventDefault(); busy ? stopAnswer(server) : send(server) } },
+      notes.length > 0 && el('div', { class: 'chat-notes', 'data-key': 'notes' }, notes),
+      el('div', { class: 'chat-field' },
+        el('textarea', {
+          name: 'message', rows: '1', 'data-key': `message ${server.id} ${talk.to}`, // with its own Undo
+          'aria-label': TEXT.chat.message, placeholder: TEXT.chat.message,
+          onbeforeinput: ({ target }) => { cursor = target.selectionStart },
+          oninput: ({ target, isTrusted, inputType, data }) => {
+            talk.draft = target.value
+            const { selectionStart: end } = target
+            const other = !isTrusted || (inputType === 'insertText' && target.value.slice(cursor, end) !== data) // a program can put in anything
+            edited(talk, other ? 0 : Math.min(cursor, end)) // text goes in where the cursor was, and is deleted down to where it is
+          },
+          onkeydown: event => enter(event, server)
+        }),
+        button(busy ? talk.stopping?.includes(busy.id) ? TEXT.chat.stopping : TEXT.chat.stop : TEXT.chat.send, undefined, { type: 'submit', icon: busy ? 'stop' : 'send', tone: busy ? '' : 'primary', 'data-key': talk.does, onkeydown: once }))))
+}
+
+const held = event => event.repeat && [' ', 'Enter'].includes(event.key)
+const once = event => { if (held(event)) event.preventDefault() }
+function enter(event, server) {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
+  event.preventDefault()
+  if (!held(event)) send(server)
+}
+
+// The open list of a `select` takes Escape for itself, and so do a menu and a dialog, which are not in the view.
+const listOpen = node => node.localName === 'select' && (!CSS.supports('selector(:open)') || node.matches(':open'))
+function escape(event, server) {
+  if (event.key !== 'Escape' || event.repeat || event.isComposing || listOpen(event.target)) return
+  stopAnswer(server)
+}
+
+// What `morph` leaves alone: the live value of the field and of the menu, and the place in the conversation.
+let atEnd
+let stood = {} // where the view was when the page last looked, where the end was, and how wide the view was
+let viewed // the server that the view on the page is about
+let cursor = 0 // where it was in the field before a change, which a program can make without saying so
+const NEAR = 24
+const reachesEnd = view => view.scrollHeight - view.scrollTop - view.clientHeight < NEAR
+// A longer field and a narrower panel take the end out of view, and nothing scrolls then.
+const resized = new ResizeObserver(([{ target }]) => toEnd(target))
+const remember = view => { stood = { place: view.scrollTop, end: view.scrollHeight - view.clientHeight, width: view.clientWidth } }
+function toEnd(view) {
+  atEnd ||= reachesEnd(view) // a higher panel can bring it into view
+  if (atEnd) view.scrollTop = view.scrollHeight
+  remember(view)
+}
+// The browser tells of a scroll only at the next frame, and the end can have moved before that. So who was at the end and is no
+// further up is still there, and who was not is there when the view has come to where the end was. With another width the browser
+// moves the view itself, to keep the lines that are read. That is no scroll of the person.
+function follow(view) {
+  if (view.clientWidth === stood.width) atEnd = reachesEnd(view) || (atEnd ? view.scrollTop >= stood.place : Math.abs(stood.end - view.scrollTop) < NEAR)
+  remember(view)
+}
+function beforeChat(server) {
+  const view = document.querySelector('.talk')
+  if (view && viewed.id === server.id) follow(view)
+  else atEnd = true
+  viewed = server
+}
+function afterChat(server) {
+  const talk = talkOf(server)
+  const field = document.querySelector('.chat textarea')
+  if (field.value !== talk.draft) field.value = talk.draft
+  const menu = document.querySelector('.chat select')
+  const model = modelOf(talk)
+  menu.value = [...menu.options].some(({ value }) => value === model) ? model : ''
+  const view = document.querySelector('.talk')
+  toEnd(view)
+  resized.disconnect() // the view can be another element
+  resized.observe(view)
+}
+
+app.on(pickFirst)
+
+// Ways in
+
+const offersChat = server => Boolean(server.chatted || server.answering || (server.state === 'running' && chatModels().length))
+const chatButton = server => offersChat(server) && button(TEXT.chat.open, () => openChat(), { icon: 'chat', tone: 'small', 'data-key': 'chat' })
+
+modelActions.from.splice(-1, 0, ({ name, chat }) => chat !== false && selectedServer()?.state === 'running' ? [{ label: TEXT.chat.open, icon: 'chat', run: () => openChat(name) }] : [])
+
 const root = document.querySelector('#app')
 
 function render() {
   const focused = document.activeElement
+  const talking = shownServer()
   const row = focused.closest('#app li')
   const near = [row, row?.nextElementSibling, row?.previousElementSibling, focused.closest('#app section'), root]
-  morph(root, el('div', { id: 'app' },
+  if (talking) beforeChat(talking)
+  morph(root, el('div', { id: 'app' }, talking ? chatView(talking) : [
     pageHead(),
     el('main', {},
       app.offline && notice(TEXT.offline),
       app.state?.problem && notice(app.state.problem),
-      app.state ? [serverSection(), offerSection(), operationSection(), serverContent()] : skeleton(3, TEXT.loading))))
+      app.state ? [serverSection(), offerSection(), operationSection(), serverContent()] : skeleton(3, TEXT.loading))]))
+  if (talking) afterChat(talking)
   // What had the focus can be gone, so that it goes to what is next to it. While a server's lists are read, that is their section.
   if (!focused.isConnected) {
-    const next = near.find(node => node?.isConnected && (node.matches('[tabindex]') || node.querySelector('button')))
-    ;(next.querySelector('button') ?? next).focus()
+    const next = root.querySelector(focused.type === 'submit' ? '.chat-field button' : '.chat textarea') ?? near.find(node => node?.isConnected && (node.matches('[tabindex]') || node.querySelector('button')))
+    ;(next.querySelector('button') ?? next).focus({ preventScroll: next.matches('textarea') })
   }
   updateOverlays()
 }
 
+app.on(followChat)
 app.on(render)
 app.on(() => {
   const news = [serverNews(), operationNews()].filter(Boolean).join(' ')

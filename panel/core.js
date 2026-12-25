@@ -91,6 +91,23 @@ const TEXT = {
     test: 'Test connection', testing: 'Testing…', save: 'Save server', saving: 'Saving…',
     works: version => `Connected. Ollama ${version} answers.`
   },
+  chat: {
+    open: 'Chat', title: name => `Chat with ${name}`, back: 'Back to the lists', new: 'New chat', model: 'Model', choose: 'Choose a model', early: 'The conversation is still being read. Try again in a moment.',
+    conversation: 'Conversation', message: 'Message', you: 'You', send: 'Send', stop: 'Stop', stopping: 'Stopping…', again: 'Regenerate', code: 'Code',
+    empty: 'Nothing was written yet. The conversation is kept only as long as the plugin runs.',
+    sending: 'Sending…', thinking: 'Thinking…', loading: 'The model has not answered yet. One that is not in memory is loaded first.',
+    nothing: 'The model gave no answer.', begins: model => `${model} answers.`,
+    ends: { complete: 'The answer is complete.', stopped: 'Stopped', failed: 'The answer failed.' }, ended: 'The answer ended.', discarded: 'The chat was discarded.',
+    tokens: count => `${number(count)} ${count === 1 ? 'token' : 'tokens'}`, perSecond: value => `${fixed(value)} tokens/s`, seconds: value => `${fixed(value)} s`,
+    unencrypted: 'Messages to this server are not encrypted.', remote: 'Messages to this model leave the server, with the conversation so far.',
+    noModel: 'This server has no model that can chat.', gone: model => `${model} is no longer in the list. Choose another model.`, mute: model => `${model} cannot chat. Choose another model.`,
+    away: name => `${name} is not running, so nothing was sent.`, tooLong: 'This is too long to be sent. Shorten it.', busy: 'Orca takes no more messages at the moment. Try again.',
+    restarted: 'The chat ended, because the plugin was started again.', notTaken: 'The plugin did not take this message, so it was not sent.',
+    unsure: 'The plugin was started again, so it cannot say whether this message was sent.',
+    newTitle: 'Start a new chat?', newBody: name => `The conversation with ${name} is discarded, and an answer that is being written ends.`, discarding: 'The conversation is being discarded…',
+    notCopied: 'The answer could not be copied.', answering: 'Answering', answer: model => `the answer of ${model}`,
+    endedByForm: 'Another address, SSH host, port or token ends the chat with this server.', endedByRemoval: 'The chat with it ends, too.'
+  },
   saved: name => `${name} is saved.`,
   removed: name => `${name} is removed.`,
   removeTitle: name => `Remove ${name}?`,
@@ -98,6 +115,7 @@ const TEXT = {
 }
 
 const number = value => value.toLocaleString()
+const fixed = value => value.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 
 function time(ms) {
   const date = new Date(ms)
@@ -107,14 +125,15 @@ function time(ms) {
 
 // Elements. Text only ever becomes a text node, so nothing a server sends is read as markup.
 
-const HANDLERS = ['onclick', 'oninput', 'onchange', 'onsubmit', 'onkeydown', 'onpaste']
+const HANDLERS = ['onclick', 'oninput', 'onchange', 'onsubmit', 'onkeydown', 'onpaste', 'onscroll', 'onbeforeinput']
 
 function fill(node, props, children) {
   for (const [name, value] of Object.entries(props ?? {})) {
     if (HANDLERS.includes(name)) node[name] = value
     else if (value !== undefined && value !== null && value !== false) node.setAttribute(name, value === true ? '' : value)
   }
-  node.append(...children.flat(Infinity).filter(child => child !== undefined && child !== null && child !== false))
+  // One by one: an answer can have more parts than a call takes arguments.
+  for (const child of children.flat(Infinity)) if (child !== undefined && child !== null && child !== false) node.append(child)
   return node
 }
 const el = (tag, props, ...children) => fill(document.createElement(tag), props, children)
@@ -139,7 +158,10 @@ const ICONS = {
   memory: ['M7 7h10v10H7z', 'M10 3v4', 'M14 3v4', 'M10 17v4', 'M14 17v4', 'M3 10h4', 'M3 14h4', 'M17 10h4', 'M17 14h4'],
   copy: ['M9 9h11v11H9z', 'M5 15H4V4h11v1'],
   power: ['M12 3v9', 'M6.500 7a8 8 0 1 0 11 0'],
-  stop: ['M7 7h10v10H7z']
+  stop: ['M7 7h10v10H7z'],
+  chat: ['M4 5h16v11H11l-5 4v-4H4z'],
+  back: ['M19 12H5', 'm11 6-6 6 6 6'],
+  send: ['M12 19V5', 'm6 11 6-6 6 6']
 }
 
 function icon(name) {
@@ -156,28 +178,51 @@ function icon(name) {
 const button = (label, onclick, { icon: name, tone = '', busy, ...props } = {}) =>
   el('button', { type: 'button', class: `button ${tone}`, 'aria-disabled': busy ? 'true' : undefined, onclick: busy ? undefined : onclick, ...props }, name && icon(name), el('span', {}, label))
 
-let copied // the command that was copied a moment ago
+let copied // what was copied a moment ago
 let copiedTimer
 
-// Orca refuses `navigator.clipboard` in a panel. What cannot be copied stays selected, to be copied by hand.
-function commandLine(command) {
-  const done = copied === command
-  return el('div', { class: 'command', 'data-key': command },
-    el('code', {}, command),
-    button(done ? TEXT.copied : TEXT.copy, event => {
-      const shown = event.currentTarget.parentElement
-      const mark = value => {
-        copied = value
-        for (const line of document.querySelectorAll('.command')) morph(line, commandLine(line.dataset.key))
+// Orca refuses `navigator.clipboard` in a panel. With `from`, which finds the element to copy, what cannot be copied stays
+// selected, to be copied by hand. `text` is copied without an element of its own. `key` names it.
+function copyButton(key, { from, text }) {
+  const look = done => [done ? 'check' : 'copy', done ? TEXT.copied : TEXT.copy]
+  const [symbol, label] = look(copied === key)
+  return button(label, ({ currentTarget }) => {
+    const mark = value => {
+      copied = value
+      for (const node of document.querySelectorAll('[data-copy]')) {
+        const [symbol, label] = look(node.dataset.copy === copied)
+        node.querySelector('.icon').replaceWith(icon(symbol))
+        node.querySelector('span').textContent = label
       }
-      getSelection().selectAllChildren(shown.querySelector('code'))
-      if (!document.execCommand('copy')) return say(TEXT.copyByHand)
-      clearTimeout(copiedTimer)
-      copiedTimer = setTimeout(mark, 2000)
-      mark(command)
-      say(TEXT.copied)
-    }, { icon: done ? 'check' : 'copy', tone: 'small' }))
+    }
+    if (!(from ? copyFrom(from(currentTarget)) : copyText(text, currentTarget))) {
+      return currentTarget.closest('.command') ? say(TEXT.copyByHand) : toast(from ? TEXT.copyByHand : TEXT.chat.notCopied, 'bad')
+    }
+    clearTimeout(copiedTimer)
+    copiedTimer = setTimeout(mark, 2000)
+    mark(key)
+    say(TEXT.copied)
+  }, { icon: symbol, tone: 'small', 'data-copy': key })
 }
+
+function copyFrom(node) {
+  getSelection().selectAllChildren(node)
+  return document.execCommand('copy')
+}
+
+function copyText(text, focused) {
+  const field = el('textarea', { class: 'unseen', readonly: true, 'aria-hidden': 'true' })
+  field.value = text
+  document.body.append(field)
+  field.select()
+  const done = document.execCommand('copy')
+  field.remove()
+  focused.focus({ preventScroll: true })
+  return done
+}
+
+const commandLine = command => el('div', { class: 'command', 'data-key': command },
+  el('code', {}, command), copyButton(command, { from: node => node.closest('.command').querySelector('code') }))
 
 const iconButton = (name, label, onclick, props) =>
   el('button', { type: 'button', class: 'icon-button', 'aria-label': label, title: label, onclick, ...props }, icon(name))
@@ -206,7 +251,7 @@ function morph(old, next) {
   let at = old.firstChild
   for (const child of [...next.childNodes]) {
     let same = known.get(key(child))
-    if (!key(child) && at && !key(at) && at.nodeName === child.nodeName) same = at
+    if (!key(child) && at && !key(at) && at.nodeName === child.nodeName && at.getAttribute?.('href') === child.getAttribute?.('href')) same = at // a link stays one to its address
     if (!same) old.insertBefore(child, at)
     else {
       if (same === at) at = at.nextSibling
@@ -422,6 +467,7 @@ function asKnown(kind, list) {
 }
 
 function update(kind) {
+  if (kind === 'running' && chatting()) return // the chat view shows nothing of it
   const at = place(kind)
   const { version, count } = app.state.lists[kind]
   const has = app.lists[kind]

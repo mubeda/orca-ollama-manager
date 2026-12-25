@@ -54,7 +54,7 @@ export const orcaRunner = (program = orcaProgram(), limitMs = 15_000) => (args, 
 })
 
 // What Orca shows of the plugin outside its panel: the item in the status bar and notifications.
-export function createStatus({ orca, state, operations, timings, runOrca = orcaRunner(), onError = () => {} }) {
+export function createStatus({ orca, state, operations, running = operations.running, timings, runOrca = orcaRunner(), onError = () => {} }) {
   let hint = null
   let sent // the item as Orca got it last
   let sending = false
@@ -69,11 +69,11 @@ export function createStatus({ orca, state, operations, timings, runOrca = orcaR
   }
 
   function item() {
-    const running = operations.running()
+    const count = running()
     const { name, state: is, checkedAt } = state.selected()
     const seen = checkedAt === null ? '' : `, as of ${new Date(checkedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`
     return {
-      id: 'ollama', text: running ? String(running) : '', tone: running ? 'accent' : 'neutral',
+      id: 'ollama', text: count ? String(count) : '', tone: count ? 'accent' : 'neutral',
       tooltip: [`${name.slice(0, 100)}: ${STATES[is]}${seen}.`, hint].filter(Boolean).join(' ').slice(0, 256)
     }
   }

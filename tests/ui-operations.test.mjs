@@ -541,8 +541,8 @@ test('a model is loaded for one of five times, and unloaded again', async t => {
   const box = await open(t, { timings: SLOW, local: { models: [model('one', { size: 2_000_000_000 }), model('big:cloud', { remote_host: 'https://ollama.example.com' })] } })
   const { page, ollama } = box
   await box.waitFor('[data-key="models"]', /one/)
-  assert.deepEqual(await offered(box, 'one'), ['Details', 'Load', 'Update', 'Delete'])
-  assert.deepEqual(await offered(box, 'big:cloud'), ['Details', 'Update', 'Delete'])
+  assert.deepEqual(await offered(box, 'one'), ['Details', 'Load', 'Chat', 'Update', 'Delete'])
+  assert.deepEqual(await offered(box, 'big:cloud'), ['Details', 'Chat', 'Update', 'Delete'])
   await choose(box, 'one', 'Load')
   assert.match(await box.dialog(), /^Load one on This computer/)
   assert.deepEqual(await page.$$eval('dialog [type="radio"]', all => all.map(node => [node.closest('label').innerText.trim(), node.checked])), [
@@ -557,7 +557,7 @@ test('a model is loaded for one of five times, and unloaded again', async t => {
   assert.equal(ollama.requests.findLast(({ path }) => path === '/api/generate').body.keep_alive, '1h')
   await box.until(async () => await said(page) === 'Loaded: the loading of one on This computer.')
 
-  assert.deepEqual(await offered(box, 'one'), ['Details', 'Load', 'Unload', 'Update', 'Delete'])
+  assert.deepEqual(await offered(box, 'one'), ['Details', 'Load', 'Unload', 'Chat', 'Update', 'Delete'])
   await box.click('Unload one')
   await box.waitFor('[data-key="memory"]', /No model is in memory/)
   assert.ok(await row(page, 'models', 'one'))
@@ -578,7 +578,7 @@ test('while a model loads its row shows that, with Cancel in place of Load and U
   for (const list of ['models', 'memory']) await box.until(async () => /^one Loading….* Cancel$/.test(await row(page, list, 'one')))
   assert.match(await row(page, 'memory', 'one'), /^one(?!.*Unloads)/, 'the time starts again with this load')
   assert.match(await row(page, 'models', 'two'), /^two(?!.*Loading)/)
-  assert.deepEqual(await offered(box, 'one'), ['Details', 'Update', 'Delete'])
+  assert.deepEqual(await offered(box, 'one'), ['Details', 'Chat', 'Update', 'Delete'])
   await box.waitFor('.operation', /one\s+Cancel\s+Loading\s+This computer/)
   await choose(box, 'one', 'Delete')
   await box.until(async () => /This has to wait for the loading of one on This computer\./.test(await box.text('#toasts')))
@@ -703,7 +703,7 @@ test('one model is the same by all of its names', async t => {
   ollama.loaded.push({ ...model('gemma3'), size_vram: 0 })
   await box.click('Refresh')
   await box.waitFor('[data-key="memory"]', /gemma3/)
-  assert.deepEqual(await offered(box, 'gemma3:latest'), ['Details', 'Load', 'Unload', 'Update', 'Delete'])
+  assert.deepEqual(await offered(box, 'gemma3:latest'), ['Details', 'Load', 'Unload', 'Chat', 'Update', 'Delete'])
   await pull(box, 'Gemma3')
   await box.waitFor('.operation', /45%/)
   await choose(box, 'gemma3:latest', 'Delete')
@@ -727,7 +727,7 @@ test('an open menu closes when it no longer offers what can be done', async t =>
   assert.ok(await box.page.$('.menu'), 'it stays while nothing changed')
   await box.box.worker.operations.load({ ...HERE, model: 'one', keepAlive: null })
   await box.until(async () => !await box.page.$('.menu'))
-  assert.deepEqual(await offered(box, 'one'), ['Details', 'Update', 'Delete'])
+  assert.deepEqual(await offered(box, 'one'), ['Details', 'Chat', 'Update', 'Delete'])
 })
 
 test('an open menu closes when its model runs on another host now', async t => {

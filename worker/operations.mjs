@@ -31,7 +31,8 @@ const put = op => list => [op, ...list.filter(({ id }) => id !== op.id)]
 
 // What runs on the servers. An operation is a record that is replaced when it starts and when it ends.
 // A pull is saved before its request is sent; its progress is only in memory. A load is never saved, because it ends with the worker.
-export async function openOperations({ storage, servers, state, now = Date.now, onError = () => {} }) {
+// `writes` says whether an answer of a model of a server is being written.
+export async function openOperations({ storage, servers, state, writes = () => false, now = Date.now, onError = () => {} }) {
   const claims = new Map() // who works on a model of a server; `next` is a pull that waits for a deletion
   const progress = new Map() // of the running operations
   const listeners = new Set() // of ends
@@ -52,10 +53,13 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
 
   const wait = held => new InputError('busy', `This has to wait for ${named(held)}.`)
 
+  const ends = kind => ['delete', 'unload'].includes(kind) // these two take a model away from an answer
+
   function take(mine) {
     look(mine)
     const held = claims.get(key(mine))
     if (held) throw wait(held)
+    if (ends(mine.kind) && writes(mine.serverId, mine.model)) throw new InputError('busy', `This has to wait for the answer of ${mine.model}.`)
     claims.set(key(mine), mine)
     return error => release(mine, error)
   }
@@ -332,6 +336,11 @@ export async function openOperations({ storage, servers, state, now = Date.now, 
 
   return {
     claim,
+    // Throws while a model is being taken away.
+    blocked(at) {
+      const held = claims.get(key(at))
+      if (held && ends(held.kind)) throw wait(held)
+    },
     sync,
     // What ended with an earlier worker, until a notification or a panel has told the person.
     untold: () => list.filter(op => op.untold).map(view),

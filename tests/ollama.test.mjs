@@ -4,7 +4,7 @@ import net from 'node:net'
 import { test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 import { LIMITS, OllamaError, canonicalName, createClient, cutText, redact } from '../worker/ollama.mjs'
-import { model, startOllama } from './fake-ollama.mjs'
+import { DONE, model, says, startOllama } from './fake-ollama.mjs'
 
 const TOKEN = 'Secret-Token-123'
 
@@ -17,14 +17,14 @@ async function setup(t, options = {}, client = {}) {
 
 // Only `https` addresses take a token, so these tests hand the client an agent that speaks plain HTTP
 // for an https address.
-function withToken(server) {
+function withToken(server, token = TOKEN, more = {}) {
   const agent = () => {
     const made = new http.Agent({ keepAlive: true, maxSockets: 1 })
     made.protocol = 'https:'
     made.createConnection = () => net.connect(server.port, '127.0.0.1')
     return made
   }
-  return createClient({ base: server.url.replace('http:', 'https:'), agent, token: TOKEN })
+  return createClient({ base: server.url.replace('http:', 'https:'), agent, token, ...more })
 }
 
 const kind = expected => error => {
@@ -555,4 +555,148 @@ test('names that mean the same model', () => {
   const others = ['gemma3:4b', 'me/gemma3', 'localhost:5000/library/gemma3'].map(canonicalName)
   assert.equal(new Set([...others, canonicalName('gemma3')]).size, 4)
   assert.equal(others[2], 'localhost:5000/library/gemma3:latest')
+})
+
+// A chat
+
+const ASKED = { model: 'gemma3:4b', messages: [{ role: 'user', content: 'Hi' }] }
+const think = text => ({ message: { role: 'assistant', content: '', thinking: text }, done: false })
+const lines = (...texts) => texts.map(says)
+
+// What a chat gives, and how it ends.
+async function chat(client, { signal } = {}) {
+  const own = client.own()
+  const heard = { texts: [], thought: [] }
+  try {
+    const stats = await own.chat(ASKED, { signal, onText: text => heard.texts.push(text), onThinking: bytes => heard.thought.push(bytes) })
+    return { ...heard, stats }
+  } catch (error) {
+    return { ...heard, error }
+  } finally { own.close() }
+}
+
+test('an answer comes in parts, thinking is only counted, and the last line has the numbers', async t => {
+  const { server, client } = await setup(t, { models: [model('gemma3:4b')], behavior: { chat: [think('hm'), think('é'), ...lines('Hello', ' there'), DONE] } })
+  assert.deepEqual(await chat(client), { texts: ['Hello', ' there'], thought: [2, 2], stats: { tokens: 120, perSecond: 30, seconds: 6.2 } })
+  assert.deepEqual(server.requests.at(-1).body, { ...ASKED, stream: true })
+  for (const [last, stats] of [
+    [{ done: true }, null], [{ done: true, eval_count: '120', total_duration: 'x' }, null], [{ ...DONE, eval_count: undefined }, { seconds: 6.2 }],
+    [{ ...DONE, eval_duration: 0 }, { tokens: 120, seconds: 6.2 }], [{ ...DONE, eval_count: 0, eval_duration: 0 }, { tokens: 0, seconds: 6.2 }],
+    [{ ...DONE, eval_duration: -4e9 }, { tokens: 120, seconds: 6.2 }], [{ ...DONE, eval_duration: 1e-305 }, { tokens: 120, seconds: 6.2 }],
+    [{ done: true, eval_count: -12, eval_duration: -1e9, total_duration: -2e9 }, null], [{ ...DONE, total_duration: 'x' }, { tokens: 120, perSecond: 30 }]
+  ]) {
+    server.behavior.chat = [says('Hello'), last]
+    assert.deepEqual(await chat(client), { texts: ['Hello'], thought: [], stats })
+  }
+  server.behavior.chat = ['{"message":{"content":"One"},"done":true}\n', says('Two')]
+  assert.deepEqual((await chat(client)).texts, ['One']) // text of the last line counts, what comes after it does not
+})
+
+test('a token that arrives in parts is masked, also in an error, and thinking stays hidden when the token is a part of its mark', async t => {
+  const { server } = await setup(t, { models: [model('gemma3:4b')] })
+  const text = `My key is ${TOKEN}.`
+  for (let cut = 11; cut < text.length - 1; cut++) {
+    server.behavior.chat = [says(text.slice(0, cut)), 2, says(text.slice(cut)), DONE]
+    const client = withToken(server)
+    const { texts } = await chat(client)
+    client.close()
+    assert.equal(texts.join(''), 'My key is [token].')
+    assert.equal(texts[0], 'My key is ', 'no part of the token is given before it is known')
+  }
+  server.behavior.chat = [says('a'), { error: `no ${TOKEN} here` }]
+  const other = withToken(server)
+  assert.equal((await chat(other)).error.message, 'no [token] here')
+  other.close()
+
+  const thinks = '<think>hidden</think>visible'
+  for (let cut = 0; cut < thinks.length; cut++) {
+    server.behavior.chat = [...lines(thinks.slice(0, cut), thinks.slice(cut)), DONE]
+    const client = withToken(server, 'think')
+    const { texts, thought } = await chat(client)
+    client.close()
+    assert.deepEqual([texts.join(''), thought.reduce((sum, bytes) => sum + bytes)], ['visible', 6])
+  }
+})
+
+test('an error in what listens to an answer or a pull ends that request, and nothing else', async t => {
+  const { client } = await setup(t, { models: [model('m')], behavior: { chat: [says('One'), says(' two'), DONE], pull: [{ status: 'one' }, { status: 'two' }, { status: 'success' }] } })
+  const own = client.own()
+  t.after(() => own.close())
+  const boom = () => { throw new TypeError('One') }
+  await assert.rejects(own.chat({ model: 'm', messages: [] }, { onText: boom, onThinking() {} }), TypeError)
+  await assert.rejects(own.pull('m', { onEvent: boom }), TypeError)
+})
+
+test('an answer that fails says how, without a word of the answer', async t => {
+  const { server, client } = await setup(t, { models: [model('gemma3:4b')] }, { limits: { ...LIMITS, lineBytes: 1000 } })
+  for (const [script, expected] of [
+    [[says('private'), { error: 'out of memory' }], 'server'], [[says('private'), 'close'], 'lost'], [[says('private')], 'lost'],
+    [[says('private'), 'private, no JSON\n', DONE], 'lost'], [[says('private'), says('private'.repeat(200)), DONE], 'too-large']
+  ]) {
+    server.behavior.chat = script
+    const { texts, error } = await chat(client)
+    kind(expected)(error)
+    assert.deepEqual(texts, ['private'])
+    assert.ok(!error.message.includes('private'), error.message)
+  }
+  server.models.length = 0
+  const { error } = await chat(client)
+  assert.deepEqual([error.kind, error.status, error.message], ['server', 404, "model 'gemma3:4b' not found"])
+})
+
+test('an answer without text in its time ends, first the long one, then the short one', async t => {
+  const { server, client } = await setup(t, { models: [model('gemma3:4b')] }, { limits: { ...LIMITS, longMs: 900, silenceMs: 300 } })
+  const nothing = Array.from({ length: 40 }, () => [says(''), 50]).flat()
+  for (const [script, texts, least] of [
+    [[5000], [], 850], [nothing, [], 850], [[says('a'), 5000], ['a'], 250], [[says('a'), ...nothing], ['a'], 250], [[think('a'), 5000], [], 250]
+  ]) {
+    server.behavior.chat = script
+    const start = performance.now()
+    const heard = await chat(client)
+    kind('timeout')(heard.error)
+    const spent = performance.now() - start
+    assert.ok(spent > least && spent < least + 1000, `${spent} ms`)
+    assert.deepEqual(heard.texts, texts)
+  }
+  // The model takes longer to load than a pause may be, and thinking counts as a sign of life.
+  server.behavior.chat = [600, think('a'), 200, think('b'), 200, says('c'), 200, DONE]
+  assert.deepEqual((await chat(client)).texts, ['c'])
+})
+
+test('a chat does not follow a redirect', async t => {
+  const { server: other } = await setup(t)
+  const { server, client } = await setup(t, { behavior: { '/api/chat': { redirect: `${other.url}/api/chat` } } })
+  kind('redirect')((await chat(client)).error)
+  assert.deepEqual([server.requests.length, other.requests.length], [1, 0])
+})
+
+test('a chat that is ended closes its connection and gives nothing that it held back', async t => {
+  const { server } = await setup(t, { models: [model('gemma3:4b')], behavior: { chat: [says('a Secret'), 5000] } })
+  const client = withToken(server)
+  t.after(client.close)
+  const stop = new AbortController()
+  const own = client.own()
+  t.after(own.close)
+  const texts = []
+  const going = own.chat(ASKED, { signal: stop.signal, onText: text => { texts.push(text); setTimeout(() => stop.abort(), 50) } })
+  await assert.rejects(going, kind('cancelled'))
+  await until(() => server.sockets.size === 0)
+  assert.deepEqual(texts, ['a '])
+  // Who hears the last text can still end it.
+  server.behavior.chat = [{ ...DONE, message: { content: 'b Secret' } }]
+  const last = new AbortController()
+  await assert.rejects(client.own().chat(ASKED, { signal: last.signal, onText: text => { texts.push(text); last.abort() } }), kind('cancelled'))
+  assert.deepEqual(texts, ['a ', 'b '])
+})
+
+test('the list says whether a model can chat, where the server tells', async t => {
+  const { client } = await setup(t, { models: [model('a', { capabilities: ['completion', 'vision'] }), model('b', { capabilities: ['embedding'] }), model('c')] })
+  assert.deepEqual((await client.tags()).map(({ chat }) => chat), [true, false, undefined])
+})
+
+test('a token that is a part of a word of the server changes nothing about what a model can do', async t => {
+  const { server } = await setup(t, { models: [model('one', { capabilities: ['completion'] })], token: 'let' })
+  const client = withToken(server, 'let')
+  t.after(() => client.close())
+  assert.equal((await client.tags())[0].chat, true)
 })

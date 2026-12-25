@@ -379,6 +379,45 @@ test('Start brings Ollama up, and Stop asks first and names what runs there', as
   assert.deepEqual([started.length, sent('local.stop')], [1, 2])
 })
 
+test('Stop Ollama names an answer, and ends none that the question did not name', async t => {
+  const { page, box, menu, click, waitFor, text, until } = await onComputer(t, { env: { FAKE_CHAT: 'yes' } })
+  const { orca } = box
+  const here = { serverId: 'local', dest: 'local' }
+  const read = () => orca.request('chat.read', { ...here, version: null }, { panel: 'window 2' })
+  const send = async id => {
+    const { to, chat, turns } = await read()
+    await orca.request('chat.model', { ...here, to, model: 'gemma3:4b' })
+    assert.ok((await orca.request('chat.send', { ...here, to, chat, mark: turns.at(-1)?.answer.id ?? null, id, model: 'gemma3:4b', remote: false, text: 'Hi' })).ok)
+  }
+  await click('Start Ollama')
+  await until(async () => /Running/.test(await text('.server.chosen')))
+  await until(() => page.$('[data-key="models"] .model'))
+  await menu('This computer')
+  await click('Stop Ollama', '[role="menu"]')
+  await waitFor('dialog', /models leave the memory\.\s/)
+  await send('first')
+  await waitFor('dialog', /This also ends the answer of gemma3:4b/)
+  await click('Cancel', 'dialog')
+  await orca.request('chat.stop', { ...here, ids: ['first'] })
+  await until(async () => !/Answering/.test(await text('.server.chosen')))
+  await menu('This computer')
+  await click('Stop Ollama', '[role="menu"]')
+  const { promise, resolve } = Promise.withResolvers()
+  box.hold = (name, input) => name === 'list' && input.kind === 'servers' ? promise : undefined
+  await send('second')
+  await click('Stop Ollama', 'dialog')
+  await waitFor('#toasts', /Something was started on this computer meanwhile, so Ollama was not stopped/)
+  box.hold = undefined
+  resolve()
+  await until(async () => /Answering/.test(await text('.server.chosen')))
+  await menu('This computer')
+  await click('Stop Ollama', '[role="menu"]')
+  await waitFor('dialog', /the answer of gemma3:4b/)
+  await click('Stop Ollama', 'dialog')
+  await waitFor('.empty', /This computer: Not running/)
+  assert.equal((await read()).turns.at(-1).answer.state, 'failed')
+})
+
 test('what Ollama printed is shown when it did not start, and it can be tried again', async t => {
   const { page, click, waitFor, text, buttons } = await onComputer(t, { acts: 'exit' })
   await click('Start Ollama')

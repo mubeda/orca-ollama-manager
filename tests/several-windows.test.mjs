@@ -4,15 +4,15 @@ import { test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 import { TIMES } from '../worker/local.mjs'
 import { TIMINGS } from '../worker/state.mjs'
-import { model } from './fake-ollama.mjs'
+import { DONE, model, says } from './fake-ollama.mjs'
 import { stopped } from './fake-ollama-command.mjs'
 import { fakeOrca } from './fake-orca.mjs'
 import { add, another, setup, until } from './plugin.mjs'
 
 const pull = seconds => Array.from({ length: seconds * 20 }, (_, i) => [{ status: 'pulling', digest: 'sha256:a', total: 1e10, completed: i * 1e6 }, 50]).flat()
 
-// A window that does with each answer what panel/core.js does. `seen` gets every list.
-function openWindow(open, seen = () => {}) {
+// A window that does with each answer what panel/core.js does. `seen` gets every list, and the lists `without` are not read.
+function openWindow(open, seen = () => {}, without = []) {
   const page = open(undefined, undefined, 120_000)
   let closed = false
   const ask = async (name, input) => {
@@ -40,11 +40,11 @@ function openWindow(open, seen = () => {}) {
     for (let [worker, since] = [null, 0]; !closed;) {
       const answer = await ask('state', { worker, since })
       ;({ worker, revision: since } = answer)
-      for (const [kind, head] of Object.entries(answer.lists)) read(kind, head).catch(() => {})
+      for (const [kind, head] of Object.entries(answer.lists)) if (!without.includes(kind)) read(kind, head).catch(() => {})
     }
   }
   follow().catch(() => {})
-  return { ...page, close() { closed = true; page.close() } }
+  return { ...page, ask, close() { closed = true; page.close() } }
 }
 
 // A selected server that has a model, also in memory, and an Ollama on this computer that never answers after Start.
@@ -120,6 +120,46 @@ test('a model that another program loads appears within 7 s in two windows, also
   other.loaded.push({ ...model('two'), size_vram: 5, context_length: 4096 })
   await until(() => times[0] && times[1])
   assert.ok(Math.max(...times) - start <= 7000, `${times.map(time => time - start)} ms`)
+})
+
+for (const windows of [1, 2]) test(`${windows === 1 ? 'one window has' : 'two windows have'} the text of an answer beside a pull within ${windows} s, and Orca refuses nothing`, async t => {
+  const wrote = []
+  const chat = function * () {
+    for (let i = 0; i < 1200; i++) {
+      yield 50
+      wrote.push(Date.now())
+      yield says('a')
+    }
+    yield DONE
+  }
+  const { orca, open, worker, here } = await begin(t, { limit: 120, behavior: { pull: pull(70), chat: () => chat() } })
+  const pages = Array.from({ length: windows }, () => openWindow(open, () => {}, ['running']))
+  const opened = Date.now()
+  await until(() => worker.state.about(here.serverId).state === 'running')
+  const { to, chat: id } = await pages[0].ask('chat.read', { ...here, version: null })
+  assert.ok((await pages[0].ask('model.pull', { ...here, model: 'two', server: 'Other' })).ok)
+  assert.ok((await pages[0].ask('chat.model', { ...here, to, model: 'one' })).ok)
+  assert.ok((await pages[0].ask('chat.send', { ...here, to, chat: id, mark: null, id: '1', model: 'one', remote: false, text: 'Hi' })).ok)
+  let early
+  setTimeout(() => { early = orca.refused.length }, opened + 10_000 - Date.now())
+  const late = await Promise.all(pages.map(async page => {
+    let most = 0
+    for (let [has, length] = [{ version: null }, 0]; ;) {
+      const { worker, chat, version, turns } = await page.ask('chat.read', { ...here, ...has, turns: 1, answer: '1', length })
+      const { offset, text, state } = turns[0].answer
+      assert.equal(offset, length)
+      for (const at of wrote.slice(length, length + text.length)) most = Math.max(most, Date.now() - at)
+      length += text.length
+      has = { worker, chat, version }
+      if (state !== 'writing') {
+        assert.equal(length, 1200)
+        return most
+      }
+    }
+  }))
+  assert.equal(orca.refused.length, early, orca.refused.slice(early).join())
+  assert.ok(Math.max(...late) <= windows * 1000, `${late} ms`)
+  t.diagnostic(`${orca.most()} messages in 10 s, at most ${late} ms late`)
 })
 
 for (const limit of [120, 50]) test(`once the panel is closed in five windows no server is asked, and the pull is told, with ${limit} messages in 10 s`, async t => {

@@ -89,9 +89,6 @@ export function parseToken(value) {
 export const sshAddress = ({ sshUser, sshHost, sshPort }) =>
   `${sshUser ? `${sshUser}@` : ''}${sshPort && sshHost.includes(':') ? `[${sshHost}]` : sshHost}${sshPort ? `:${sshPort}` : ''}`
 
-// What other parts see of a server.
-const visible = ({ tokenKey, ...server }) => ({ ...server, hasToken: Boolean(tokenKey) })
-
 const place = server => server.kind === 'ssh' ? `ssh ${sshAddress(server)} ${server.port}` : server.url
 
 function readList(value) {
@@ -110,13 +107,17 @@ function readList(value) {
 
 // `onWrite` hears of every change at the moment it counts, with the id of a server whose destination or
 // token is another one now, or that is gone.
-export async function openServers({ storage, secrets, protection, busy, onWrite = () => {}, localUrl = 'http://127.0.0.1:11434' }) {
+export async function openServers({ storage, secrets, protection, busy, chatted = () => false, onWrite = () => {}, localUrl = 'http://127.0.0.1:11434' }) {
   const local = { id: LOCAL_ID, kind: 'local', name: 'This computer', url: localUrl, dest: LOCAL_ID }
   const changing = new Set()
   let list = readList(null)
   let problem = null
   let locked = false // Orca did not hand out the list, so nothing may be written over it
   let ended = false // the next worker may have the list already
+
+  // What other parts see of a server. `to` counts the changes of its destination and its token, so a higher one is newer. It
+  // is stored with the list, so it goes on after a restart.
+  const visible = ({ tokenKey, ...server }) => ({ ...server, to: list.changes?.[server.id] ?? 0, hasToken: Boolean(tokenKey) })
   let aside // a stored value that is no list. It stays, and is reported at every start, until the person saves a server.
 
   async function write(next) {
@@ -153,9 +154,10 @@ export async function openServers({ storage, secrets, protection, busy, onWrite 
   function turn(job) {
     const run = last.then(async () => {
       let marked
-      const mark = id => {
+      const mark = (id, chat) => {
         const running = busy(id)
         if (running) throw new InputError('busy', `This has to wait for ${running}.`)
+        if (chatted(id) && !chat) throw new InputError('chat', 'A chat with this server began in the meantime, and this would end it.')
         changing.add(marked = id)
       }
       const store = async next => {
@@ -245,9 +247,10 @@ export async function openServers({ storage, secrets, protection, busy, onWrite 
     }),
 
     save: form => turn(async (mark, store) => {
+      const { token } = form
       const { server, secret, old, other, moved } = read(form)
       unique(server, old?.id)
-      if (old && moved) mark(old.id)
+      if (old && moved) mark(old.id, form.chat)
       await protect(secret)
       const entry = { id: old?.id ?? randomUUID(), dest: other ? randomUUID() : old.dest, ...server }
       if (old?.tokenKey && form.token === undefined) entry.tokenKey = old.tokenKey
@@ -258,6 +261,7 @@ export async function openServers({ storage, secrets, protection, busy, onWrite 
       }
       await store({
         ...list,
+        ...old && moved && { changes: { ...list.changes, [old.id]: (list.changes?.[old.id] ?? 0) + 1 } },
         servers: old ? list.servers.map(other => other === old ? entry : other) : [...list.servers, entry],
         loose: [...list.loose.filter(key => key !== entry.tokenKey), ...old?.tokenKey && old.tokenKey !== entry.tokenKey ? [old.tokenKey] : []]
       })
@@ -271,9 +275,9 @@ export async function openServers({ storage, secrets, protection, busy, onWrite 
       return { server, token: secret, same: !moved }
     },
 
-    remove: (id, dest) => turn(async (mark, store) => {
+    remove: (id, dest, { chat } = {}) => turn(async (mark, store) => {
       const old = changeable(id, dest)
-      mark(id)
+      mark(id, chat)
       await store({
         ...list,
         selected: list.selected === id ? LOCAL_ID : list.selected,

@@ -9,7 +9,7 @@ const copy = value => {
   assert.deepStrictEqual(value, plain, 'not JSON')
   return plain
 }
-const count = value => value && typeof value === 'object' ? 1 + Object.values(value).reduce((sum, part) => sum + count(part), 0) : 0
+export const count = value => value && typeof value === 'object' ? 1 + Object.values(value).reduce((sum, part) => sum + count(part), 0) : 0
 
 function store(map, { strings, closed } = {}) {
   return {

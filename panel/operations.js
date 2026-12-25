@@ -178,7 +178,9 @@ function loadingOn(model) {
 
 function askDelete(model) {
   const running = runningOn(model)
+  const { answering } = selectedServer()
   if (running) toast(TEXT.deleteForm.waits(operationName(running)), 'bad')
+  else if (answering?.is === model.is) toast(TEXT.deleteForm.waits(TEXT.chat.answer(answering.model)), 'bad')
   else openDelete(model)
 }
 

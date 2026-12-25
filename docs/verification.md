@@ -53,6 +53,24 @@ Two windows of Orca at once were not tried. The tests play them (`tests/several-
 
 The first run in Orca showed what no test had: Orca 1.4.317 does not end the requests of a panel that was closed, so the plugin went on reading the servers for up to two minutes and told no notification. Since commit 13b7997 the worker asks the page before it acts.
 
+## The chat (since 0.3.0)
+
+The tests play the whole way with the plugin's own worker, the page in Chrome and a stand-in for Ollama, over HTTP, over HTTPS with a token and through a stand-in for `ssh`. No message was sent to a real model: that would load it on a server of the owner.
+
+| Check | Result |
+|---|---|
+| Messages of two open pages to Orca, with an answer and a pull at the same time for a minute | 2026-12-24 on macOS 27.3: 87 in 10 seconds with the two real pages, where Orca takes 120, and none refused |
+| How late the text of an answer is beside a pull | 2026-12-24 on macOS 27.3, with a part of the text every 50 milliseconds: at most 0.4 seconds in one window and 0.8 in two |
+| The chat view at 280, 400 and 700 pixels in both themes, with a complete, a stopped and a failed answer | 2026-12-24: seen in pictures from Chrome |
+| All tests, with the page in Chrome | 2026-12-25 on macOS 27.3 with Node 26: 892 of 893 pass, and 1 is for another system |
+| The tests of the worker and of SSH in virtual machines | 2026-12-25: 257 of 257 on Linux with Node 26.13. On Windows 11 with Node 26.12, 239 pass, 15 are for other systems, and 3 cannot run because `openssl` is missing in that machine |
+| All tests on GitHub's machines | 2026-12-25, commit dbf0aef: Ubuntu 24.04, 892 pass and 1 is for another system. Windows, 872 pass and 21 are left out. macOS, 891 pass and 1 failed: a test changed the token while the server still answered, which the plugin refuses. Commit 920b409, with that test corrected: the same numbers on all three, and on macOS another test failed, in which the page sent something again before the test had made its next choice. It and eight more tests with a time of this kind are corrected, and a run with that has not been seen here. The run of 5f6da90 had failed on all three; `docs/plans/2026-12-24-chat/reviews/code-review.md` has the causes |
+| A text of 256 KB in the page within 1 second | 2026-12-25: yes on the owner's Mac. Not on GitHub's machines: in two runs a list of 65,536 short items took 1.1 to 2.8 seconds there, and 131,072 empty headings 1.3 to 1.7 on macOS. On the Mac the browser's layout takes about five sixths of the time for that list. The test allows 5 seconds on GitHub's machines |
+| In Orca, on Linux | Pending by hand. 2026-12-25 with Orca 1.4.317 in the virtual machine, a copy of the plugin and a stand-in for Ollama, by a program that pressed the buttons in the page: an answer arrived word by word, and one arrived over a real `sshd`. An answer with a silence of 40 seconds went on while another tab was open, was counted in the status bar, and was complete in the panel afterwards. Stop, Escape and **Regenerate** worked, and **New chat** asked first. After a restart of the plugin the panel said that the chat had ended, and the next message was answered. A press on a link brought Orca's own question with the full address. A search for the messages in Orca's profile and in the plugin's log found none. Copy said that it copied, but the clipboard of the machine did not change. The page had the correction of the place in the conversation in its first form, not in its last |
+| In Orca, on macOS and Windows | Pending |
+| With a real Ollama | Pending |
+| With a screen reader | Pending. The tests read what the page gives to one |
+
 ## The look beside Git Control
 
 2026-12-22: filled, empty, loading, error and confirmation, at 280 and 400 pixels, in both themes (`node tests/shots.mjs`). Codex `gpt-6.3-astra` and Antigravity `gemini-4-neon-high` judged the 20 pictures separately. Both found differences in the first rounds and none in the last.

@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 
 const file = name => new URL(`../panel/${name}`, import.meta.url)
 const read = name => readFileSync(file(name), 'utf8').replaceAll('\r\n', '\n')
-const SCRIPTS = ['core.js', 'servers.js', 'models.js', 'operations.js', 'local.js', 'start.js']
+const SCRIPTS = ['core.js', 'servers.js', 'models.js', 'operations.js', 'local.js', 'markdown.js', 'chat.js', 'start.js']
 
 const style = read('style.css').replace(/<\/style/gi, '<\\/style')
 const script = SCRIPTS.filter(name => existsSync(file(name))).map(read).join('\n').replace(/<\/script/gi, '<\\/script')

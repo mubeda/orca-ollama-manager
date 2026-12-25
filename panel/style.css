@@ -47,7 +47,7 @@ body {
   margin: 0; background: var(--bg); color: var(--text);
   font: 12.5px/1.45 var(--orca-font-sans, system-ui), system-ui, sans-serif; -webkit-font-smoothing: antialiased;
 }
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 h1, h2, h3, p, ul { margin: 0; padding: 0; }
 ul { list-style: none; }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
@@ -145,7 +145,8 @@ button.model-main { cursor: pointer; touch-action: manipulation; }
 .operation-head { display: flex; align-items: flex-start; gap: 6px; }
 .operation-head .model-name { flex: 1; min-width: 0; padding-top: 3px; }
 .section-head > .button:last-child { margin-left: auto; }
-.total + .button:last-child { margin-left: 0; }
+.total ~ .button:last-child { margin-left: 0; }
+@media (max-width: 319px) { .section-head > .button > .icon { display: none; } }
 .mark { padding-top: 4px; color: var(--quiet); }
 .mark.good { color: var(--good); }
 .mark.warn { color: var(--warn); }
@@ -204,6 +205,53 @@ main > .skeleton { padding: 12px; }
 .skeleton i:last-child { width: 100%; }
 @keyframes appear { from { opacity: 0; } }
 @keyframes breathe { to { opacity: .45; } }
+
+/* Chat */
+.chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.chat-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 12px 8px 6px; border-bottom: 1px solid var(--line); }
+.chat-head h1 { flex: 1; min-width: 0; margin: 0; overflow: hidden; font-size: 13.5px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+.chat-head .button[aria-disabled='true'] { cursor: default; opacity: .55; }
+.chat-model { flex: 1 0 100%; order: 1; padding-left: 6px; }
+.chat-model .icon { left: 14px; }
+.chat-model select { text-overflow: ellipsis; }
+.talk { flex: 1; min-height: 0; padding: 12px; overflow: hidden auto; }
+.talk:focus-visible { outline-offset: -2px; }
+.turn { display: grid; gap: 10px; }
+.turn + .turn { margin-top: 16px; }
+.turn > * { min-width: 0; }
+.said { justify-self: end; max-width: 88%; padding: 7px 11px; border: 1px solid var(--line); border-radius: 12px 12px 3px 12px; background: var(--high); }
+.said p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.answer { display: grid; gap: 6px; }
+.answer > * { min-width: 0; }
+.answer > h3 { font-size: 11.5px; font-weight: 600; color: var(--quiet); overflow-wrap: anywhere; }
+.answer-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+/* With kerning the system font of a Mac takes seconds for a word of 250,000 letters. */
+:is(.text, .said p, .chat-field textarea) { font-kerning: none; }
+.text { display: grid; gap: 8px; overflow-wrap: anywhere; }
+.text * { min-width: 0; }
+.text :is(h3, h4, h5, h6) { margin: 4px 0 0; font-size: 13px; font-weight: 650; }
+.text h3 { font-size: 14px; }
+.text :is(ul, ol) { display: grid; gap: 3px; margin: 0; padding-left: 20px; }
+.text ul { list-style: disc; }
+.text li > :is(ul, ol, p, .code, blockquote) { margin-top: 4px; }
+.text blockquote { display: grid; gap: 6px; margin: 0; padding-left: 10px; border-left: 3px solid var(--edge); color: var(--quiet); }
+.text hr { width: 100%; margin: 2px 0; border: 0; border-top: 1px solid var(--line); }
+.text a { color: var(--blue); }
+.text :not(pre) > code { padding: 1px 4px; border-radius: 4px; background: var(--high); font: 11.5px/1.4 var(--mono); }
+.code { border: 1px solid var(--line); border-radius: var(--small); background: var(--raised); }
+.code-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 4px 3px 10px; border-bottom: 1px solid var(--line); color: var(--quiet); font-size: 11.5px; }
+.code pre { max-height: none; border: 0; background: none; white-space: pre; overflow-wrap: normal; }
+.chat-form { display: grid; gap: 6px; padding: 8px 12px 12px; border-top: 1px solid var(--line); }
+.chat-notes { display: grid; gap: 6px; max-height: 30vh; overflow-y: auto; }
+.chat-field { display: flex; align-items: flex-end; gap: 6px; }
+.chat-field textarea {
+  flex: 1; min-width: 0; min-height: 32px; max-height: 33vh; padding: 6px 9px; resize: none; field-sizing: content;
+  border: 1px solid var(--edge); border-radius: var(--small); background: var(--raised);
+}
+.chat-field textarea:focus-visible { outline-offset: -1px; }
+.chat-field textarea::placeholder { color: var(--quiet); opacity: 1; }
+.chat-field .button { min-height: 32px; }
+@media (min-width: 420px) { .chat-model { flex: 0 1 40%; order: 0; padding: 0; } .chat-model .icon { left: 8px; } }
 
 /* Dialogs, side sheets, menus, messages */
 dialog { padding: 0; border: 1px solid var(--line); background: var(--bg); color: var(--text); box-shadow: var(--shadow); }
