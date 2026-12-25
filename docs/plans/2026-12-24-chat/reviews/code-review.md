@@ -559,3 +559,67 @@ Review: code review, round 21. Writers: claude. Reviewer vendor: codex (`gpt-6.3
 ### Review 2: Antigravity
 
 Review: code review, round 21. Writers: claude. Reviewer vendor: antigravity (`gemini-4-neon-high`). Record: cross-vendor review. Verdict: no findings.
+
+## The third run on GitHub (2026-12-25)
+
+Commit 920b409 passed on Ubuntu and Windows, and the two tests that were corrected for it passed on macOS, too. There another test failed, "an older choice that Orca kept back does not come after a newer one" (3 messages in place of 2). In it Orca refuses a choice of a model and the opening of the chat for 200 ms each, and the test makes a newer choice meanwhile. When that takes longer, the page sends the older one again, which is right, because there is no newer one yet. With a pause of 300 ms at either of the two places the test failed on the owner's Mac with the same numbers; which of the two it was on GitHub is not known.
+
+Three runs had each shown another test that a slow machine loses, so all tests of `tests/ui-chat.test.mjs` were run with slowed input: up to 0.4 and up to 0.8 seconds before each click, key press and focus, and up to a quarter of that before each look at one element. Besides the one above, eight failed in one of the two runs or in both. With the page's processor slowed six times none failed. In the failures that were read, the test held something back for a fixed time, or took an earlier reading or list for the one it waited for, or a message ran into the page's time limit, which is a hundredth of the real one there. None shows a fault of the chat.
+
+The tests hold a reading back until they let it go now, or wait for the one with the change in it, and two have longer time limits. The changed tests and their earlier forms were run on versions of the chat without the rule that each is about: both fail on each.
+
+## Round 22 (2026-12-25)
+
+Reviewed: the nine corrected tests and the records after the third run on GitHub.
+
+### Review 1: Codex
+
+Review: code review, round 22. Writers: claude. Reviewer vendor: codex (`gpt-6.3-astra`, effort high). Record: cross-vendor review. Verdict: needs attention, 9 findings.
+
+| # | Finding | Severity | Outcome | Evidence or change |
+|---|---|---|---|---|
+| 1 | The test of the older choice no longer covers a choice that is made during the wait | medium | Fixed | The refusal comes at once, and the test ends the page's wait itself. It fails when the page looks for a newer choice before the wait and not after it. |
+| 2 | The test of the older reading can end before that reading arrives | medium | Fixed | It waits for the message in the conversation, and for the reply to the choice. |
+| 3 | The test of the pending Stop depends on 6 seconds | medium | Fixed | It has the real limit of 60 seconds, also for the list of models, and waits until the page has taken the older reading. |
+| 4 | The test of the list of servers can type before the third destination arrives | medium | Fixed | It waits until the page has read the third one. |
+| 5 | The test of Stop in an older window looks before Stop has ended | medium | Fixed | It waits for the reply and asks the worker whether the answer is still being written. |
+| 6 | The second refusal about the model can be the first one | medium | Fixed | It looks at the reply to each request. |
+| 7 | The message after New chat may never have been sent | medium | Fixed | As finding 6, and the page has seen the end of the second answer before. |
+| 8 | The test of New chat depends on the 8 seconds for the list of models | medium | Fixed | It has 60 seconds, and waits until the worker has the message. |
+| 9 | The record names one of two possible causes | low | Fixed | It says that it is not known which of the two it was. |
+
+### Review 2: Antigravity
+
+Review: code review, round 22. Writers: claude. Reviewer vendor: antigravity (`gemini-4-neon-high`). Record: cross-vendor review. Verdict: needs attention, 4 findings.
+
+| # | Finding | Severity | Outcome | Evidence or change |
+|---|---|---|---|---|
+| 1 | The test of the older reading can end before that reading arrives | medium | Fixed | As finding 2 of review 1. |
+| 2 | The test of the list of servers still waits a fixed 100 ms | medium | Fixed | As finding 4 of review 1. |
+| 3 | The test of the older choice no longer covers a choice that is made during the wait | medium | Fixed | As finding 1 of review 1. |
+| 4 | The records count too few corrected tests | low | Fixed | They are nine: the one that failed on GitHub and eight more. |
+
+## Round 23 (2026-12-25)
+
+Reviewed: the nine tests and the records after round 22.
+
+### Review 1: Codex
+
+Review: code review, round 23. Writers: claude. Reviewer vendor: codex (`gpt-6.3-astra`, effort high). Record: cross-vendor review. Verdict: needs attention, 3 findings.
+
+| # | Finding | Severity | Outcome | Evidence or change |
+|---|---|---|---|---|
+| 1 | In "went on or was discarded elsewhere" the second window can send before it has seen the end of the first answer | medium | Fixed | It waits for that end. |
+| 2 | The same in "New chat does not end what another window sent since" | medium | Fixed | It waits for that end. The file was searched for other tests with this order: there is none. |
+| 3 | The test of the list of servers can send before the page has the newest list | medium | Fixed | It waits until the page has the third destination as running. |
+
+### Review 2: Antigravity
+
+Review: code review, round 23. Writers: claude. Reviewer vendor: antigravity (`gemini-4-neon-high`). Record: cross-vendor review. Verdict: needs attention, 2 findings.
+
+| # | Finding | Severity | Outcome | Evidence or change |
+|---|---|---|---|---|
+| 1 | As finding 1 of review 1 | medium | Fixed | As there. |
+| 2 | As finding 2 of review 1 | medium | Fixed | As there. |
+
+After round 22 all 147 tests of the file pass with input slowed up to 0.4 seconds, and after round 23 the three tests that it changed pass three times of three, with up to 0.4 and twice with up to 0.8 seconds.

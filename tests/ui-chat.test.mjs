@@ -4,10 +4,12 @@ import { test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 import { DONE, model, says } from './fake-ollama.mjs'
 import { fakeOrca } from './fake-orca.mjs'
+import { LIMITS } from '../worker/ollama.mjs'
 import { FAST, TOKEN, another, https, named, open, picture, readable, tabThrough, wide } from './panel.mjs'
 
 const TWO = () => [model('gemma3:4b'), model('qwen3:8b')]
 const never = new Promise(() => {})
+const PATIENT = { speed: 1, limits: { ...LIMITS, checkMs: 60_000 } } // for a test that holds the list of models while it acts in the page
 
 // An answer that the test writes part by part.
 function byHand() {
@@ -109,6 +111,27 @@ function holdList({ ollama }) {
   return () => {
     delete ollama.behavior['/api/tags']
     resolve()
+  }
+}
+
+// What the worker knows of the conversation.
+const known = me => me.box.orca.request('chat.read', { ...local(me), version: null }, { panel: 'window 9' })
+
+// Holds back what the page reads of the conversation until the test gives it, so it knows of no change, however long the test takes.
+// `reply` waits for the reply to something else that the page asked meanwhile.
+function holdReading({ box, until }) {
+  const { promise, resolve } = Promise.withResolvers()
+  const replies = {}
+  box.hold = async (name, input, value) => {
+    if (name === 'chat.read') await promise
+    else replies[name] = value
+  }
+  return {
+    reply: name => until(() => replies[name], `no reply to ${name}`),
+    give() {
+      box.hold = undefined
+      resolve()
+    }
   }
 }
 
@@ -350,25 +373,33 @@ test('the plugin was started again after the reply was lost', async t => {
 })
 
 test('an older choice that Orca kept back does not come after a newer one', async t => {
-  const me = await begin(t)
+  // The page's waits for Orca end when the test says so, and not by the clock.
+  const me = await begin(t, { script: `{
+    const { setTimeout } = window
+    window.waits = []
+    window.setTimeout = (done, ms, ...rest) => ms === 54321 ? window.waits.push(done) : setTimeout(done, ms, ...rest)
+  }` })
   const { orca } = me.box
   const { request } = orca
+  const waits = count => me.until(() => me.page.evaluate(count => window.waits.length === count, count), `not ${count} waits`)
   let kept = 0
   orca.request = (name, input, options) => {
     if (input?.model !== 'qwen3:8b' && input?.shown !== true || kept++ > 1) return request.call(orca, name, input, options)
-    throw Object.assign(new Error('rate_limited'), { code: 'rate_limited', retryAfterMs: 200 })
+    throw Object.assign(new Error('rate_limited'), { code: 'rate_limited', retryAfterMs: 54321 })
   }
   await me.pick('qwen3:8b')
+  await waits(1)
   await me.pick('gemma3:4b')
   await me.click('Back to the lists')
   await me.click('Chat')
+  await waits(2)
   await me.click('Back to the lists')
-  await wait(400)
+  await me.page.evaluate(() => window.waits.forEach(done => done()))
+  await wait(100)
   assert.equal(kept, 2)
   assert.equal((await orca.request('state', { page: 'x', worker: null, since: 0 }, { panel: 'panel' })).chat, false)
   await me.click('Chat')
-  await wait(100)
-  assert.equal(await me.model(), 'gemma3:4b')
+  await me.until(async () => await me.model() === 'gemma3:4b')
 })
 
 test('a choice that is made again counts, whatever the reply to the first one says', async t => {
@@ -500,16 +531,17 @@ test('another model was selected in a second window', async t => {
   await me.pick('gemma3:4b')
   for (const wish of ['chat.send', 'chat.regenerate']) {
     const before = await me.turns()
-    me.box.hold = async name => { if (name === 'chat.read') await wait(300) }
     await other.pick('gemma3:4b')
     await me.until(async () => await me.model() === 'gemma3:4b')
+    const { reply, give } = holdReading(me)
     await other.pick('qwen3:8b')
-    await wait(50)
+    await me.until(async () => (await known(me)).model === 'qwen3:8b')
     assert.equal(await me.model(), 'gemma3:4b')
     if (wish === 'chat.send') await me.send('Next')
     else await me.click('Regenerate')
+    assert.equal((await reply(wish)).error.kind, 'model')
     await me.line(/Another model was selected/)
-    me.box.hold = undefined
+    give()
     await me.until(async () => await me.model() === 'qwen3:8b')
     assert.equal(await me.field(), 'Next')
     assert.deepEqual(await me.turns(), before)
@@ -521,9 +553,12 @@ test('a model that became Remote is not asked before the page says so', async t 
   const me = await begin(t)
   await me.send('Hi')
   await me.ended()
+  const { promise, resolve } = Promise.withResolvers()
+  me.box.hold = async name => { if (name === 'list') await promise }
   Object.assign(me.ollama.models[0], { remote_host: 'https://ollama.com:443', remote_model: 'x' })
   await me.click('Regenerate')
-  await me.line(/now passes messages on.*|leave the server/)
+  await me.line(/now passes messages on/)
+  resolve()
   await me.line(/leave the server, with the conversation so far/)
   await me.line(/now passes messages on/)
   assert.equal((await me.turns())[0].text, 'Hello there')
@@ -568,24 +603,26 @@ test('the conversation went on or was discarded elsewhere', async t => {
   const other = await me.window()
   await me.send('Hi')
   await me.ended()
-  await other.until(async () => (await other.turns()).length === 1)
-  me.box.hold = async name => { if (name === 'chat.read') await wait(400) }
+  await other.last(({ foot }) => /120 tokens/.test(foot)) // the end has reached it, too
+  let held = holdReading(me)
   await other.send('More')
   await other.until(async () => (await other.turns()).length === 2)
   await other.ended()
   assert.equal((await me.turns()).length, 1)
   await me.click('Regenerate')
+  assert.equal((await held.reply('chat.regenerate')).error.kind, 'went-on')
   await me.line(/went on/)
-  me.box.hold = undefined
+  held.give()
   await me.until(async () => (await me.turns()).length === 2)
+  await me.ended()
   assert.equal(me.asked().length, 2)
-  me.box.hold = async name => { if (name === 'chat.read') await wait(400) }
-  await wait(50)
+  held = holdReading(me)
   await other.discard()
   await other.until(async () => (await other.turns()).length === 0)
   await me.send('Late')
+  assert.equal((await held.reply('chat.send')).error.kind, 'went-on')
   await me.line(/went on/)
-  me.box.hold = undefined
+  held.give()
   await me.until(async () => (await me.turns()).length === 0)
   assert.equal(await me.field(), 'Late')
   assert.equal(me.asked().length, 2)
@@ -839,16 +876,15 @@ test('Stop in a window that shows an older answer does not end the newer one', a
   await me.send('a')
   await me.last(({ text }) => text === 'One')
   await other.last(({ text }) => text === 'One')
-  me.box.hold = async name => { if (name === 'chat.read') await wait(500) }
-  await wait(50)
+  const { reply, give } = holdReading(me)
   await other.click('Stop')
   await other.last(({ foot }) => foot === 'Stopped')
   await other.send('b')
   await other.last(({ text }) => text === 'Two')
   await me.click('Stop')
-  await wait(100)
-  assert.equal((await other.turns()).at(-1).foot, '')
-  me.box.hold = undefined
+  await reply('chat.stop')
+  assert.equal((await known(me)).turns.at(-1).answer.state, 'writing')
+  give()
   await me.last(({ text }) => text === 'Two')
 })
 
@@ -895,19 +931,20 @@ test('New chat that comes after the one of another window says nothing', async t
 })
 
 test('New chat does not end what another window sent since', async t => {
-  const me = await begin(t, { answers: [[says('One'), DONE], [says('Two'), DONE]] })
+  const me = await begin(t, { ...PATIENT, answers: [[says('One'), DONE], [says('Two'), DONE]] })
   const other = await me.window()
   await me.send('a')
   await me.ended()
   await other.last(({ text }) => text === 'One')
-  me.box.hold = async name => { if (name === 'chat.read') await wait(500) }
-  await wait(50)
+  await other.ended()
+  const held = holdReading(me)
   const give = holdList(me)
   await other.send('b')
-  await other.line(/Sending/)
+  await me.until(async () => (await known(me)).waiting)
   await me.discard()
+  assert.equal((await held.reply('chat.new')).error.kind, 'went-on')
   await me.line(/went on/)
-  me.box.hold = undefined
+  held.give()
   give()
   await me.last(({ text }) => text === 'Two')
   assert.equal((await me.turns()).length, 2)
@@ -1144,11 +1181,11 @@ test('what another window chooses is taken from a reading that was asked before 
 })
 
 test('a reading that comes after a choice and is older does not undo it', async t => {
-  const me = await begin(t)
+  const me = await begin(t, { reach: ['talks'] })
   const { promise, resolve } = Promise.withResolvers()
   let late
   const other = await me.window({ hold: async (name, input, value) => {
-    if (name !== 'chat.read' || !input.chat) return
+    if (name !== 'chat.read' || !late && !JSON.stringify(value).includes('"Hi"')) return
     if (late) await never
     late = value.model
     await promise
@@ -1157,15 +1194,14 @@ test('a reading that comes after a choice and is older does not undo it', async 
   await me.send('Hi') // a reading with the first model
   await other.until(() => late)
   await other.pick('qwen3:8b')
-  await me.until(async () => await me.model() === 'qwen3:8b')
-  await wait(50)
+  await other.until(() => other.page.evaluate(() => !window.panel.talks.get('local').picked)) // the page has the reply
   resolve()
-  await other.until(async () => (await other.turns()).length + /Sending/.test(await other.lines()) > 0)
+  await other.until(async () => (await other.turns()).length)
   assert.deepEqual([late, await other.model()], ['gemma3:4b', 'qwen3:8b'])
 })
 
 test('Stop that Orca has not taken yet is shown until it is, also when an older reading arrives meanwhile', async t => {
-  const me = await begin(t)
+  const me = await begin(t, PATIENT)
   const { promise, resolve } = Promise.withResolvers()
   let late
   const other = await me.window({ hold: async name => {
@@ -1187,8 +1223,10 @@ test('Stop that Orca has not taken yet is shown until it is, also when an older 
   const orca = refuse(me, 'chat.stop')
   await other.click('Stop')
   assert.equal(await other.main(), 'Stopping…')
+  const readings = () => other.requests.filter(({ name }) => name === 'chat.read').length
+  const before = readings()
   resolve() // it knows of no message
-  await wait(100)
+  await other.until(() => readings() > before) // the page has taken it
   assert.equal(await other.main(), 'Stopping…')
   orca.end()
   await other.until(async () => await other.main() === 'Send')
@@ -2009,7 +2047,7 @@ test('what is typed before the conversation is there stays', async t => {
 
 for (const skipped of [false, true]) test(`a list of servers that is behind the conversation does not take what was typed since${skipped ? ', also when it is about a change that the page never heard of' : ''}`, async t => {
   const far = await another(t, { ...https(TOKEN), models: TWO() })
-  const me = await begin(t, { servers: [{ name: 'Far', address: far.url, token: TOKEN }] })
+  const me = await begin(t, { servers: [{ name: 'Far', address: far.url, token: TOKEN }], reach: ['talks', 'selectedServer'] })
   const { id, dest } = me.at[0]
   const change = token => me.box.worker.servers.save({ id, dest, input: { kind: 'address', name: 'Far', address: far.url }, token, chat: true })
   const { to } = me.box.worker.servers.get(id, dest)
@@ -2019,7 +2057,9 @@ for (const skipped of [false, true]) test(`a list of servers that is behind the 
   me.box.hold = async (name, input, value) => {
     if (deaf && name === 'chat.read' && value.to !== to) return 'lost'
     if (name !== 'list' || input.kind !== 'servers') return
-    behind.push(value.items.find(one => one.id === id).to)
+    const its = value.items.find(one => one.id === id).to
+    if (its === to) return // from before the first change
+    behind.push(its)
     await promise
   }
   await me.write('old')
@@ -2029,15 +2069,19 @@ for (const skipped of [false, true]) test(`a list of servers that is behind the 
   if (!skipped) await me.until(async () => await me.field() === '')
   await change(TOKEN)
   deaf = false
-  await me.until(async () => await me.field() === '')
   const third = me.box.worker.servers.get(id, dest).to
   assert.equal(new Set([to, second, third]).size, 3)
-  await me.until(() => me.requests.filter(({ name }) => name === 'chat.read').at(-1).input.chat !== null)
-  await wait(100)
+  await me.until(() => me.page.evaluate((id, third) => { // the page has read the third one
+    const { to, chat } = window.panel.talks.get(id)
+    return to === third && chat !== null
+  }, id, third))
+  assert.equal(await me.field(), '')
   await me.write('new')
   resolve()
-  await me.until(() => behind.at(-1) === third)
-  await wait(100)
+  await me.until(() => me.page.evaluate(third => { // the page has the newest list
+    const { to, state } = window.panel.selectedServer()
+    return to === third && state === 'running'
+  }, third))
   assert.equal(await me.field(), 'new')
   await me.until(async () => await me.model() === 'gemma3:4b')
   await me.enter()
