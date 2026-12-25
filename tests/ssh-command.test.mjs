@@ -102,6 +102,20 @@ test('a host that looks like an option never reaches a process', async () => {
   assert.equal(runs.length, 1)
 })
 
+test('on Windows a host or user with a % starts nothing, because cmd.exe would put a variable in its place, and an IPv6 zone is kept', async () => {
+  const start = (sshHost, platform, sshUser) => {
+    const { run, runs } = client({ [sshHost]: { config: { proxyjump: 'hop' } } })
+    return { runs, done: sshArguments({ server: { ...server('gpu-box'), sshHost, sshUser }, program: 'ssh', platform, run }) }
+  }
+  for (const [host, user] of [['a%USERNAME%.example'], ['100%'], ['gpu-box', '%USERNAME%']]) {
+    const { runs, done } = start(host, 'win32', user)
+    await assert.rejects(done, { kind: 'ssh', message: 'Windows can read the “%” in the host or user name as a variable, so no connection was started.' })
+    assert.equal(runs.length, 0)
+    await start(host, 'linux', user).done
+  }
+  await start('fe80::1%en0', 'win32').done
+})
+
 // Jump hosts
 
 test('a jump host gets a command with the same options, and every part of it in quotes', async () => {

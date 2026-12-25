@@ -1,7 +1,7 @@
 # Chat with a model
 
 Status: Approved 2026-12-24
-Spec: spec.md (Status line: Approved 2026-12-24, revision 2, sha256 d8f49b6bcbd8)
+Spec: spec.md (Status line: Approved 2026-12-24, revision 2, sha256 5c7adde4d3f4)
 Repository: this repository
 Base: main
 Scenario coverage: v1

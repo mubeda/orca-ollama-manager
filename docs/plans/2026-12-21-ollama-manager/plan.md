@@ -1,7 +1,7 @@
 # Ollama Manager for Orca
 
 Status: Approved 2026-12-21 (by Codex `gpt-6.3-astra`, approvals delegated by the user)
-Spec: spec.md (Status line: Approved 2026-12-22, revision 5, sha256 44f4690cfe2f)
+Spec: spec.md (Status line: Approved 2026-12-22, revision 5, sha256 df8c71c3451e)
 Repository: this repository
 Base: main
 Scenario coverage: v1

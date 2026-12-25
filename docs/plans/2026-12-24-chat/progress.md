@@ -1,7 +1,7 @@
 # Progress: Chat with a model
 
 Plan: plan.md
-Spec: spec.md (sha256 d8f49b6bcbd8)
+Spec: spec.md (sha256 5c7adde4d3f4)
 Plan status: Approved 2026-12-24
 Plan review: 3 rounds by Codex and Antigravity, a fourth for the last corrections (reviews/)
 Written by: claude
@@ -52,3 +52,5 @@ Branch: feat/chat
 - 2026-12-25 04:42 Codex, to which the owner delegated approvals, approved the commit and the push of the two corrected tests and of these records. Merging and releasing 0.3.0 wait for the owner.
 - 2026-12-25 GitHub's run of 920b409 passed on Ubuntu and Windows; on macOS one test failed that had not failed before, by a time of its own. With slowed input eight more tests of the chat view failed on the owner's Mac for reasons of this kind. All nine are corrected, tests and records only. A run with that is pending.
 - 2026-12-25 08:32 Rounds 22 and 23 of the code review are processed, all findings fixed. Codex, to which the owner delegated approvals, approved the commit and the push of the nine corrected tests and of these records. The owner asked for the merge once all three checks pass.
+- 2026-12-25 GitHub's run of 5f05cf6 passed on Ubuntu, macOS and Windows. Pull request 10 is merged into main (b3d1dab), whose own run passed on all three too, and 0.3.0 is released from that commit, both at the owner's word.
+- 2026-12-25 09:40 The wording about sources in the spec is shorter, at the owner's request. No requirement, scenario, limit or decision changed. sha256 d8f49b6bcbd8 is 5c7adde4d3f4 now.

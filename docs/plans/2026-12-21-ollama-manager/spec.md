@@ -2,7 +2,7 @@
 
 Status: Approved 2026-12-22 (revision 5, by Codex `gpt-6.3-astra`, approvals delegated by the user)
 Size: full    Mode: quick    Type: feature
-Source: conversation 2026-12-21 (a new Orca plugin to control local and remote Ollama servers, using the Git Control plugin and File-Burrito as examples)
+Source: conversation 2026-12-21 (a new Orca plugin to control local and remote Ollama servers, using the Git Control plugin as an example)
 Scenario format: v1
 Revision: 5
 
