@@ -517,3 +517,45 @@ Review: code review, round 19. Writers: claude. Reviewer vendor: antigravity (`g
 | 3 | The table of the first run on GitHub names round 17 for the last form | low | Fixed | It names both rounds. |
 
 After this round only tests and records changed.
+
+## Round 20 (2026-12-25)
+
+Reviewed: what changed after round 19, and whether the newest tests depend on fonts.
+
+### Review 1: Codex
+
+Review: code review, round 20. Writers: claude. Reviewer vendor: codex (`gpt-6.3-astra`, effort high). Record: cross-vendor review. Verdict: needs attention, 1 finding.
+
+| # | Finding | Severity | Outcome | Evidence or change |
+|---|---|---|---|---|
+| 1 | The test of the narrower panel looks for a place that other fonts may not have | medium | Fixed | The test puts the view there itself. It fails without the check of the width, three times of three. |
+
+### Review 2: Antigravity
+
+Review: code review, round 20. Writers: claude. Reviewer vendor: antigravity (`gemini-4-neon-high`). Record: cross-vendor review. Verdict: needs attention, 1 finding.
+
+| # | Finding | Severity | Outcome | Evidence or change |
+|---|---|---|---|---|
+| 1 | The same | medium | Fixed | As finding 1 of review 1, and not with the proposed wider search, which would still depend on the fonts. |
+
+## The second run on GitHub (2026-12-25)
+
+Commit dbf0aef passed on Ubuntu and Windows, and none of the failures of the first run came back. On macOS one other test failed, "a late reading of the conversation with an earlier token is not shown". It tried to save another token as soon as the message was in the conversation, and the plugin refuses that while a server answers. With an answer that takes 1.5 seconds it failed on the owner's Mac with the same message, three times of three. It waits for the end of the answer now, passes three times of three with the slow answer, and still fails when the page takes a late reading. The other tests that change a server and allow it to end a chat were looked through: none has this order.
+
+## Round 21 (2026-12-25)
+
+Reviewed: the two corrected tests and the records after the second run on GitHub.
+
+### Review 1: Codex
+
+Review: code review, round 21. Writers: claude. Reviewer vendor: codex (`gpt-6.3-astra`, effort high). Record: cross-vendor review. Verdict: needs attention, 3 findings.
+
+| # | Finding | Severity | Outcome | Evidence or change |
+|---|---|---|---|---|
+| 1 | The test of the late reading waits 200 ms and can end before the page has taken that reading | medium | Fixed | It waits until the page asks again, which it does after it has taken one. |
+| 2 | The second window can send before it has read the conversation | medium | Fixed | It waits for the model, as other tests with two windows do. |
+| 3 | The record says that a part of the answer was there, which nobody saw | low | Fixed | It says what the test did. |
+
+### Review 2: Antigravity
+
+Review: code review, round 21. Writers: claude. Reviewer vendor: antigravity (`gemini-4-neon-high`). Record: cross-vendor review. Verdict: no findings.

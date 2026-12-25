@@ -1611,22 +1611,12 @@ test('who sees the end because the panel gets higher stays there when it gets lo
 
 test('who reads further up is not taken to the end when a narrower panel moves the lines to where the end was', async t => {
   const { step, left } = await long(t, 40)
-  const up = await step(view => {
-    const end = view.scrollHeight - view.clientHeight
-    for (let up = 30; up < end; up += 10) {
-      document.body.style.width = ''
-      view.scrollTop = end - up
-      document.body.style.width = '280px'
-      if (Math.abs(view.scrollTop - end) < 12) return up
-    }
-  })
-  assert.ok(up, 'there is such a place')
-  await step(() => { document.body.style.width = '' })
-  await step((view, up) => { view.scrollTop = view.scrollHeight - view.clientHeight - up }, up)
+  await step(view => { view.scrollTop -= 200 })
   await step(view => {
     const end = view.scrollHeight - view.clientHeight
     document.body.style.width = '280px'
-    if (Math.abs(view.scrollTop - end) >= 24) throw new Error('the lines are somewhere else')
+    if (view.scrollHeight - view.clientHeight < end + 100) throw new Error('the text needs no more lines')
+    view.scrollTop = end // where the browser moves the view to depends on the fonts
     view.dispatchEvent(new Event('scroll'))
   })
   assert.ok(await left() > 24)
@@ -2102,12 +2092,16 @@ test('a late reading of the conversation with an earlier token is not shown', as
     late = value.to
     await promise
   }
+  await other.until(async () => await other.model() === 'gemma3:4b') // it has read the conversation, so it can send
   await other.send('earlier')
   await me.until(() => late !== undefined)
+  await other.ended() // the token cannot be changed while the server answers
   await save({ id, dest, input: { kind: 'address', name: 'Far', address: far.url }, token: TOKEN, chat: true })
   await me.until(async () => (await me.page.evaluate(() => window.panel.selectedServer())).to === get(id, dest).to)
+  const reads = () => me.box.requests.filter(({ name }) => name === 'chat.read').length
+  const before = reads()
   resolve()
-  await wait(200)
+  await me.until(() => reads() > before) // the page asks again when it has taken the late one
   assert.deepEqual([await me.turns(), await me.lines()], [[], '']) // this window had no message on its way
 })
 

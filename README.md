@@ -111,7 +111,7 @@ The tests use stand-ins for Ollama and `ssh`. They never start your Ollama, chan
 | A host that Orca is connected to is offered, from the plugin in Orca | pending: offered yes, form opened filled in, the saved host seen Running with its models; the press on Save itself was not seen | not planned | not planned |
 | Start and Stop with a stand-in `ollama`, from the plugin in Orca | yes | yes | yes |
 | Start with the real Ollama | yes | not planned | not planned |
-| Chat, with a stand-in for Ollama, in Chrome | yes | pending | pending |
+| Chat, with a stand-in for Ollama, in Chrome | yes | yes | yes |
 | Chat, with a stand-in for Ollama, from the plugin in Orca | pending | pending: seen working when a program pressed the buttons, not yet by hand, and Copy not confirmed | pending |
 | Chat, with a real Ollama | pending | pending | pending |
 
