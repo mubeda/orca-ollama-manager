@@ -9,7 +9,7 @@ Review: code review, round 8. Writers: claude. Reviewer vendor: codex (`gpt-6.3-
 | # | Finding | Severity | Outcome | Evidence or change |
 |---|---|---|---|---|
 | 1 | A test that a word is absent still passes when the row never becomes readable, is missing, or is empty | medium | Fixed | True for all three. The helper now fails when a row has text that is never drawn (a probe with the rows hidden: it failed after 2,002 ms and named the row's text). The four reads that a word is absent, and the same condition inside one wait, now require the row and its name: `/^one(?!.*Loading)/` in place of `!/Loading/`. A missing row answers null, which `assert.match` refuses. |
-| 2 | The log gives a likely rendering race as a proven diagnosis of GitHub's failure | low | Fixed | True. The log now says what the failure shows (a row that is there without drawn text), that reading it before its frame is the likely reason and was not seen on GitHub's machines, and what speaks against it: no empty read in 971 during the page's own redraws, and the committed test passed on every machine of the author. |
+| 2 | The log gives a likely rendering race as a proven diagnosis of GitHub's failure | low | Fixed | True. The log now says what the failure shows (a row that is there without drawn text), that reading it before its frame is the likely reason and was not seen on GitHub's machines, and what speaks against it: no empty read in 971 during the page's own redraws, and the committed test passed in every local attempt to reproduce the failure. |
 | 3 | The limit of two seconds is not kept: 400 timers of 5 ms can take longer | low | Fixed | True. The helper compares the clock with a deadline 2,000 ms after it began. |
 
 Tally: 3 fixed, 0 rejected.

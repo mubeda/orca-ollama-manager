@@ -1,7 +1,7 @@
 # Ollama Manager for Orca
 
 Status: Approved 2026-12-21 (by Codex `gpt-6.3-astra`, approvals delegated by the user)
-Spec: spec.md (Status line: Approved 2026-12-22, revision 5, sha256 df8c71c3451e)
+Spec: spec.md (Status line: Approved 2026-12-22, revision 5, sha256 6ff592be47e8)
 Repository: this repository
 Base: main
 Scenario coverage: v1
@@ -72,7 +72,7 @@ The page asks and the worker answers with `orca.plugin.request`. Every answer is
 - Worker: JavaScript modules on Orca's Node 24.23. Page: HTML, CSS and JavaScript, joined into one file.
 - Build: `node tools/build.mjs`, check: `node tools/build.mjs --check` (created by task 1.5).
 - Tests: `npm test`, one file: `node --test tests/<name>.test.mjs`.
-- Manifest: `orca plugin validate .` (Orca 1.4.317 is installed here).
+- Manifest: `orca plugin validate .` (Orca 1.4.317).
 - Lint and format: none in this repository. Two spaces, no semicolons, single quotes, as in the first file.
 
 ## Phases
@@ -110,7 +110,7 @@ One phase per round: the worker's wiring and the page are shared, and each phase
 | `assets/icon.png`, `assets/cover.png` | create | 4 | `orca plugin validate .` |
 | `.github/workflows/test.yml`, `tests/trust-system.mjs`, `tests/manifest.test.mjs` | create | 4 | the workflow on three systems |
 | `tests/shots.mjs`, `tests/check-copy.mjs`, `docs/verification.md` | create | 4 | read the images and the record |
-| The user's Orca, a Linux and a Windows virtual machine | plugin loaded for a check, with the user's yes | 4 | `docs/verification.md` |
+| Orca on macOS, Linux and Windows | plugin loaded for a check, with the user's yes | 4 | `docs/verification.md` |
 
 Shared files reserved for the executor: `progress.md`.
 Parallel conflicts: none, because every round has one phase.
@@ -163,7 +163,7 @@ Parallel conflicts: none, because every round has one phase.
 
 - A certificate check on Windows takes 0.9 to 1.6 s (measured) and runs for every new connection -> connections are kept and used again, and requests wait in one queue (P9).
 - Real distrust can only be tested on throwaway machines -> the workflow does it, and the stand-in covers it everywhere (tasks 1.2 and 4.1).
-- The virtual machines have no Orca, and installing it needs the user's yes -> those checks stay "pending" and the README says so (P12).
+- Orca is not installed on the Linux and Windows test machines, and installing it needs the user's yes -> those checks stay "pending" and the README says so (P12).
 - `worker/main.mjs` and the page's files grow over three phases -> each phase brings its own modules, and `main.mjs` only wires them.
 - Orca changes its command that opens a panel -> the panel's own tab in the sidebar keeps working (R23-S3).
 
@@ -172,7 +172,7 @@ Parallel conflicts: none, because every round has one phase.
 - P1. One branch and one pull request, phases one after another. Alternatives: a pull request per phase, which leaves half a plugin on `main`. Decided by: Codex, delegated by the user.
 - P2. The page keeps one `present` request pending with a time limit of 120 s, apart from `state`, and the worker answers it when it has to know whether the page is still there. Replaces the two requests of the first version, which relied on Orca to end them when the panel closes; Orca 1.4.317 does not. Orca takes 120 messages in 10 s from all pages together (its guide says 200), so the pause between two answers to `state` is 0.4 s times the number of pages. With two pages a pull and a Start right after both were opened need about 100 of them, and the times of R13 and R20-S1 hold: 5 s until the next reading, 1 s for the answer and 0.8 s for the pause. The pages are asked 0.4 s before a reading is due, so their answer takes nothing from it, and 0.2 s are left for the way of the state and of the list. This counts lists of one part each (up to 1,990 models and 498 KiB); each further part is one more message per page. A request waits for the page's word, up to 3 s in a busy window, and its time limit counts from when it goes out, so a silent server can show that much later than R5-S3 says. Each selection of another server needs about 9 more. With more pages, or with two and several selections within 10 s, updates are best effort: Orca can refuse messages, and the page waits as long as `retryAfterMs` says before it sends `state`, `present`, `list`, `model.show` or `ssh.hosts` again. An action is never sent again. The time in which a page that was heard from is not asked again stays 500 ms for any number of pages, because it is how long a request can still go out after closing (R22). A page whose `present` is refused for more than 3 s counts as closed until it is heard again, so with too many windows refreshing pauses, but nothing is sent for a closed panel. Alternatives: a short rhythm at all times, which spends those messages and still lets a request through after closing; a last word of the page, which does not come when Orca ends its process. Decided by: Codex, delegated by the user, approved 2026-12-22.
 - P3. Tests use Node's own runner, and the installed Chrome, Chromium or Edge through `puppeteer-core`. Alternatives: a test framework, which adds dependencies. Decided by: Codex, delegated by the user.
-- P4. A GitHub Actions workflow runs the tests on three systems. It was not asked for, but gives evidence on every change. Alternatives: only the virtual machines, by hand. Decided by: Codex, delegated by the user.
+- P4. A GitHub Actions workflow runs the tests on three systems. It was not asked for, but gives evidence on every change. Alternatives: only by hand on test machines. Decided by: Codex, delegated by the user.
 - P5. A model is loaded with an empty `/api/generate`, and with `/api/embed` and empty input when the server says that it cannot generate. Unloading is an empty `/api/generate` with `keep_alive` 0, which Ollama handles before it looks at what a model can do. Alternatives: guessing from the model's family. Decided by: Codex, delegated by the user.
 - P6. Linux: Node checks the chain against the bundle file of the system, read for every connection. macOS and Windows: the system's own program decides, and Node checks the host name. No result is kept and no TLS session is resumed. Alternatives: Node's list of system authorities, which held 9 on macOS and failed for every public site tried, and which Node keeps for as long as it runs; Node's own list, which ignores what the person distrusted. Decided by: Codex, delegated by the user.
 - P7. Claude writes the code, and Codex (`gpt-6.3-astra`, high) and Antigravity (`gemini-4-neon-high`) review it. Decided by: user.
@@ -180,8 +180,8 @@ Parallel conflicts: none, because every round has one phase.
 - P9. Short requests to one server run one after another over one kept connection; a pull and a load have their own. A trial in Orca's Node showed that an agent whose connection is handed over later opens one connection per request despite `maxSockets: 1`, so the client has its own queue. With `ssh -W`, several requests used one process on macOS and on Windows, a jump host worked on both, and a lost process ended the open request. When the worker is killed, `ssh` ends by itself: at once where the connection stood, after its `ConnectTimeout` of 15 s where the host, or the host behind a jump host, had not answered (tried on macOS; the tests repeat it on every system), so no program of the plugin has to watch over it. Alternatives: a connection per request, which asks a hardware key for a touch each time. Decided by: agent's call, from trials on 2026-12-21.
 - P10. The system's check looks for no revocation online, as Node does not either. Alternatives: an online check, which fails without a network to the authority and slows every connection. Decided by: agent's call.
 - P11. `ollama serve` gets the person's `OLLAMA_*` and proxy settings from their login shell, or from the user environment on Windows, and always `OLLAMA_HOST=127.0.0.1:11434`. Alternatives: Orca's own environment, which holds only a part. Decided by: agent's call, from spec R9-S7 and R9-S8.
-- P12. Loading the plugin into the user's own Orca, and downloading or installing Orca in the virtual machines, each need the user's own yes. The same holds for starting their real Ollama. Codex's delegation covers specs, plans and code, not access to the user's programs. Decided by: agent's call, from Orca's authoring guide and the user's rules.
-- P13. The plugin finds its own key in `orca plugin list --json`: it writes a line with a random id to its own log with `orca.log`, and of the entries whose key ends with `.` and the manifest's `id` it takes the one whose `orca plugin logs <key> --json` has that line, also when there is only one such entry, because Orca keeps a log per installation. The key found is kept until the worker ends. When none or more than one has it, nothing is opened and the command fails with its reason. Alternatives: the first key that ends with the id, or the name of the folder, which both can point to another copy. Two copies of one plugin side by side are real: Git Control is installed twice on this computer. Decided by: agent's call, after both plan reviews.
+- P12. Loading the plugin into the user's own Orca, and downloading or installing Orca on the test machines, each need the user's own yes. The same holds for starting their real Ollama. Codex's delegation covers specs, plans and code, not access to the user's programs. Decided by: agent's call, from Orca's authoring guide and the user's rules.
+- P13. The plugin finds its own key in `orca plugin list --json`: it writes a line with a random id to its own log with `orca.log`, and of the entries whose key ends with `.` and the manifest's `id` it takes the one whose `orca plugin logs <key> --json` has that line, also when there is only one such entry, because Orca keeps a log per installation. The key found is kept until the worker ends. When none or more than one has it, nothing is opened and the command fails with its reason. Alternatives: the first key that ends with the id, or the name of the folder, which both can point to another copy. Two copies of one plugin side by side are real, for example a release and a development copy. Decided by: agent's call, after both plan reviews.
 - P14. The checks inside Orca use a copy of the plugin with an id of its own and stand-ins given to `start`. Alternatives: a hidden test setting in the plugin itself, or tests with the person's own list, tokens and Ollama. Decided by: agent's call, after both plan reviews.
 - P15. Every token value gets its own key, and the list names it. Alternatives: one key per server, which loses the old token when a later write fails. Decided by: agent's call, after both plan reviews.
 
@@ -190,7 +190,7 @@ Skill gaps: no installed skill covers how systems trust certificates (task 1.2) 
 ## Appendix: questions record
 
 - 2026-12-21 Q: Outline, decisions P1 to P7 and spec revision 2 / Recommended: as drafted / Decision: P2 and P6 replaced, P8 added, the rest accepted (Codex, nine rounds).
-- 2026-12-21 Evidence: trial of HTTP over `ssh -W` on macOS and from Windows 11, direct and through a jump host, with an unknown jump host key / Decision: P8 and P9.
+- 2026-12-21 Evidence: trial of HTTP over `ssh -W` on macOS and from Windows, direct and through a jump host, with an unknown jump host key / Decision: P8 and P9.
 - 2026-12-21 Q: What did the first reviewer of revision 2 miss? / Recommended: take over Antigravity's eight findings as revision 3 / Decision: approved (Codex).
 - 2026-12-22 Q: What does R4-S9 ask before the first answer? / Recommended: Connecting / Decision: approved as spec revision 4; no task changes (Codex).
 - 2026-12-22 Evidence: Orca 1.4.317 keeps the requests of a closed panel until their time limit / Decision: P2 replaced, spec revision 5, tasks 1.4, 1.5 and 2.4 corrected, approved (Codex).

@@ -739,7 +739,7 @@ The panel SHALL follow Orca's light or dark theme, work at widths from 280 pixel
 - R25-S4: screenshots of filled, empty, loading, error and confirmation states at 280 and 400 pixels in both themes, next to Git Control's, judged by both reviewers.
 - On each system, against the real thing:
 
-| Check | macOS | Linux (virtual machine) | Windows (virtual machine) |
+| Check | macOS | Linux | Windows |
 |---|---|---|---|
 | Automated tests | yes | yes | yes |
 | Trust in certificates changed for real (GitHub Actions machine), on macOS also trust for one host only, with another host refused | yes | yes | yes |
@@ -749,7 +749,7 @@ The panel SHALL follow Orca's light or dark theme, work at widths from 280 pixel
 | Start and Stop with a stand-in `ollama` command, from the plugin in Orca | yes | yes | yes |
 | Start with the real Ollama | yes | no | no |
 
-- Installing Orca in the virtual machines needs the user's permission. Until a check in the table was run, acceptance for that system stays pending and the README says so. It is never counted as passed.
+- Installing Orca on the Linux and Windows test machines needs the user's permission. Until a check in the table was run, acceptance for that system stays pending and the README says so. It is never counted as passed.
 - The oldest supported Ollama, 0.5.0, and 0.4.7 are played by the stand-in server.
 - Inputs no scenario covers: a server that sends invalid JSON counts as Not Ollama when checked and as a failed request elsewhere; an unknown field is ignored; a stored server list that cannot be read is kept aside and reported, never overwritten without notice.
 

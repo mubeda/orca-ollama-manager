@@ -16,7 +16,7 @@ After its own scroll and two frames, the helper looks itself whether the button 
 
 ## Measured
 
-On the author's Mac, the one test:
+On a Mac, the one test:
 
 | Run | Helper before | Helper now |
 |---|---|---|

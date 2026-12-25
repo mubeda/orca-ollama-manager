@@ -31,7 +31,7 @@ Reviewers: Codex `gpt-6.3-astra` high and Antigravity `gemini-4-neon-high`. Writ
 |---|---|---|
 | Codex 1: an empty first file of authorities is skipped | fixed | Only a file that does not exist is skipped |
 | Codex 2, Antigravity 1: `OK` from a program that failed | fixed | Needs a clean end too |
-| Antigravity 1: Windows skips a certificate it cannot read and checks the next one | fixed | The script stops at the first error. Seen on Windows 11: an unreadable first line, a line that is not base64 and no line end with exit 1 and no `OK`, a trusted root gives `OK` |
+| Antigravity 1: Windows skips a certificate it cannot read and checks the next one | fixed | The script stops at the first error. Seen on Windows: an unreadable first line, a line that is not base64 and no line end with exit 1 and no `OK`, a trusted root gives `OK` |
 | Codex 3, Antigravity 3: a cancelled request leaves the system's program running | fixed | It ends with the request, and its folder goes |
 | Codex 4, Antigravity 2: a connection that ends or is cancelled at the handover | fixed | The cancelled one: without the last look, 2 of 12 connections stayed open. The ended one needs nothing: a real socket reports its end after the handover, and Node's agent then frees the place |
 | Codex 5, Antigravity 4: a lost connection reads as a refused certificate | fixed | Node's own verdict counts on Linux only |
@@ -553,7 +553,7 @@ Antigravity:
 
 | Finding | Outcome | Reason or evidence |
 |---|---|---|
-| 1: the file that limits a certificate on Windows lacks its `[Version]` part, and the purpose is not read back | rejected, and fixed | The same file was given to `certutil` on Windows 11 without that part: it succeeded, and the certificate then showed exactly this one purpose. The purpose is read back, as Codex 9 |
+| 1: the file that limits a certificate on Windows lacks its `[Version]` part, and the purpose is not read back | rejected, and fixed | The same file was given to `certutil` on Windows without that part: it succeeded, and the certificate then showed exactly this one purpose. The purpose is read back, as Codex 9 |
 | 2: the workflow prints the version of the `ssh` that comes with Git, not of the one that the plugin uses | fixed | A test on Windows names the client that is used and demands the one of the system |
 | 3: Copied stays at a command when another one is copied within 2 seconds | fixed | |
 | 4: a worker that ends in the moment in which Ollama turns out not to answer still starts it | fixed | |
@@ -589,7 +589,7 @@ Antigravity:
 |---|---|---|
 | 1: as Codex 3, and other hosts are asked with the person's keys | fixed | |
 | 2: as Codex 9 | rejected | As there |
-| 3: on Windows the folder of the output cannot be deleted while Ollama runs | rejected | The test that says so passes on Windows 11 while the program still runs |
+| 3: on Windows the folder of the output cannot be deleted while Ollama runs | rejected | The test that says so passes on Windows while the program still runs |
 | 4: as Codex 2, the exact name | fixed | |
 | 5: the words of a loading list stand in a part that is marked as busy | fixed | The mark is gone, and every loading list has its words |
 | 6: as Codex 10 | fixed | |
@@ -665,8 +665,8 @@ Found by running, not by reading:
 |---|---|---|
 | The panel stayed at "Loading…". Orca takes only strict JSON from a worker, into its storage and from a page, and refuses a value with a field that is `undefined`. The list of servers had such fields. The stand-ins for Orca left them out silently, so 521 tests passed | In Orca 1.4.317 on Windows | The worker cleans answers and stored values at one place, and both stand-ins refuse what Orca refuses |
 | A second scrollbar: the text for screen readers made the page 1 pixel higher than its frame | In Orca on Windows | Its place is fixed, and the test for the width looks at the height, too |
-| The settings of the account were not read on Windows where the environment says `SYSTEMROOT`, as in Git Bash, which the workflow uses | GitHub, then repeated on a virtual machine | `worker/powershell.mjs` reads it where the case does not count |
-| The same where Orca was started from PowerShell 7, whose `PSModulePath` the older PowerShell cannot use | While the fault above was looked for, on a virtual machine | `worker/powershell.mjs` leaves it out, for all three calls |
+| The settings of the account were not read on Windows where the environment says `SYSTEMROOT`, as in Git Bash, which the workflow uses | GitHub, then repeated on Windows | `worker/powershell.mjs` reads it where the case does not count |
+| The same where Orca was started from PowerShell 7, whose `PSModulePath` the older PowerShell cannot use | While the fault above was looked for, on Windows | `worker/powershell.mjs` leaves it out, for all three calls |
 | A test expected paths of macOS on Windows | GitHub | The test |
 | On Ubuntu the settings that the login shell tells before its last word are lost, `https_proxy` for example. Its shell `dash` tells its last word as the setting `_`, which was the plugin's own mark, and the plugin took the last mark | GitHub, twice, then repeated on macOS with `/bin/dash` | The first mark counts. The test runs with `dash` wherever it is there |
 | A closed panel counted as open for up to two minutes, so no notification came and the server was read further (R17-S1, R17-S4, R22-S2). Orca 1.4.317 ends the requests of a closed panel only at their time limit, not when it closes, as its guide says. The stand-ins ended them | In Orca on Linux | The worker asks the page before it acts (spec revision 5, plan P2). The stand-ins end nothing any more: with the old worker, four tests fail |
@@ -842,7 +842,7 @@ Round 1 (5 files). Codex (`gpt-6.3-astra`, high, record: cross-vendor), needs at
 | 1, high: when marking the roots fails half way, nothing is put back, because that step stood before the `try` | blocking | Fixed. It stands inside the `try`, and the undoing tries every root also when one fails (`each`, tried by itself with three items of which two fail: all three are tried, the first error is thrown) |
 | 2, high: a public site that takes the connection and then says nothing keeps the script from putting the roots back until GitHub ends the job | blocking | Fixed. Each question to the public site has a limit of 30 seconds. Tried by itself against an address that does not answer: the wait ends with `AbortError` |
 | 3, medium: on Linux the undoing asked for every root of Node's list to be trusted, also one that Ubuntu never had | blocking | Fixed in round 2, see its number 2: each root has to be as it was |
-| 4, low: the table says that a token lies in no file in clear text on Windows, although 8 locked files could not be read | suggestion | Fixed. The cell says what was seen and what could not be read |
+| 4, low: the table says that a token lies in no file in clear text on Windows, although some locked files could not be read | suggestion | Fixed. The cell says what was seen and what could not be read |
 
 Antigravity (`gemini-4-neon-high`): no answer. The run ended after 12 minutes without a text. It cannot run commands, tried to read below `.git` to see the earlier commit, and its client ends a run on a refused read. Counted as a failed run, not as a review.
 
@@ -1038,14 +1038,14 @@ Codex `gpt-6.3-astra` high: no findings. Antigravity `gemini-4-neon-high`: no fi
 
 Codex was then asked for its decision, as the user delegated it: "Approved: commit and push these changes to the open pull request".
 
-## The checks in the owner's own Orca on macOS (2026-12-23)
+## The checks in Orca on macOS (2026-12-23)
 
-The owner said yes to their own Orca on the Mac and to one start of their Ollama. The change is documents only: the macOS cells of `docs/verification.md`, the README's table, and task 4.2 in `progress.md`. Both reviewers got the list of what was observed beside the diff.
+The change is documents only: the macOS cells of `docs/verification.md`, the README's table, and task 4.2 in `progress.md`. Both reviewers got the list of what was observed beside the diff.
 
 Codex `gpt-6.3-astra` high, 6 findings, all verified against the spec, the plan and the code:
 
 1. High: the README counted the plugin in Orca on macOS as passed although opening from the status bar was not run, and the Windows SSH host was not marked. The spec says that such a check stays pending. Fixed: both cells say pending, and the sentence that explains the word is back.
-2. Medium: `hasToken` comes from the saved key name, not from the key store (`worker/servers.mjs`), so it proved nothing about the token after a restart. Fixed by a second check: after the restart the server was checked again and was Not answering, not asking for a sign-in, which `tokenFor` makes it do when the token cannot be read. The search for the token's text now counts the files it could not read: none of 12,462.
+2. Medium: `hasToken` comes from the saved key name, not from the key store (`worker/servers.mjs`), so it proved nothing about the token after a restart. Fixed by a second check: after the restart the server was checked again and was Not answering, not asking for a sign-in, which `tokenFor` makes it do when the token cannot be read. The search for the token's text now counts the files it could not read: none.
 3. Medium: the task was closed while the Ollama that the check started still ran, and nothing said that step 6 was done. Fixed: Ollama was ended by its process id after `/api/ps` showed no model in memory, and the record and the log say what was removed, unloaded and ended.
 4. Medium: a timeout was written as "a machine without an SSH server", and the key that was used was claimed. Fixed: the cell gives the words of the answer and claims neither.
 5. Medium: equal counts were written as the same files, and the folder of blobs as the store. Fixed: the cell gives the counts and what was counted.

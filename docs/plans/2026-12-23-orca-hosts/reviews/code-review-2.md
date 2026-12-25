@@ -21,7 +21,7 @@ Review: code review, round 2, the same frozen copy. Writers: claude. Reviewer ve
 | # | Finding | Severity | Outcome | Evidence or change |
 |---|---|---|---|---|
 | 1 | The record of the check in Orca says the row was read from the list, and does not say that the code changed afterwards | medium | Fixed | Partly as stated: the list itself was read, not only its count, but the words of the row come from the picture alone, and the first check was before the fixes. The record now keeps the list and the picture apart, and the check was repeated twice, the last time with the final code. |
-| 2 | progress.md puts the runs on the virtual machines after the first review, and its full run before the last fix | low | Fixed | The times of those lines were wrong. The log is in the order things happened, the runs on the virtual machines are marked as before the reviews, and the full run and both virtual machines were repeated with the final code (653 tests on macOS; 56 on each machine). |
+| 2 | progress.md puts the runs on Linux and Windows after the first review, and its full run before the last fix | low | Fixed | The times of those lines were wrong. The log is in the order things happened, the runs on Linux and Windows are marked as before the reviews, and the full run and those on Linux and Windows were repeated with the final code (653 tests on macOS; 56 on each machine). |
 | 3 | The half of the runner's test about a cancelled request no longer shows that the program is ended | low | Fixed | The same as finding 1 of review 1. |
 
 Tally: 3 fixed, 0 rejected.

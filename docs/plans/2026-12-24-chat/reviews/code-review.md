@@ -146,7 +146,7 @@ Review: code review, round 4. Writers: claude. Reviewer vendor: antigravity (`ge
 
 ### Found by the tests on Windows
 
-"a message is one connection" hung in the virtual machine with Windows. A message reads the list of models over its own connection, and that list is thrown away when a newer one arrived meanwhile. The worker then made a new connection for the next try. Where that takes longer than the time between two readings, no try is ever in time, and the message is not accepted. With the plugin's own times (30 seconds between two readings, less for a connection) it is one more connection and a longer wait, and with the short times of the tests it was endless. The list is now read again over the same connection. New test, and the first one no longer depends on the time.
+"a message is one connection" hung on Windows. A message reads the list of models over its own connection, and that list is thrown away when a newer one arrived meanwhile. The worker then made a new connection for the next try. Where that takes longer than the time between two readings, no try is ever in time, and the message is not accepted. With the plugin's own times (30 seconds between two readings, less for a connection) it is one more connection and a longer wait, and with the short times of the tests it was endless. The list is now read again over the same connection. New test, and the first one no longer depends on the time.
 
 ## Round 5 (2026-12-24)
 
@@ -428,14 +428,14 @@ Review: code review, round 16. Writers: claude. Reviewer vendor: antigravity (`g
 
 ## The first run on GitHub (2026-12-25)
 
-The run of commit 5f6da90 failed on all three systems. The causes, each reproduced on the owner's Mac except the last:
+The run of commit 5f6da90 failed on all three systems. The causes, each reproduced on a Mac except the last:
 
 | Test | Where it failed | Cause | Change |
 |---|---|---|---|
 | The end of the conversation stays in view when the field grows and when the panel gets narrower | Ubuntu, macOS | A fault of the chat. The browser tells of a scroll at the next frame only. When the field had grown before that, or the page was drawn, the page took the end for left, and an answer that went on was no longer followed | `follow` in `panel/chat.js` compares with where the view and the end were when the page last looked. Rounds 17 and 18 have its last form and its tests |
 | No other connection gets a message when the first one closes after the list | Windows, macOS | The test. The regular check of the server makes a connection of its own, which the test counted. With a wait of 1.2 seconds it fails with the numbers of Windows | No regular check comes during the test, as in the two tests before it |
 | A link asks Orca; Copy takes the code of its own block | macOS | The test. Its element was in the part of the page that each drawing makes anew. With a drawing forced after each text it fails in the same way | An element of its own, outside of that part. All tests of the file pass with a drawing forced after each text |
-| Marks that never end are drawn within a second | all three | The limit of the specification is not kept on those machines: 1.5 to 2.1 seconds for the longest list. On the owner's Mac about five sixths of that text's time is the browser's layout | The test allows 5 seconds on GitHub's machines, says so in its name, and allows 1 second elsewhere as before. This is a wider limit and not a repair |
+| Marks that never end are drawn within a second | all three | The limit of the specification is not kept on those machines: 1.5 to 2.1 seconds for the longest list. On a Mac about five sixths of that text's time is the browser's layout | The test allows 5 seconds on GitHub's machines, says so in its name, and allows 1 second elsewhere as before. This is a wider limit and not a repair |
 
 ## Round 17 (2026-12-25)
 
@@ -540,7 +540,7 @@ Review: code review, round 20. Writers: claude. Reviewer vendor: antigravity (`g
 
 ## The second run on GitHub (2026-12-25)
 
-Commit dbf0aef passed on Ubuntu and Windows, and none of the failures of the first run came back. On macOS one other test failed, "a late reading of the conversation with an earlier token is not shown". It tried to save another token as soon as the message was in the conversation, and the plugin refuses that while a server answers. With an answer that takes 1.5 seconds it failed on the owner's Mac with the same message, three times of three. It waits for the end of the answer now, passes three times of three with the slow answer, and still fails when the page takes a late reading. The other tests that change a server and allow it to end a chat were looked through: none has this order.
+Commit dbf0aef passed on Ubuntu and Windows, and none of the failures of the first run came back. On macOS one other test failed, "a late reading of the conversation with an earlier token is not shown". It tried to save another token as soon as the message was in the conversation, and the plugin refuses that while a server answers. With an answer that takes 1.5 seconds it failed on a Mac with the same message, three times of three. It waits for the end of the answer now, passes three times of three with the slow answer, and still fails when the page takes a late reading. The other tests that change a server and allow it to end a chat were looked through: none has this order.
 
 ## Round 21 (2026-12-25)
 
@@ -562,7 +562,7 @@ Review: code review, round 21. Writers: claude. Reviewer vendor: antigravity (`g
 
 ## The third run on GitHub (2026-12-25)
 
-Commit 920b409 passed on Ubuntu and Windows, and the two tests that were corrected for it passed on macOS, too. There another test failed, "an older choice that Orca kept back does not come after a newer one" (3 messages in place of 2). In it Orca refuses a choice of a model and the opening of the chat for 200 ms each, and the test makes a newer choice meanwhile. When that takes longer, the page sends the older one again, which is right, because there is no newer one yet. With a pause of 300 ms at either of the two places the test failed on the owner's Mac with the same numbers; which of the two it was on GitHub is not known.
+Commit 920b409 passed on Ubuntu and Windows, and the two tests that were corrected for it passed on macOS, too. There another test failed, "an older choice that Orca kept back does not come after a newer one" (3 messages in place of 2). In it Orca refuses a choice of a model and the opening of the chat for 200 ms each, and the test makes a newer choice meanwhile. When that takes longer, the page sends the older one again, which is right, because there is no newer one yet. With a pause of 300 ms at either of the two places the test failed on a Mac with the same numbers; which of the two it was on GitHub is not known.
 
 Three runs had each shown another test that a slow machine loses, so all tests of `tests/ui-chat.test.mjs` were run with slowed input: up to 0.4 and up to 0.8 seconds before each click, key press and focus, and up to a quarter of that before each look at one element. Besides the one above, eight failed in one of the two runs or in both. With the page's processor slowed six times none failed. In the failures that were read, the test held something back for a fixed time, or took an earlier reading or list for the one it waited for, or a message ran into the page's time limit, which is a hundredth of the real one there. None shows a fault of the chat.
 
