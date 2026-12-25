@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { glob, readFile, stat } from 'node:fs/promises'
+import { isIPv6 } from 'node:net'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { OllamaError } from './ollama.mjs'
@@ -64,6 +65,10 @@ function quoted(value, platform) {
 export async function sshArguments({ server, program = sshProgram(), configFile, platform = process.platform, run = ask, signal = new AbortController().signal }) {
   const limit = AbortSignal.any([signal, AbortSignal.timeout(ASK_MS)])
   const host = { host: server.sshHost, user: server.sshUser, port: server.sshPort }
+  // There cmd.exe runs a proxy command, and it puts a variable in place of %NAME% within quotes, too. An IPv6 zone has only one %.
+  if (platform === 'win32' && (host.user?.includes('%') || host.host.includes('%') && !isIPv6(host.host))) {
+    refuse('Windows can read the “%” in the host or user name as a variable, so no connection was started.')
+  }
   const ollama = `127.0.0.1:${server.port}`
   const line = ({ host, user, port }, options, target) => [
     ...configFile ? ['-F', configFile] : [], ...options.flatMap(option => ['-o', option]), '-W', target,
