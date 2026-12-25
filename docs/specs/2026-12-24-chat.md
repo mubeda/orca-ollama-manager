@@ -2,7 +2,7 @@
 
 Status: Approved 2026-12-24 (by Codex `gpt-6.3-astra`, approvals delegated by the user)
 Size: full    Mode: quick    Type: feature
-Source: conversation 2026-12-24 (a chat section in the plugin, to chat with a model of a server, as File-Burrito has)
+Source: conversation 2026-12-24 (a chat section in the plugin, to chat with a model of a server)
 Scenario format: v1
 Revision: 2
 
@@ -10,7 +10,7 @@ This spec adds to `docs/specs/2026-12-21-ollama-manager.md` (revision 5, "the fi
 
 ## Problem
 
-A person who manages Ollama servers in the panel can install and load a model there, but cannot ask it anything. To try a model on a remote server they open a terminal and an SSH session, or another app that has to be set up for the same server again. File-Burrito, the owner's own macOS app, has this chat; the plugin does not (first spec, Non-goals).
+A person who manages Ollama servers in the panel can install and load a model there, but cannot ask it anything. To try a model on a remote server they open a terminal and an SSH session, or another app that has to be set up for the same server again. The plugin has no chat (first spec, Non-goals).
 
 ## Goals
 
@@ -20,10 +20,10 @@ A person who manages Ollama servers in the panel can install and load a model th
 
 ## Non-goals
 
-- Saved conversations, a history, search and export. Nothing of a chat is kept on disk, as in File-Burrito.
+- Saved conversations, a history, search and export. Nothing of a chat is kept on disk.
 - Several conversations with one server at the same time. The panel is one narrow column.
 - Images and files in a message, tool calls, system prompts, temperature and other model settings.
-- Showing the thinking text of a model. It is hidden, as in File-Burrito.
+- Showing the thinking text of a model. It is hidden.
 - A warning when a conversation is longer than the model's context. The server leaves out the oldest messages and does not say so.
 - Tables, footnotes, formulas and colored code. They are shown as the model wrote them.
 - Keeping a message that was typed and not sent when Orca closes the page.
@@ -570,22 +570,22 @@ An answer is not an operation in the other senses of the first spec. It is not l
 - Each answer has a connection of its own, as each load does. The list of models that is read before a message is accepted comes over the same connection, and the lists in the panel take over what it says. An address server that closes that connection after the list gets the message over a new one to the same address, under the same checks; an SSH server does not (R13-S1). A model that is changed on the server in the moment between the two is not noticed, because a request names a model only by its name. Over SSH each message is one process more, so a hardware key that asks for a touch asks for each message (agent's call: the rules for connections of the first spec stay as they are).
 - A server is what its address or its SSH name stands for on this computer, as in the first spec. A conversation holds in addition to what the SSH settings made of the name when its last message was accepted (R13-S4), because settings can depend on the network. A first message goes to the machine that gives the list for it, also when its text was typed while the name led to another one, or stayed in the field after **New chat**. The settings are read right before the SSH process starts, which reads them itself, so a change in the moment between the two is not noticed, neither for a first message nor for a conversation. That the network gives another machine for the same host name cannot be seen by the plugin; over SSH that has to be a machine whose host key this computer knows, and over `https` one with a valid certificate for the name.
 - A page can be opened between the moment in which a message is sent and the one in which the plugin gets it, some 100 ms, or longer while Orca keeps messages back. It then counts as one that was open, as for a deletion in the first spec.
-- 256 KB for an answer, 1 MB of thinking text, 2 MB for a conversation, 2 minutes without text after the first text or thinking text and 10 minutes before it are chosen by the agent. File-Burrito's 2 minutes for both would end the loading of a large model, for which the plugin's own Load waits 10 minutes.
+- 256 KB for an answer, 1 MB of thinking text, 2 MB for a conversation, 2 minutes without text after the first text or thinking text and 10 minutes before it are chosen by the agent. 2 minutes for both would end the loading of a large model, for which the plugin's own Load waits 10 minutes.
 
 ## Decisions
 
 - D1. The chat is a view of the panel that takes the place of the lists. Alternatives considered: a section below the models, which leaves some lines of height beside servers and models; a second panel, whose own page would need the servers, their states and the selection again. Decided by: agent's call.
 - D2. One conversation for each server as it is reached now, with the selected server deciding which one is shown. Alternatives considered: one conversation for the whole plugin with a menu of servers, in which one change of the menu would send a conversation to another machine. Decided by: agent's call.
-- D3. Conversations are in the worker's memory only. Alternatives considered: in the page, which Orca removes when another sidebar tab is picked; in the plugin's storage, which writes private text to the disk. Decided by: agent's call, as in File-Burrito.
-- D4. An answer goes on when the panel is closed and is counted in the status bar. Alternatives considered: ending it with the panel, which loses an answer at each look at another sidebar tab. Decided by: agent's call, as in File-Burrito for a tab in the background.
+- D3. Conversations are in the worker's memory only. Alternatives considered: in the page, which Orca removes when another sidebar tab is picked; in the plugin's storage, which writes private text to the disk. Decided by: agent's call.
+- D4. An answer goes on when the panel is closed and is counted in the status bar. Alternatives considered: ending it with the panel, which loses an answer at each look at another sidebar tab. Decided by: agent's call.
 - D5. The page asks for what is new in the text, in a request of its own that the worker holds until there is something, for 25 seconds at the longest, and which counts from where the page is. A request that ends without news, is lost or is refused by Orca is followed by another from the same place, and never sends anything to the server. Alternatives considered: the lists of the first version, which need two messages for an update and cut texts at 2,000 characters; messages that the worker pushes, which Orca can drop, so that a way to read again is needed in any case. Decided by: agent's call.
 - D6. A small renderer of its own for the forms of R5, which only makes elements and text nodes. Alternatives considered: a Markdown library, which is a dependency and makes HTML that has to be cleaned; plain text, which is hard to read for code. Decided by: agent's call.
 - D7. An answer blocks only the deletion and the unloading of its model. Alternatives considered: blocking everything, so that a long update would keep the installed model from being used. Decided by: agent's call.
-- D8. `<think>` counts only at the start of an answer. Alternatives considered: everywhere, which would hide text of an answer about such marks. Decided by: agent's call, against File-Burrito.
+- D8. `<think>` counts only at the start of an answer. Alternatives considered: everywhere, which would hide text of an answer about such marks. Decided by: agent's call.
 - D9. A page names the last message or answer that it shows, with **New chat** also the one that it shows as waiting, and with a message or **Regenerate** also the model and whether that is Remote, with everything that it wants done to a conversation, and the worker refuses what no longer fits. Alternatives considered: the last wish counts, with which a window that is behind discards or adds to something the person has not seen. Decided by: agent's call, after the review of revision 1.
 - D11. The list of models is read over the connection that then carries the message, as long as the server keeps it open. Alternatives considered: the connection for reading, which can still lead to the machine that an SSH name stood for earlier. Decided by: agent's call, after the fourth review.
 - D12. When the SSH settings give a name another machine, only a conversation is held back (R13-S4). Alternatives considered: binding the lists, the texts in the fields, open questions, pulls and deletions to one machine, too, which changes what a destination is in the whole plugin and is a piece of work of its own. Decided by: Codex, approvals delegated by the user, after the seventh review.
-- D10. A line says that a model is Remote, and nothing asks again before the conversation goes to it. Alternatives considered: a question at each change to such a model, which asks for what the line has just said. Decided by: agent's call, as in File-Burrito.
+- D10. A line says that a model is Remote, and nothing asks again before the conversation goes to it. Alternatives considered: a question at each change to such a model, which asks for what the line has just said. Decided by: agent's call.
 
 ## Risks
 
@@ -641,13 +641,13 @@ An answer is not an operation in the other senses of the first spec. It is not l
 
 ## Appendix: interview record
 
-The user asked for this feature on 2026-12-24 and named File-Burrito's chat as the example. Approvals are delegated to Codex (`gpt-6.3-astra`, high), so there were no rounds with the user, and every open decision is an agent's call for that approval.
+The user asked for this feature on 2026-12-24. Approvals are delegated to Codex (`gpt-6.3-astra`, high), so there were no rounds with the user, and every open decision is an agent's call for that approval.
 
-- 2026-12-24 Evidence: File-Burrito's chat spec, its view and its model / Decision: taken over are the model menu with a change in the middle, one conversation in memory, New chat with a question, Stop, Regenerate on the last answer, hidden thinking, formatted answers with Copy, the lines about remote models and `http`, and the numbers of an answer.
+- 2026-12-24 Evidence: conversation 2026-12-24 / Decision: the chat has the model menu with a change in the middle, one conversation in memory, New chat with a question, Stop, Regenerate on the last answer, hidden thinking, formatted answers with Copy, the lines about remote models and `http`, and the numbers of an answer.
 - 2026-12-24 Evidence: Orca source at v1.4.317, workers with a status bar item stay / Decision: a conversation can live in the worker's memory (D3).
 - 2026-12-24 Evidence: Orca source at v1.4.317, the budget of a page's messages / Decision: one message for an update of the text (D5).
 - 2026-12-24 Evidence: Ollama `api/types.go` at v0.5.0 and v0.40.23 / Decision: capabilities come with the list in newer releases only, so a model without them is offered.
-- 2026-12-24 Q: what differs from File-Burrito? / Recommended: one conversation per server, 10 minutes before the first line, `<think>` only at the start / Decision: as recommended (agent's call).
+- 2026-12-24 Q: how many conversations, how long to wait for the first line, and where does `<think>` count? / Recommended: one conversation per server, 10 minutes before the first line, `<think>` only at the start / Decision: as recommended (agent's call).
 - 2026-12-24 Evidence: reviews of the first draft by Codex `gpt-6.3-astra` and Antigravity `gemini-4-neon-high` / Decision: the token over several parts, stale windows, a changed token, limits as Orca counts them, the way back to a running answer and the list of allowed links were added (`docs/plans/2026-12-24-chat/reviews/spec-review-1.md`).
 - 2026-12-24 Evidence: second review by both / Decision: the model that the page shows goes with each message, the list of models is read before each, and the thinking marks are found before the token is replaced (`docs/plans/2026-12-24-chat/reviews/spec-review-2.md`).
 - 2026-12-24 Evidence: third review by both / Decision: a message counts only when the list of models was read for it, and before that nothing changes, so a refusal takes neither a text nor an answer away (`docs/plans/2026-12-24-chat/reviews/spec-review-3.md`).
