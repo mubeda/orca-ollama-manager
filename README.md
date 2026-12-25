@@ -115,7 +115,7 @@ The tests use stand-ins for Ollama and `ssh`. They never start your Ollama, chan
 | Chat, with a stand-in for Ollama, from the plugin in Orca | pending | pending: seen working when a program pressed the buttons, not yet by hand, and Copy not confirmed | pending |
 | Chat, with a real Ollama | pending | pending | pending |
 
-"Pending" means that nobody has seen it work there yet. [docs/verification.md](docs/verification.md) has the versions, the dates and the reasons.
+"Pending" means that nobody has seen it work there yet. [docs/verification.md](docs/verification.md) has the dates and the reasons.
 
 ## License
 

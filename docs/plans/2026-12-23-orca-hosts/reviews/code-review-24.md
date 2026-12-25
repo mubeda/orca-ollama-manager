@@ -7,7 +7,7 @@ The owner asked for the follow-ups listed at the end of `code-review-18.md`. Fou
 1. "a question that met the closing connection is asked again, and an answer that broke off is a loss" passed on a worker that gives up where it should ask again. That test is unchanged. The stricter test beside it has a second variant now, "a question that met a connection which Ollama closed is asked again", with the stand-in and with the real client, and that one fails on such a worker.
 2. "a second window that opens while an SSH server is asked ..." could let its held answer go before the second window opened. It now waits until the worker knows the window's page. Tried with the window opened 500 ms late and a worker that starts no second visit: the old form passed 2 of 2 runs, the new one failed 2 of 2.
 3. The two window tests did not see an `ssh -G` that starts for a server that rests. They require exactly two `ssh -G` and one `ssh -W` now. The starts are heard in the test's own process, through Node's diagnostics channel "child_process", in the moment a process is started; the stand-in's log says so later.
-4. The helper processes of the stand-in `ssh` that were left on the author's Mac: the helper had no end of its own, so it stayed when a test run was killed, because then nobody ends it. Reproduced: a run ended with SIGKILL left one. That the 15 from 2026-12-22 came about this way is likely and not shown; runs that ended by themselves left none on 2026-12-24. The helper ends by itself after 120 s now, the longest time a test has. The 15 processes were ended.
+4. The helper processes of the stand-in `ssh` that were left on a Mac: the helper had no end of its own, so it stayed when a test run was killed, because then nobody ends it. Reproduced: a run ended with SIGKILL left one. That the 15 from 2026-12-22 came about this way is likely and not shown; runs that ended by themselves left none on 2026-12-24. The helper ends by itself after 120 s now, the longest time a test has. The 15 processes were ended.
 5. "Not answering" for a connection that was never made: no change. It came from the limits that the tests shorten. In the product the questions for the configuration have a limit of 5 s of their own, inside the 20 s for a request. Tried with the product's limits: an `ssh -G` that takes 8 s gives Not connected after 5.1 s ("The SSH client took too long to read its configuration."), and the real client against a port that accepts and says nothing gives Not connected after 15.0 s ("The SSH connection to gpu-box took too long."). A connection that stands but whose login never ends was not tried.
 
 ## What the tests catch
@@ -27,10 +27,10 @@ Each change to the worker alone, the tests named above, one run in each form:
 
 ## Runs
 
-On the author's Mac (12 cores), with the last form of the tests:
+On a Mac, with the last form of the tests:
 
 - Under load, ten `yes` processes: the tests this change touches, with the older test of the closed connection and "what a lost connection had started ends with it", 20 times in two rows side by side: 20 of 20 passed. The whole file, 6 times in two rows side by side: 6 of 6 passed.
-- `npm test` with those processes gone, while the Mac had other work (load average over one minute 59 at its start): exit 0, 660 tests, 659 passed, 1 skipped, none failed.
+- `npm test` with those processes gone, while the Mac had other work: exit 0, 660 tests, 659 passed, 1 skipped, none failed.
 - A run ended with SIGKILL left one helper process; two minutes later it was gone.
 
 ## The review

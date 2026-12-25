@@ -633,7 +633,7 @@ test('a command line that is no longer wanted before it starts is refused and no
 })
 
 // The program has answered and ended, and a helper of it holds what it printed into for 4 more seconds. On Windows
-// the request ends when the program does, with the helper still there (seen on Windows 11), so there is nothing to wait for.
+// the request ends when the program does, with the helper still there (seen on Windows), so there is nothing to wait for.
 test('a command line fails at its limit, and at once when it is no longer wanted, also while something keeps its output open', { skip: process.platform === 'win32' && 'the output closes with the program there' }, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'ollama-manager-runner-'))
   t.after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 20 }))

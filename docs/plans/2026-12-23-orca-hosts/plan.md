@@ -42,7 +42,7 @@ Scenario coverage: v1
 ## Sources
 
 - Repository docs: `docs/specs/2026-12-23-orca-hosts.md` (the approved spec, copied to `spec.md`), `docs/specs/2026-12-21-ollama-manager.md` (the first spec, revision 5), `docs/plans/2026-12-21-ollama-manager/plan.md` (protocol and conventions).
-- Orca 1.4.317 on this machine: `orca host list --json` gives `{ hosts: [{ kind, name, id, selector, connected?, connectionStatus? }] }` with kind `local`, `ssh` or `environment` (read 2026-12-23).
+- Orca 1.4.317: `orca host list --json` gives `{ hosts: [{ kind, name, id, selector, connected?, connectionStatus? }] }` with kind `local`, `ssh` or `environment` (read 2026-12-23).
 
 ## Stack and commands
 
