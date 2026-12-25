@@ -11,13 +11,13 @@ Branch: feat/chat
 
 | Task | Title | Phase | State | Owner | Note |
 |---|---|---|---|---|---|
-| 1.1 | An answer arrives as text without thinking and token | 1 | In progress | Claude | Built and tested. In review, not committed |
-| 1.2 | Conversations that send only what was accepted | 1 | In progress | Claude | Built and tested. In review, not committed |
-| 1.3 | The rest of the plugin knows of answers | 1 | In progress | Claude | Built and tested. In review, not committed |
-| 2.1 | An answer is shown with its forms and as nothing else | 2 | In progress | Claude | Built and tested. In review, not committed |
-| 2.2 | The chat view | 2 | In progress | Claude | Built and tested. In review, not committed |
-| 2.3 | Ways in, and what the lists say about an answer | 2 | In progress | Claude | Built and tested. In review, not committed |
-| 2.4 | Version 0.3.0 | 2 | In progress | Claude | Built and tested. In review, not committed |
+| 1.1 | An answer arrives as text without thinking and token | 1 | Closed | Claude | Reviewed, verified and committed in 6e3c0a2 |
+| 1.2 | Conversations that send only what was accepted | 1 | Closed | Claude | Reviewed, verified and committed in 6e3c0a2 |
+| 1.3 | The rest of the plugin knows of answers | 1 | Closed | Claude | Reviewed, verified and committed in 6e3c0a2 |
+| 2.1 | An answer is shown with its forms and as nothing else | 2 | Closed | Claude | Reviewed, verified and committed in 6e3c0a2 |
+| 2.2 | The chat view | 2 | Closed | Claude | Reviewed, verified and committed in 6e3c0a2 |
+| 2.3 | Ways in, and what the lists say about an answer | 2 | Closed | Claude | Reviewed, verified and committed in 6e3c0a2 |
+| 2.4 | Version 0.3.0 | 2 | Closed | Claude | Reviewed, verified and committed in 6e3c0a2 |
 
 ## Log
 
@@ -44,3 +44,4 @@ Branch: feat/chat
 - 2026-12-25 02:26 The fifteenth and last round of the code review was about the two corrected tests only: Codex has 1 finding, low, fixed; Antigravity has none.
 - 2026-12-25 02:40 Verified on macOS with the final code: every "Done when" command exits 0, 876 of 877 tests pass and 1 is for another system, and each of the 109 scenarios has a test that passes. Not verified: in Orca, with a real Ollama, with a screen reader, and the page tests on Linux and Windows. The session that verified also wrote the change.
 - 2026-12-25 02:43 Codex, to which the owner delegated approvals, approved the commit and the pull request, and agrees with the three rejected findings. Its remark about a sentence of the README is settled.
+- 2026-12-25 02:43 Tasks 1.1 to 2.4 are committed in 6e3c0a2 on `feat/chat`. Merging and releasing 0.3.0 wait for the owner.
