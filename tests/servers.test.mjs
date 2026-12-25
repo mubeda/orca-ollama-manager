@@ -180,10 +180,29 @@ test('every change of the destination gets a new number', async () => {
   assert.equal(servers.get(fourth.id, fourth.dest).url, 'http://d')
 })
 
+test('each change of the address or the token gives a server a higher `to`, also after a restart, and a new name does not', async () => {
+  const box = backing()
+  let servers = await box.open()
+  const input = address('https://a')
+  const { id, dest } = await servers.save({ id: null, dest: null, input, token: 'x' })
+  let { to } = servers.get(id, dest)
+  for (const token of ['x', 'x', null, 'x']) {
+    await servers.save({ id, dest, input, token })
+    servers.close()
+    servers = await box.open()
+    assert.ok(servers.get(id, dest).to > to)
+    ;({ to } = servers.get(id, dest))
+  }
+  await servers.save({ id, dest, input: { ...input, name: 'Another' } })
+  assert.equal(servers.get(id, dest).to, to)
+  const { dest: moved } = await servers.save({ id, dest, input: address('https://b'), token: null })
+  assert.ok(servers.get(id, moved).to > to)
+})
+
 test('This computer cannot be changed, and is selected when nothing else is', async () => {
   const box = backing()
   const servers = await box.open()
-  assert.deepEqual(servers.list(), [{ id: 'local', kind: 'local', name: 'This computer', url: 'http://127.0.0.1:11434', dest: 'local', hasToken: false }])
+  assert.deepEqual(servers.list().map(({ to, ...server }) => server), [{ id: 'local', kind: 'local', name: 'This computer', url: 'http://127.0.0.1:11434', dest: 'local', hasToken: false }])
   assert.equal(servers.selected(), LOCAL_ID)
   await assert.rejects(servers.save({ id: LOCAL_ID, dest: 'local', input: address('a') }), wrong('dest'))
   await assert.rejects(servers.remove(LOCAL_ID, 'local'), wrong('dest'))

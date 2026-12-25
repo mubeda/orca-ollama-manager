@@ -122,7 +122,7 @@ function createLink({ program, args, about, onAnswer, onEnd }) {
 export function createSshConnection({ server, program = sshProgram(), configFile, idleMs = IDLE_MS, held = () => {}, onAnswer = () => {}, onEnd = () => {} }) {
   const links = new Set()
 
-  async function open(role, cancel) {
+  async function open(role, cancel, agent) {
     const may = () => {
       const error = held()
       if (error) throw error
@@ -135,6 +135,7 @@ export function createSshConnection({ server, program = sshProgram(), configFile
     try {
       about = await unless(cancel, sshArguments({ server, program, configFile, signal: cancel }))
       if (cancel.aborted) throw cancelled()
+      agent.place = about.place
     } catch (error) {
       ends(cancel.aborted ? 'ended' : 'failed', error)
       throw error
@@ -156,7 +157,7 @@ export function createSshConnection({ server, program = sshProgram(), configFile
     agent(role) {
       const agent = new http.Agent({ keepAlive: true, maxSockets: 1, timeout: idleMs })
       agent.createConnection = ({ cancel }, ready) => {
-        open(role, cancel).then(link => {
+        open(role, cancel, agent).then(link => {
           // The request can have been cancelled in this moment, and then nobody would end the process.
           if (!cancel.aborted) return ready(null, link)
           link.destroy()

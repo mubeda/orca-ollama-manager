@@ -42,7 +42,8 @@ export async function closeBrowser() {
 }
 
 // `speed` divides the page's own time limits, to match short times of the worker. `script` runs in the page before its own scripts.
-export async function openPage({ width = 320, height = 720, theme = 'dark', orca = fakeOrca(), speed = 1, script, ...deps } = {}) {
+// `reach` names functions of the page that a test calls as `window.panel.<name>`.
+export async function openPage({ width = 320, height = 720, theme = 'dark', orca = fakeOrca(), speed = 1, script, reach = [], ...deps } = {}) {
   browser ??= await puppeteer.launch({
     executablePath: browserPath(), headless: !SHOW, defaultViewport: null,
     args: ['--force-prefers-reduced-motion', ...process.platform === 'linux' ? ['--no-sandbox'] : []]
@@ -103,7 +104,11 @@ export async function openPage({ width = 320, height = 720, theme = 'dark', orca
     }, THEMES)
     // Orca writes the theme into the document, too.
     const colors = Object.entries(THEMES[theme]).map(([key, value]) => `--orca-${key}: ${value}`).join('; ')
-    const themed = () => readFileSync(new URL('../panel/ollama.html', import.meta.url), 'utf8').replace('<html ', `<html class="${theme}" style="${colors}" `)
+    const themed = () => {
+      const html = readFileSync(new URL('../panel/ollama.html', import.meta.url), 'utf8').replace('<html ', `<html class="${theme}" style="${colors}" `)
+      const end = html.lastIndexOf('</script>')
+      return reach.length ? `${html.slice(0, end)}\nwindow.panel = { ${reach.join(', ')} }\n${html.slice(end)}` : html
+    }
     await page.setRequestInterception(true)
     page.on('request', request => {
       if (request.url() !== 'http://panel.test/') {

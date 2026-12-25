@@ -1,13 +1,17 @@
 // A stand-in for an Ollama server. `behavior['/api/tags']`, or `behavior['*']`, changes how a path
 // answers: { silent }, { endless }, { redirect }, { status, body }, { text }, { delay }, { until: a promise }.
 // `behavior.pull` is the script of a pull, or gives it for a model: an object is a line, a string is sent as it is, a number
-// waits, as a promise does, and 'close' ends the connection. With `{ close }` it ends after the answer, with `{ drop }`
+// waits, as a promise does, and 'close' ends the connection. `behavior.chat` is one for a chat, or gives it for the request. With `{ close }` it ends after the answer, with `{ drop }`
 // before one, with `{ reset }` it is reset there, and with `{ half }` it ends within one. `once` is for one request.
 import http from 'node:http'
 import https from 'node:https'
 import { setTimeout as wait } from 'node:timers/promises'
 
 const KEEP = { '5m': 5, '30m': 30, '1h': 60 }
+
+// Two parts of an answer, and the last line with its numbers.
+export const says = text => ({ message: { role: 'assistant', content: text }, done: false })
+export const DONE = { message: { role: 'assistant', content: '' }, done: true, eval_count: 120, eval_duration: 4_000_000_000, total_duration: 6_200_000_000 }
 
 const same = name => String(name).toLowerCase().replace(/:latest$/, '')
 
@@ -79,10 +83,12 @@ export async function startOllama({ port: wanted = 0, version = '0.40.25', model
       })
       return json(api === '/api/embed' ? { model: found.name, embeddings: [] } : { model: found.name, done: true, done_reason: 'load' })
     }
-    if (api === '/api/pull') {
+    if (api === '/api/chat' && !find()) return missing()
+    if (api === '/api/pull' || api === '/api/chat') {
       response.writeHead(200, { 'content-type': 'application/x-ndjson' })
-      const script = typeof behavior.pull === 'function' ? behavior.pull(body.model) : behavior.pull
-      for (const step of script ?? [{ status: 'pulling manifest' }, { status: 'success' }]) {
+      const asked = api === '/api/pull' ? behavior.pull : behavior.chat
+      const script = typeof asked === 'function' ? asked(api === '/api/pull' ? body.model : body) : asked
+      for (const step of script ?? (api === '/api/pull' ? [{ status: 'pulling manifest' }, { status: 'success' }] : [says('Hello'), says(' there'), DONE])) {
         if (response.destroyed) return
         if (step === 'close') return request.socket.destroy()
         if (step instanceof Promise) await step

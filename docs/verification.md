@@ -53,6 +53,21 @@ Two windows of Orca at once were not tried. The tests play them (`tests/several-
 
 The first run in Orca showed what no test had: Orca 1.4.317 does not end the requests of a panel that was closed, so the plugin went on reading the servers for up to two minutes and told no notification. Since commit 13b7997 the worker asks the page before it acts.
 
+## The chat (since 0.3.0)
+
+The tests play the whole way with the plugin's own worker, the page in Chrome and a stand-in for Ollama, over HTTP, over HTTPS with a token and through a stand-in for `ssh`. No message was sent to a real model: that would load it on a server of the owner.
+
+| Check | Result |
+|---|---|
+| Messages of two open pages to Orca, with an answer and a pull at the same time for a minute | 2026-12-24 on macOS 27.3: 87 in 10 seconds with the two real pages, where Orca takes 120, and none refused |
+| How late the text of an answer is beside a pull | 2026-12-24 on macOS 27.3, with a part of the text every 50 milliseconds: at most 0.4 seconds in one window and 0.8 in two |
+| The chat view at 280, 400 and 700 pixels in both themes, with a complete, a stopped and a failed answer | 2026-12-24: seen in pictures from Chrome |
+| All tests, with the page in Chrome | 2026-12-25 on macOS 27.3 with Node 26: 876 of 877 pass, and 1 is for another system |
+| The tests of the worker and of SSH in virtual machines | 2026-12-25: 257 of 257 on Linux with Node 26.13. On Windows 11 with Node 26.12, 239 pass, 15 are for other systems, and 3 cannot run because `openssl` is missing in that machine |
+| In Orca | Pending on all three systems: only the page in Chrome was seen |
+| With a real Ollama | Pending |
+| With a screen reader | Pending. The tests read what the page gives to one |
+
 ## The look beside Git Control
 
 2026-12-22: filled, empty, loading, error and confirmation, at 280 and 400 pixels, in both themes (`node tests/shots.mjs`). Codex `gpt-6.3-astra` and Antigravity `gemini-4-neon-high` judged the 20 pictures separately. Both found differences in the first rounds and none in the last.

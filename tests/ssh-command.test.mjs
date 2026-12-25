@@ -69,6 +69,12 @@ test('every fixed option is on the command line, and the connection ends at the 
   assert.equal(runs.length, 2)
 })
 
+test('what the settings make of a host is taken from the last look at them, which has the arguments of the connection', async () => {
+  const place = async (...names) => (await sshArguments({ server: server('gpu-box'), program: 'ssh', run: client(count => ({ config: { hostname: names[count - 1] } })).run })).place
+  assert.equal(await place('one', 'one'), await place('two', 'one'))
+  assert.notEqual(await place('one', 'one'), await place('one', 'two'))
+})
+
 test('an option that this client does not know is left out', async () => {
   const { run } = client({}, ['GSSAPIKeyExchange=no'])
   const { args } = await sshArguments({ server: server('gpu-box'), program: 'ssh', run })

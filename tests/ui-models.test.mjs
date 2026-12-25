@@ -49,7 +49,7 @@ test('a model says what is known about it, a remote one has a badge', async t =>
   const rows = await texts(box, 'models')
   assert.match(rows[0], /^big:cloud ?Remote Jan 2, 2026, 3:04\sAM$/)
   assert.match(rows[1], /^gemma3 3\.34 GB ?4B ?Q4_K_M ?gemma3 ?Jan 2, 2026, 3:04\sAM$/)
-  assert.deepEqual(await box.menu('big:cloud'), ['Details', 'Update', 'Delete'])
+  assert.deepEqual(await box.menu('big:cloud'), ['Details', 'Chat', 'Update', 'Delete'])
 })
 
 test('without models Pull is offered, and a list that fails is no empty list', async t => {
@@ -388,6 +388,13 @@ test('models in memory that were never read say why', async t => {
 })
 
 // Look and keyboard
+
+test('the head of a long list with a large sum fits into 280 pixels', async t => {
+  const { page, until } = await open(t, { ...QUICK, width: 280, local: { models: Array.from({ length: 1500 }, (_, i) => model(`m${i}:1b`, { size: 88.8e9 })) } })
+  await until(() => page.$('[data-key="models"] .model'))
+  assert.deepEqual(await wide(page), [])
+  assert.ok(await page.$eval('[data-key="models"] .section-head', node => node.scrollWidth <= node.clientWidth && node.offsetHeight <= 30))
+})
 
 test('a long name fits at every width, and every action is reached with the keyboard', async t => {
   const models = [model(LONG, { show: { capabilities: ['completion', 'tools', 'thinking'], license: 'MIT License\n\nPermission is hereby granted. '.repeat(30), template: '{{ .Prompt }}', parameters: 'stop "<end_of_turn>"' } }), ...ten(), model('big:cloud', { remote_host: 'https://ollama.example.com' })]

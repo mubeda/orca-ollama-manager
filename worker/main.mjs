@@ -1,4 +1,5 @@
 import { LIMITS, OllamaError, cancelled, createClient, cutText } from './ollama.mjs'
+import { createChats } from './chat.mjs'
 import { createLocal } from './local.mjs'
 import { createOffers } from './offers.mjs'
 import { openOperations } from './operations.mjs'
@@ -60,10 +61,11 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
 
   const storage = { get: key => orca.storage.get(key), set: (key, value) => orca.storage.set(key, plain(value)) }
   const servers = await openServers({
-    storage, secrets: orca.secrets, localUrl, busy: id => operations.busy(id),
+    storage, secrets: orca.secrets, localUrl, busy: id => operations.busy(id) ?? chats.busy(id), chatted: id => chats.about(id).chatted,
     onWrite(moved) {
       state.sync(moved)
       operations.sync(moved)
+      chats.sync(moved)
       offers.show() // a host that got a server is offered no longer, and one that lost its server is again
     },
     protection: async () => (await unless(AbortSignal.timeout(limits.checkMs), orca.host.call('secrets.protection', {}))).status
@@ -91,8 +93,9 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
       try { await (await state.clientFor(LOCAL_ID, dest)).version({ signal, when: state.stillOpen }) } catch (error) { return error.kind }
     }
   })
-  const state = createState({ servers, connect, local, now, timings, problem: () => [servers.problem(), operations.problem()].filter(Boolean).join(' ') || null, onError: report })
-  const operations = await openOperations({ storage, servers, state, now, onError: report })
+  const state = createState({ servers, connect, local, chat: { about: id => chats.about(id), shown: window => chats.shown(window) }, now, timings, problem: () => [servers.problem(), operations.problem()].filter(Boolean).join(' ') || null, onError: report })
+  const chats = createChats({ servers, state, timings, blocked: at => operations.blocked(at), onError: report })
+  const operations = await openOperations({ storage, servers, state, writes: chats.writes, now, onError: report })
   const offers = createOffers({ state, servers, runOrca, names: () => hostSuggestions({ home }) })
 
   // Nothing is sent to a destination that was changed meanwhile, and an answer from it is none.
@@ -115,7 +118,7 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
   for (const act of ['start', 'stop']) {
     handle(`local.${act}`, async ({ which, named = [] }) => {
       // `named` are the operations that the question before Stop named.
-      if (act === 'stop' && operations.runsOn(LOCAL_ID).some(id => !named.includes(id))) {
+      if (act === 'stop' && [...operations.runsOn(LOCAL_ID), ...chats.answers(LOCAL_ID).map(({ id }) => id)].some(id => !named.includes(id))) {
         throw new InputError(null, 'Something was started on this computer meanwhile, so Ollama was not stopped.')
       }
       await local[act](which)
@@ -147,7 +150,7 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
     state.connect(saved.id)
     return saved
   })
-  handle('server.remove', ({ serverId, dest }) => servers.remove(serverId, dest))
+  handle('server.remove', ({ serverId, dest, chat }) => servers.remove(serverId, dest, { chat }))
   handle('model.show', (input, { signal }) => withServer(input, async client => {
     try { return cutDetails(await client.show(input.model, whileOpen(signal))) } catch (error) {
       if (error.status === 404) error.kind = 'missing'
@@ -165,8 +168,16 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
   handle('operation.dismiss', async ({ id }) => { operations.dismiss(id) })
   handle('operation.clearEnded', async () => { operations.clearEnded() })
 
+  handle('chat.view', async ({ shown }, { panel }) => { chats.view(panel?.id, shown) })
+  handle('chat.read', (input, { signal, panel }) => chats.read(input, { signal, window: panel?.id }))
+  handle('chat.model', input => chats.model(input))
+  handle('chat.send', (input, { panel }) => chats.send(input, panel?.id))
+  handle('chat.regenerate', (input, { panel }) => chats.regenerate(input, panel?.id))
+  handle('chat.stop', input => chats.stop(input))
+  handle('chat.new', input => chats.discard(input))
+
   // Last, because it has timers and nobody could end them if something above failed.
-  const status = createStatus({ orca, state, operations, timings, runOrca, onError: report })
+  const status = createStatus({ orca, state, operations, running: () => operations.running() + chats.answers().length, timings, runOrca, onError: report })
 
   return {
     state,
@@ -177,7 +188,7 @@ export async function start(orca, { now, connect, tlsAgent = createTlsAgent, tim
       status.close()
       offers.close()
       servers.close()
-      await Promise.all([local.close(), operations.close(), state.close()])
+      await Promise.all([local.close(), operations.close(), chats.close(), state.close()])
     }
   }
 }

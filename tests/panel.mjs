@@ -26,7 +26,7 @@ const tlsAgent = () => createTlsAgent({ platform: 'linux', bundles: [bundle] })
 export const https = token => ({ tls: authority.issue({ ip: ['127.0.0.1'] }), token })
 
 // A second of the plugin takes 10 ms here, also for the time limits of the page.
-export const FAST = { timings: { presentMs: 100, hereMs: 2000, stateMs: 250, gapMs: 3, memoryMs: 50, checkMs: 300, startMs: 100, barMs: 600 }, speed: 100 }
+export const FAST = { timings: { presentMs: 100, hereMs: 2000, sureMs: 0, stateMs: 250, gapMs: 3, memoryMs: 50, checkMs: 300, startMs: 100, barMs: 600 }, speed: 100 }
 
 export async function another(t, options) {
   const ollama = await startOllama(options)

@@ -7,7 +7,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { startOllama } from './fake-ollama.mjs'
+import { model, says, startOllama } from './fake-ollama.mjs'
 
 const OWN = fileURLToPath(import.meta.url)
 const COMMAND = '/usr/local/bin/ollama'
@@ -70,5 +70,8 @@ if (process.argv[1] === OWN) {
   if (FAKE_OLLAMA === 'stubborn') process.on('SIGTERM', () => {})
   const { pid } = spawn(process.execPath, ['-e', `${ignore}setTimeout(() => {}, ${most})`], { stdio: 'ignore', windowsHide: true }) // as Ollama starts it
   console.log(`runner ${pid}`)
-  if (FAKE_OLLAMA !== 'mute') await startOllama({ port: Number(OLLAMA_HOST.split(':')[1]), behavior: process.env.FAKE_PULL ? { pull: [{ status: 'pulling' }, 60_000] } : {} })
+  if (FAKE_OLLAMA !== 'mute') await startOllama({
+    port: Number(OLLAMA_HOST.split(':')[1]), models: process.env.FAKE_CHAT ? [model('gemma3:4b')] : [],
+    behavior: { ...process.env.FAKE_PULL && { pull: [{ status: 'pulling' }, 60_000] }, ...process.env.FAKE_CHAT && { chat: [says('Some'), 60_000] } }
+  })
 }

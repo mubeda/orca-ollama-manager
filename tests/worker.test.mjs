@@ -380,23 +380,39 @@ test('a refresh that is due during another request comes right after it', async 
 test('the end of the worker leaves no timer, no request and no connection', async () => {
   const program = `
     import { start } from './worker/main.mjs'
-    import { startOllama } from './tests/fake-ollama.mjs'
+    import { model, says, startOllama } from './tests/fake-ollama.mjs'
     import { fakeOrca } from './tests/fake-orca.mjs'
     import { NO_SSH } from './tests/fake-ssh.mjs'
+    const chatty = await startOllama({ models: [model('one')], behavior: { chat: [says('Some'), 60_000] } })
     const ollama = await startOllama({ behavior: { '/api/tags': { silent: true }, pull: [{ status: 'pulling' }, 60_000] } })
     const orca = fakeOrca()
     const worker = await start(orca, { localUrl: ollama.url, ssh: { home: NO_SSH.home }, runOrca: async () => { throw new Error('no Orca here') } })
     const { worker: name } = await orca.request('state', { worker: null, since: 0 })
     const present = async () => { while ((await orca.request('present', { page: 'one' })).again); }
-    const asked = [present(), orca.request('state', { worker: name, since: 1e9 })]
+    const here = present()
+    const pause = () => new Promise(resolve => setTimeout(resolve, 5))
+    while (!ollama.requests.some(({ path }) => path === '/api/tags')) await pause()
+    const { id: serverId, dest } = await orca.request('server.save', { id: null, dest: null, input: { kind: 'address', name: 'Chatty', address: chatty.url } })
+    await orca.request('select', { serverId, dest })
+    while (worker.state.about(serverId).state !== 'running') await pause()
+    const { to, chat } = await orca.request('chat.read', { serverId, dest, version: null })
+    await orca.request('chat.model', { serverId, dest, to, model: 'one' })
+    await orca.request('chat.send', { serverId, dest, to, chat, mark: null, id: '1', model: 'one', remote: false, text: 'Hi' })
+    let talk
+    do {
+      await pause()
+      talk = await orca.request('chat.read', { serverId, dest, version: null })
+    } while (talk.turns[0].answer.text !== 'Some')
+    const asked = [here, orca.request('state', { worker: name, since: 1e9 }), orca.request('chat.read', { ...talk, serverId, dest, turns: 1, answer: '1', length: 4 })]
     await orca.request('model.pull', { serverId: 'local', dest: 'local', model: 'one' })
-    while (!['/api/tags', '/api/pull'].every(path => ollama.requests.some(r => r.path === path))) await new Promise(resolve => setTimeout(resolve, 5))
+    while (!ollama.requests.some(({ path }) => path === '/api/pull')) await pause()
     const start_ = Date.now()
     await worker.close()
     await Promise.all(asked)
-    while (ollama.sockets.size) await new Promise(resolve => setTimeout(resolve, 5))
+    while (ollama.sockets.size + chatty.sockets.size) await new Promise(resolve => setTimeout(resolve, 5))
     await new Promise(resolve => setTimeout(resolve, 20))
     await ollama.close()
+    await chatty.close()
     console.log('closed in', Date.now() - start_, process.getActiveResourcesInfo().filter(name => name === 'Timeout' || name === 'TCPSocketWrap').join())
   `
   const child = spawn(process.execPath, ['--input-type=module', '-e', program], { cwd: new URL('..', import.meta.url), stdio: ['ignore', 'pipe', 'inherit'] })

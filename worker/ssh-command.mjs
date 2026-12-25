@@ -92,12 +92,15 @@ export async function sshArguments({ server, program = sshProgram(), configFile,
   const strict = [...STRICT, ...WHERE_KNOWN.filter(option => first.has(optionName(option).toLowerCase()))]
   const own = [...strict]
   let hop = null
+  const where = config => ['hostname', 'user', 'port', 'proxycommand'].map(key => config.get(key) ?? null)
+  let through = null
   if (first.has('proxyjump')) {
     if (first.get('proxyjump').includes(',')) refuse(ONE_JUMP)
     try { hop = parseHost(first.get('proxyjump')) } catch (error) { refuse(`The jump host in the SSH configuration of ${host.host} cannot be used. ${error.message}`) }
     const there = `[${first.get('hostname')}]:${first.get('port')}`
     const config = await effective(line(hop, strict, there))
     if (config.has('proxyjump')) refuse(ONE_JUMP)
+    through = where(config)
     check(strict, config, hop.host)
     // `ssh` would start the jump host's process without these options, so the plugin writes that command itself.
     const target = '[%h]:%p'
@@ -112,7 +115,7 @@ export async function sshArguments({ server, program = sshProgram(), configFile,
   const args = line(host, own, ollama)
   const last = await effective(args)
   check(own, last, host.host)
-  return { args, host, hop, port: server.port }
+  return { args, host, hop, port: server.port, place: JSON.stringify([where(last), through]) } // where the settings lead
 }
 
 const inTerminal = (program, { host, user, port }) => `${program} ${port ? `-p ${port} ` : ''}${user ? `${user}@` : ''}${host}`

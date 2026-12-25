@@ -1,10 +1,11 @@
 import http from 'node:http'
 import https from 'node:https'
+import { hideThinking, hideToken } from './chat-text.mjs'
 
-export const LIMITS = { answerBytes: 16 * 1024 * 1024, lineBytes: 1024 * 1024, checkMs: 8000, sshMs: 20_000, requestMs: 30_000, longMs: 600_000 }
+export const LIMITS = { answerBytes: 16 * 1024 * 1024, lineBytes: 1024 * 1024, checkMs: 8000, sshMs: 20_000, requestMs: 30_000, longMs: 600_000, silenceMs: 120_000 }
 export const IDLE_MS = 60_000 // an unused connection is closed, so none is found dead after a pause
 const OLDEST = [0, 5, 0]
-const MASK = '[token]'
+export const MASK = '[token]'
 const FOREVER_MS = 10 * 365 * 24 * 3600 * 1000 // Ollama writes "until unloaded" as a date 292 years ahead
 
 export class OllamaError extends Error {
@@ -131,7 +132,7 @@ export function createClient({ base, agent, atOnce, token, limits = LIMITS }) {
     let closed = false
 
     function send(options, released) {
-      const { method, path, body, ms, silenceMs, onLine, signal } = options
+      const { method, path, body, ms, silenceMs, onLine, raw, signal } = options
       return new Promise((resolve, reject) => {
         const start = Date.now()
         const stop = new AbortController()
@@ -217,22 +218,24 @@ export function createClient({ base, agent, atOnce, token, limits = LIMITS }) {
             const text = take()
             if (!text.trim()) return
             let event
-            try { event = object(parse(text)) } catch {
+            try { event = object(raw ? JSON.parse(text) : parse(text)) } catch {
               return fail(new OllamaError('lost', 'The connection was closed before the answer was complete.'))
             }
             if (event.error !== undefined) return fail(serverError(undefined, text))
-            const { status, digest, total, completed } = event
-            if (status === 'success') {
+            const complete = () => {
               done = true
               resolve()
               watch(1000) // the server has said its last word, it only has to end the answer
             }
-            onLine(known({ status: string(status) && redact(status, token), digest: string(digest), total: number(total), completed: number(completed) }))
+            try { onLine(event, { complete, watch }) } catch (error) { // nobody else would catch it here
+              reject(error)
+              fail(error)
+            }
           }
           response.on('data', chunk => {
             if (!lines) return add(chunk)
             if (done) return
-            watch(silenceMs)
+            if (!raw) watch(silenceMs)
             let start = 0
             for (let end; (end = chunk.indexOf(10, start)) >= 0; start = end + 1) {
               if (!add(chunk.subarray(start, end))) return
@@ -311,6 +314,7 @@ export function createClient({ base, agent, atOnce, token, limits = LIMITS }) {
       generate,
       request,
       together,
+      place: () => pool.place ?? null,
       async tags({ signal, line, when } = {}) {
         const { models } = await json({ method: 'GET', path: '/api/tags', signal, line, when })
         return usable(models, m => {
@@ -318,7 +322,8 @@ export function createClient({ base, agent, atOnce, token, limits = LIMITS }) {
           return {
             size: number(m.size), modified: string(m.modified_at),
             family: string(details.family), parameters: string(details.parameter_size), quantization: string(details.quantization_level),
-            remote: Boolean(m.remote_host || m.remote_model)
+            remote: Boolean(m.remote_host || m.remote_model),
+            chat: Array.isArray(m.capabilities) ? m.capabilities.includes(redact('completion', token)) : undefined
           }
         })
       },
@@ -383,13 +388,48 @@ export function createClient({ base, agent, atOnce, token, limits = LIMITS }) {
       await shared.generate({ model, keep_alive: 0 }, { signal, when })
     },
     own() {
-      const { tags, post, generate, request, seal, close } = connection('own')
+      const { tags, post, generate, request, place, seal, close } = connection('own')
       return {
         tags,
+        place, // what the SSH settings made of the server for this connection
         seal,
         close,
         pull: (model, { signal, onEvent, silenceMs = limits.longMs } = {}) =>
-          request({ method: 'POST', path: '/api/pull', body: { model, stream: true }, silenceMs, onLine: event => onEvent?.(event), signal }),
+          request({
+            method: 'POST', path: '/api/pull', body: { model, stream: true }, silenceMs, signal,
+            onLine({ status, digest, total, completed }, { complete }) {
+              if (status === 'success') complete() // first, so that who listens cannot change how the pull ends
+              onEvent?.(known({ status: string(status) && redact(status, token), digest: string(digest), total: number(total), completed: number(completed) }))
+            }
+          }),
+        // Gives the numbers of the answer. Its lines are read `raw`, because a token can be cut between two of them, and be a part of a mark.
+        async chat({ model, messages }, { signal, onText, onThinking }) {
+          const thinking = hideThinking()
+          const secret = hideToken(token)
+          let stats = null
+          const give = text => { if (text) onText(text) }
+          let limit = limits.longMs
+          await request({
+            method: 'POST', path: '/api/chat', body: { model, messages, stream: true }, silenceMs: limit, raw: true, signal,
+            onLine({ message, done, eval_count: tokens, eval_duration: spent, total_duration: total }, { complete, watch }) {
+              const { content, thinking: apart } = object(message)
+              const { text, hidden } = thinking.add(string(content) ?? '')
+              const thought = hidden + Buffer.byteLength(string(apart) ?? '')
+              if (string(content) || thought) watch(limit = limits.silenceMs)
+              if (thought) onThinking(thought)
+              give(secret.add(text))
+              if (done !== true || signal?.aborted) return
+              give(secret.add(thinking.end()) + secret.end())
+              const [count, ns, all] = [tokens, spent, total].map(value => number(value) >= 0 ? value : undefined)
+              const numbers = known({ tokens: count, perSecond: ns > 0 ? number(count * 1e9 / ns) : undefined, seconds: number(all / 1e9) })
+              if (Object.keys(numbers).length) stats = numbers
+              complete()
+            }
+          }).catch(error => {
+            throw error.kind === 'timeout' ? new OllamaError('timeout', `The server sent nothing for ${limit / 60_000} minutes.`) : error
+          })
+          return stats
+        },
         async load(model, { signal, keepAlive } = {}) {
           const end = Date.now() + limits.longMs
           const body = { model, ...keepAlive != null && { keep_alive: keepAlive } }

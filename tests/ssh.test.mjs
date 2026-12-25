@@ -1095,3 +1095,79 @@ test('a slow connection has more time than an address, and a silent Ollama behin
   await wait(LOOKS)
   assert.equal(mute.runs().length, 1)
 })
+
+// Chats
+
+// A conversation over SSH, asked for as a page does.
+async function chatBehind(t, { hosts, timings, ...far } = {}) {
+  const made = await behind(t, { hosts, ...timings && { timings }, far: { models: [model('gemma3')], ...far } })
+  const { page, here } = made
+  const read = () => page.ask('chat.read', { ...here, version: null })
+  const wish = async (name, more) => {
+    const { to, chat, turns } = await read()
+    return page.ask(name, { ...here, to, chat, mark: turns.at(-1)?.answer.id ?? null, id: `${Math.random()}`, model: 'gemma3', remote: false, ...more })
+  }
+  await wish('chat.model')
+  return { ...made, read, wish, done: () => soon(async () => { const { turns, waiting } = await read(); return !waiting && turns.at(-1)?.answer.state !== 'writing' && turns }) }
+}
+
+test('a message is one connection, which carries the list and the answer', async t => {
+  const { far, runs, wish, done } = await chatBehind(t, { timings: { ...FAST, checkMs: 60_000 } }) // no other list comes in between
+  const { length } = runs()
+  assert.ok((await wish('chat.send', { text: 'One' })).ok)
+  assert.equal((await done())[0].answer.state, 'complete')
+  assert.equal(runs().length, length + 1)
+  const { port } = far.requests.find(({ path }) => path === '/api/chat')
+  assert.deepEqual(far.requests.filter(request => request.port === port).map(({ path }) => path), ['/api/tags', '/api/chat'])
+})
+
+for (const close of [false, true]) test(`a list that is out of date by the time it arrives is read again over the connection that then takes the message${close ? ', which is another one when the server closed the first' : ''}`, async t => {
+  const { far, runs, here, page, wish, done } = await chatBehind(t, { timings: { ...FAST, checkMs: 60_000 } })
+  const { length } = runs()
+  const held = Promise.withResolvers()
+  const lists = paths(far, '/api/tags')
+  far.behavior['/api/tags'] = { until: held.promise, close }
+  const sent = wish('chat.send', { text: 'One' })
+  await soon(() => paths(far, '/api/tags') > lists)
+  delete far.behavior['/api/tags']
+  await page.ask('refresh', here)
+  await soon(() => paths(far, '/api/tags') > lists + 1)
+  await wait(100)
+  held.resolve()
+  assert.ok((await sent).ok)
+  assert.equal((await done())[0].answer.state, 'complete')
+  const { port } = far.requests.find(({ path }) => path === '/api/chat')
+  assert.deepEqual(far.requests.filter(request => request.port === port).map(({ path }) => path), [...close ? [] : ['/api/tags'], '/api/tags', '/api/chat'])
+  assert.deepEqual([paths(far, '/api/chat'), runs().length], [1, length + (close ? 2 : 1)])
+})
+
+test('no other connection gets a message when the first one closes after the list', async t => {
+  const { far, runs, wish, done } = await chatBehind(t)
+  const { length } = runs()
+  far.behavior['/api/tags'] = { close: true }
+  await wish('chat.send', { text: 'One' })
+  assert.equal((await done())[0].answer.state, 'failed')
+  assert.equal(paths(far, '/api/chat'), 0)
+  assert.equal(runs().length, length + 1)
+})
+
+const LEADS = { hostname: '10.0.0.9', user: 'other', port: '2222', proxycommand: 'nc other 22' }
+for (const at of ['gpu-box', 'hop']) for (const [key, value] of Object.entries(LEADS)) {
+  if (at === 'gpu-box' && key === 'proxycommand') continue // it has a jump host, which goes first
+  test(`a conversation is held back when the settings give ${at} another ${key}`, async t => {
+    const hosts = { 'gpu-box': { config: { hostname: '10.0.0.5', proxyjump: 'hop' } }, hop: { config: { hostname: '10.0.0.1' } } }
+    const { far, set, wish, done } = await chatBehind(t, { hosts })
+    await wish('chat.send', { text: 'One' })
+    await done()
+    const next = structuredClone(hosts)
+    next[at].config[key] = value
+    set({ hosts: next })
+    for (const [name, more] of [['chat.send', { text: 'Two' }], ['chat.regenerate', {}]]) assert.equal((await wish(name, more)).error?.kind, 'elsewhere', name)
+    assert.equal(paths(far, '/api/chat'), 1)
+    assert.equal((await done()).length, 1)
+    assert.deepEqual(await wish('chat.new'), { ok: true })
+    await wish('chat.model')
+    assert.ok((await wish('chat.send', { text: 'Three' })).ok)
+    assert.equal((await done()).length, 1)
+  })
+}

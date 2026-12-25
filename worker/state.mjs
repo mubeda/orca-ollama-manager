@@ -14,7 +14,7 @@ export const TIMINGS = {
   startMs: 3000, // in which a panel that was open is drawn again after a start
   barMs: 60_000 // the item in the status bar is sent again
 }
-const PART = { bytes: 498 * 1024, items: 1990 }
+export const PART = { bytes: 498 * 1024, items: 1990 }
 const VERSIONS = 8
 const MOST_MODELS = 2000
 export const MOST_TEXT = 2000
@@ -33,7 +33,7 @@ const NOT_CONNECTED = { ...NOTHING_KNOWN, state: 'not-connected', reason: 'There
 
 // `is` is the full name of a model, a little longer than the name, and has to stay whole to tell two models apart.
 const cut = item => Object.fromEntries(Object.entries(item).map(([key, value]) => [key, typeof value === 'string' ? value.slice(0, key === 'is' ? MOST_TEXT + 100 : MOST_TEXT) : value]))
-const pause = (ms, signal) => delay(Math.max(0, ms), undefined, { signal }).catch(() => {})
+export const pause = (ms, signal) => delay(Math.max(0, ms), undefined, { signal }).catch(() => {})
 const nothing = () => ({ items: [], total: 0, size: null, readAt: null, stale: false, note: null, read: 0 })
 
 // Waits for `promise`, but no longer than until `signal` aborts.
@@ -47,7 +47,7 @@ export function unless(signal, promise, reason = cancelled) {
 
 // What the page shows: the servers with their states, the models of the selected one, and the lists
 // that other parts hand in with `show`. Servers are asked only while a page is open.
-export function createState({ servers, connect, local, now = Date.now, timings = TIMINGS, problem = servers.problem, onError = () => {} }) {
+export function createState({ servers, connect, local, chat = { about: () => ({}), shown: () => false }, now = Date.now, timings = TIMINGS, problem = servers.problem, onError = () => {} }) {
   const worker = randomUUID()
   const pages = new Map()
   const known = new Map() // the names of all pages so far, with the time at which one that came back was asked
@@ -521,9 +521,9 @@ export function createState({ servers, connect, local, now = Date.now, timings =
     // The numbers of models are shown only while the server runs, and can be older than its state.
     const old = [{ ...status, readAt: status.checkedAt }, ...status.state === 'running' ? [models, memory] : []].filter(({ stale, readAt }) => stale && readAt !== null)
     return {
-      id: server.id, kind: server.kind, name: server.name, address: server.url ?? sshAddress(server), port: server.port, dest: server.dest,
+      id: server.id, kind: server.kind, name: server.name, address: server.url ?? sshAddress(server), port: server.port, dest: server.dest, to: server.to,
       ...status, stale: old.length > 0, checkedAt: old.length ? Math.min(...old.map(({ readAt }) => readAt)) : status.checkedAt,
-      installed: models.readAt === null ? null : models.total, loaded: memory.readAt === null ? null : memory.total, hasToken: server.hasToken,
+      installed: models.readAt === null ? null : models.total, loaded: memory.readAt === null ? null : memory.total, hasToken: server.hasToken, ...chat.about(server.id),
       ...server.id === LOCAL_ID && local.about(status.state === 'running')
     }
   }
@@ -560,8 +560,8 @@ export function createState({ servers, connect, local, now = Date.now, timings =
   }
 
   // `known` tells a page whether it counts as there: until then, what the lists hold was read for others.
-  const answer = name => ({
-    worker, revision, selected: servers.selected(), problem: problem(), known: pages.has(name),
+  const answer = (name, window) => ({
+    worker, revision, selected: servers.selected(), problem: problem(), known: pages.has(name), chat: chat.shown(window),
     lists: Object.fromEntries(Object.keys(versions).map(kind => [kind, head(kind)]))
   })
 
@@ -577,11 +577,11 @@ export function createState({ servers, connect, local, now = Date.now, timings =
       await pause(start + timings.gapMs * Math.max(pages.size, 1) - performance.now(), AbortSignal.any([signal, ended.signal]))
     }
     if (window) told.set(window, performance.now())
-    return answer(name)
+    return answer(name, window)
   }
 
   return {
-    enter, stillOpen, wait, list, beginRead, publish, changedModels, removedModel, readAgain, check, sync, changed,
+    worker, enter, stillOpen, wait, list, beginRead, publish, changedModels, removedModel, readAgain, check, sync, changed,
     // The client of a server, for something that a person does there.
     async clientFor(id, dest) {
       connectNow(servers.get(id, dest))
@@ -597,6 +597,7 @@ export function createState({ servers, connect, local, now = Date.now, timings =
       return server.kind === 'ssh' && entryOf(server).rests
     },
     models: id => entries.get(id)?.models.items ?? [],
+    about: id => entries.get(id)?.status ?? NOT_CHECKED,
     signal: ended.signal,
     // Aborts when the server is removed or gets another destination or token, and when the worker ends.
     gone: (id, dest) => ended.signal.aborted ? ended.signal : entryOf(servers.get(id, dest)).gone.signal,

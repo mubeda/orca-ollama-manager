@@ -11,6 +11,7 @@ This is an independent project. It is not made or endorsed by Ollama or Orca.
 - Shows each server with its state and version. When one cannot be used, the panel gives the reason and the next step.
 - Lists the installed models with size, quantization and details, and lets you search, pull, update and delete them.
 - Shows what is in memory and how much of it is on the GPU. You can load a model for 5 minutes, 30 minutes, an hour or until you unload it.
+- Lets you chat with an installed model of the selected server, on this computer or on another one.
 - Keeps a pull running while the panel is closed and tells you when it ends. If Orca quits during a pull, the panel offers to resume it.
 - Starts Ollama on this computer, and stops it again if the panel started it with the `ollama` command.
 
@@ -44,13 +45,27 @@ This computer is always in the list, at `http://127.0.0.1:11434`. For any other 
 
 An SSH server uses the `ssh` command of your system and your own `~/.ssh/config`. The plugin never answers a question from `ssh`, so the host key must be known and the login must work with a key or an agent. If it does not, the panel shows the command to run once in a terminal.
 
+## Chat with a model
+
+Select a server and choose **Chat**, or choose **Chat** in the menu of a model. Return sends the message, and Shift and Return starts a new line. **Stop** or Escape ends an answer and keeps what has arrived. **Regenerate** asks the selected model for the last answer again.
+
+- Each server has one conversation, which every window of Orca shows. It is kept in the plugin's memory only. **New chat** discards it, and so do quitting Orca, restarting the plugin, removing the server, and changing its address, SSH host, port or token.
+- An answer goes on while the panel is closed, and is there when you open it again.
+- Every message sends the whole conversation to the server. Over plain `http` to another computer it is not encrypted, and the chat says so. A model marked **Remote** passes it on to a server outside, and the chat says that, too.
+- A message loads the model if it is not in memory. How long it stays there is the server's own setting.
+- What a reasoning model thinks is not shown.
+- Links in an answer open only when you click them, and Orca asks before it opens a host for the first time. Pictures and HTML in an answer are shown as text.
+
+A model cannot be deleted or unloaded while it answers.
+
 ## What it never does
 
 - Send a token to another address than the one you entered it for, or over plain `http`.
 - Follow a redirect, or skip a certificate check. Certificates are checked by your operating system, so a private authority works if your computer trusts it.
 - Accept an unknown SSH host key or ask for an SSH password.
 - Open a port on this computer. Each SSH connection carries its data through the input and output of one `ssh` process.
-- Contact a server while the panel is closed and no pull or load is running.
+- Contact a server while the panel is closed and no pull, load or answer is running.
+- Write a conversation to the disk, to Orca's storage or to a log.
 - Stop an Ollama that it did not start. It tells you where to stop it instead.
 
 ## Where tokens are kept
@@ -59,6 +74,8 @@ Orca keeps them in the key store of your operating system. On a Linux session wi
 
 ## Known limits
 
+- The chat sends text only, with no pictures, files, system prompt or model settings.
+- An answer ends at 256 KB, and a conversation at 2 MB. Start a new chat then.
 - An SSH server can be reached through one jump host, not through several.
 - A host that Orca is connected to is offered only when your SSH settings hold its name, without a user or a port. Any other one, and a paired Orca server, is added with **Add server**.
 - The offered hosts are those of the last time the panel was opened or **Refresh** was used.
@@ -94,6 +111,8 @@ The tests use stand-ins for Ollama and `ssh`. They never start your Ollama, chan
 | A host that Orca is connected to is offered, from the plugin in Orca | pending: offered yes, form opened filled in, the saved host seen Running with its models; the press on Save itself was not seen | not planned | not planned |
 | Start and Stop with a stand-in `ollama`, from the plugin in Orca | yes | yes | yes |
 | Start with the real Ollama | yes | not planned | not planned |
+| Chat, with a stand-in for Ollama, in Chrome | yes | pending | pending |
+| Chat, from the plugin in Orca, and with a real Ollama | pending | pending | pending |
 
 "Pending" means that nobody has seen it work there yet. [docs/verification.md](docs/verification.md) has the versions, the dates and the reasons.
 
