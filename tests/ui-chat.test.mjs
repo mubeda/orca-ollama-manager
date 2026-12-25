@@ -1127,10 +1127,14 @@ test('Stop of one answer does not say so of the next one of another window', asy
 })
 
 test('what another window chooses is taken from a reading that was asked before the own choice', async t => {
-  const me = await begin(t, { reach: ['talks'], speed: 5, timings: { ...FAST.timings, stateMs: 5000 } }) // a reading waits for 5 seconds
-  const talk = () => me.page.evaluate(() => { const { picked, model, modelTurn } = window.panel.talks.get('local'); return { picked, model, modelTurn } })
+  const me = await begin(t, { reach: ['talks'], speed: 1, timings: { ...FAST.timings, stateMs: 40_000 } }) // a reading waits longer than the test takes
+  const talk = () => me.page.evaluate(() => { const { picked, model, modelTurn, worker, version } = window.panel.talks.get('local'); return { picked, model, modelTurn, worker, version } })
   const other = await me.window()
-  await wait(200) // the reading of this window waits for news
+  await me.until(async () => { // the reading of this window waits for news
+    const { model, worker, version } = await talk()
+    const { input } = me.box.requests.findLast(({ name }) => name === 'chat.read')
+    return model === 'gemma3:4b' && worker && input.worker === worker && input.version === version
+  })
   await me.pick('gemma3:4b') // the one that is selected already, which is no news
   await me.until(async () => !(await talk()).picked)
   const { modelTurn: own } = await talk()
@@ -1475,15 +1479,17 @@ test('the end of the conversation stays in view when the field grows and when th
   const answer = byHand()
   const me = await begin(t, { answers: [answer], height: 400, width: 400 })
   await me.send('Hi')
-  answer.give(Array.from({ length: 40 }, (_, i) => `line ${i} ${'word '.repeat(12)}`).join('\n\n'))
+  answer.give(Array.from({ length: 40 }, (_, i) => `line ${i} ${'word '.repeat(40)}`).join('\n\n'))
   await me.last(({ text }) => /line 39/.test(text))
   const left = () => me.page.$eval('.talk', view => Math.round(view.scrollHeight - view.scrollTop - view.clientHeight))
   const settled = () => me.page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
   await me.fill('one\ntwo\nthree\nfour')
   await settled()
   assert.ok(await left() < 2, 'with a longer field')
+  const { scrollHeight: wide } = await me.page.$eval('.talk', ({ scrollHeight }) => ({ scrollHeight }))
   await me.page.setViewport({ width: 280, height: 400 })
   await settled()
+  assert.ok(await me.page.$eval('.talk', view => view.scrollHeight) > wide + 24, 'the text needs more lines')
   assert.ok(await left() < 2, 'at 280')
   answer.give('\n\nthe last line')
   await me.last(({ text }) => /the last line/.test(text))
@@ -1494,6 +1500,136 @@ test('the end of the conversation stays in view when the field grows and when th
   await me.page.setViewport({ width: 300, height: 400 })
   await settled()
   assert.ok(await left() > 100, 'what is read further up stays')
+})
+
+// The browser tells of a scroll at the next frame only. By then the end can be somewhere else, and the page can have been drawn.
+const TURNS = {
+  'the field grows': () => {
+    const field = document.querySelector('.chat textarea')
+    field.value = 'one\ntwo\nthree\nfour'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  },
+  'the panel gets narrower': () => { document.body.style.width = '280px' }
+}
+const HEARS = { 'hears of a scroll': () => document.querySelector('.talk').dispatchEvent(new Event('scroll')), 'is drawn': () => window.panel.render() }
+const PLACES = {
+  'who is at the end': [undefined, view => view.scrollTop, true],
+  'who has just come back to the end': [view => { view.scrollTop = 0 }, view => { view.scrollTop = view.scrollHeight }, true],
+  'who has just left the end': [undefined, view => { view.scrollTop -= 200 }, false],
+  'who reads further up': [view => { view.scrollTop -= 200 }, view => view.scrollTop, false]
+}
+for (const [who, [before, now, stays]] of Object.entries(PLACES)) for (const [what, turn] of Object.entries(TURNS)) for (const [how, hear] of Object.entries(HEARS)) {
+  if (what === 'the panel gets narrower' && /just/.test(who)) continue // both within one frame cannot be told apart
+  test(`${who} ${stays ? 'stays there' : 'is not taken there'} when ${what} and the page ${how} before the next frame`, async t => {
+    const answer = byHand()
+    const me = await begin(t, { answers: [answer], height: 400, width: 400, reach: ['render'] })
+    const inView = (run, turn, hear) => me.page.$eval('.talk', async (view, ...steps) => {
+      const [run, turn, hear] = steps.map(step => step && new Function('view', `return (${step})(view)`))
+      const end = () => view.scrollHeight - view.clientHeight
+      run(view)
+      const before = end()
+      turn?.(view)
+      if (turn && end() < before + 24) return NaN // the end did not move
+      hear?.(view)
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+      return Math.round(view.scrollHeight - view.scrollTop - view.clientHeight)
+    }, ...[run, turn, hear].map(step => step && String(step)))
+    await me.send('Hi')
+    answer.give(Array.from({ length: 40 }, (_, i) => `line ${i} ${'word '.repeat(40)}`).join('\n\n'))
+    await me.last(({ text }) => /line 39/.test(text))
+    if (before) await inView(before)
+    const left = await inView(now, turn, hear)
+    assert.ok(stays ? left < 2 : left > 100, `${left} are out of view`)
+    answer.give('\n\nthe last line')
+    await me.last(({ text }) => /the last line/.test(text))
+    const then = await inView(view => view.scrollTop)
+    assert.ok(stays ? then < 2 : then > 100, `${then} are out of view after more text`)
+  })
+}
+
+// `step` does something to the view and waits until the page has heard of it.
+async function long(t, words) {
+  const answer = byHand()
+  const me = await begin(t, { answers: [answer], height: 400, width: 400, reach: ['render'] })
+  const settled = () => me.page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+  await me.send('Hi')
+  answer.give(Array.from({ length: 40 }, (_, i) => `line ${i} ${'word '.repeat(words)}`).join('\n\n'))
+  await me.last(({ text }) => /line 39/.test(text))
+  await settled()
+  const left = () => me.page.$eval('.talk', view => Math.round(view.scrollHeight - view.scrollTop - view.clientHeight))
+  return { ...me, settled, left, step: async (does, ...more) => {
+    const value = await me.page.$eval('.talk', does, ...more)
+    await settled()
+    return value
+  }, more: async () => {
+    answer.give('\n\nthe last line')
+    await me.last(({ text }) => /the last line/.test(text))
+    return left()
+  } }
+}
+
+test('who scrolls up as far as the end reaches is not taken back by the next drawing', async t => {
+  const { step, left, more } = await long(t, 0)
+  await step(view => { view.scrollTop -= 24 })
+  await step(() => window.panel.render())
+  assert.equal(await left(), 24)
+  assert.ok(await more() > 24)
+})
+
+test('who scrolls down past the earlier end after the field has grown, and not to the end, is not taken there', async t => {
+  const { step, left } = await long(t, 0)
+  await step(view => { view.scrollTop -= 200 })
+  await step(view => {
+    const field = document.querySelector('.chat textarea')
+    field.value = 'one\ntwo\nthree\nfour'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    view.scrollTop = view.scrollHeight - view.clientHeight - 26
+    view.dispatchEvent(new Event('scroll'))
+  })
+  assert.equal(await left(), 26)
+})
+
+test('who sees the end because the panel gets higher stays there when it gets lower again', async t => {
+  const { box, step, left, more } = await long(t, 0)
+  await step(view => { view.scrollTop = 0 })
+  const over = await left()
+  assert.ok(over > 24)
+  const { promise, resolve } = Promise.withResolvers()
+  box.hold = () => promise // no news, so no drawing comes in between
+  await wait(100)
+  await step(async (view, over) => {
+    const { style } = document.body
+    for (const height of [`${400 + over}px`, '']) {
+      style.height = height
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+    }
+  }, over)
+  assert.ok(await left() < 2)
+  resolve()
+  assert.ok(await more() < 2)
+})
+
+test('who reads further up is not taken to the end when a narrower panel moves the lines to where the end was', async t => {
+  const { step, left } = await long(t, 40)
+  const up = await step(view => {
+    const end = view.scrollHeight - view.clientHeight
+    for (let up = 30; up < end; up += 10) {
+      document.body.style.width = ''
+      view.scrollTop = end - up
+      document.body.style.width = '280px'
+      if (Math.abs(view.scrollTop - end) < 12) return up
+    }
+  })
+  assert.ok(up, 'there is such a place')
+  await step(() => { document.body.style.width = '' })
+  await step((view, up) => { view.scrollTop = view.scrollHeight - view.clientHeight - up }, up)
+  await step(view => {
+    const end = view.scrollHeight - view.clientHeight
+    document.body.style.width = '280px'
+    if (Math.abs(view.scrollTop - end) >= 24) throw new Error('the lines are somewhere else')
+    view.dispatchEvent(new Event('scroll'))
+  })
+  assert.ok(await left() > 24)
 })
 
 const listen = ({ page }) => page.evaluate(() => {

@@ -1142,7 +1142,7 @@ for (const close of [false, true]) test(`a list that is out of date by the time 
 })
 
 test('no other connection gets a message when the first one closes after the list', async t => {
-  const { far, runs, wish, done } = await chatBehind(t)
+  const { far, runs, wish, done } = await chatBehind(t, { timings: { ...FAST, checkMs: 60_000 } }) // a check would make a connection of its own
   const { length } = runs()
   far.behavior['/api/tags'] = { close: true }
   await wish('chat.send', { text: 'One' })

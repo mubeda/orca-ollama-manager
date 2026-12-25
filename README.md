@@ -54,7 +54,7 @@ Select a server and choose **Chat**, or choose **Chat** in the menu of a model. 
 - Every message sends the whole conversation to the server. Over plain `http` to another computer it is not encrypted, and the chat says so. A model marked **Remote** passes it on to a server outside, and the chat says that, too.
 - A message loads the model if it is not in memory. How long it stays there is the server's own setting.
 - What a reasoning model thinks is not shown.
-- Links in an answer open only when you click them, and Orca asks before it opens a host for the first time. Pictures and HTML in an answer are shown as text.
+- Links in an answer open only when you click them or press Return on them, and Orca asks before it opens a host for the first time. Pictures and HTML in an answer are shown as text.
 
 A model cannot be deleted or unloaded while it answers.
 
@@ -112,7 +112,8 @@ The tests use stand-ins for Ollama and `ssh`. They never start your Ollama, chan
 | Start and Stop with a stand-in `ollama`, from the plugin in Orca | yes | yes | yes |
 | Start with the real Ollama | yes | not planned | not planned |
 | Chat, with a stand-in for Ollama, in Chrome | yes | pending | pending |
-| Chat, from the plugin in Orca, and with a real Ollama | pending | pending | pending |
+| Chat, with a stand-in for Ollama, from the plugin in Orca | pending | pending: seen working when a program pressed the buttons, not yet by hand, and Copy not confirmed | pending |
+| Chat, with a real Ollama | pending | pending | pending |
 
 "Pending" means that nobody has seen it work there yet. [docs/verification.md](docs/verification.md) has the versions, the dates and the reasons.
 

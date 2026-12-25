@@ -2278,7 +2278,7 @@ function chatView(server) {
       iconButton('back', TEXT.chat.back, closeChat, { 'data-key': 'back' }), el('h1', {}, server.name), modelMenu(server, talk),
       button(TEXT.chat.new, () => askNewChat(server), { icon: 'edit', tone: 'small', 'data-key': 'new', busy: !turns.length || Boolean(ending) })),
     app.offline && notice(TEXT.offline),
-    el('div', { class: 'talk', role: 'region', 'aria-label': TEXT.chat.conversation, tabindex: '0', 'data-key': 'talk', onscroll: ({ target }) => { atEnd = reachesEnd(target) } },
+    el('div', { class: 'talk', role: 'region', 'aria-label': TEXT.chat.conversation, tabindex: '0', 'data-key': 'talk', onscroll: ({ target }) => follow(target) },
       turns.length ? turns.map((turn, i) => turnView(turn, server, talk, i === turns.length - 1)) : talk.chat && running && el('p', { class: 'hint pad' }, TEXT.chat.empty),
       !running && (server.state === 'not-checked' && !connecting(server) ? skeleton(3, TEXT.checking(server.name)) : serverProblem(server))),
     el('form', { class: 'chat-form', 'data-key': 'form', onsubmit: event => { event.preventDefault(); busy ? stopAnswer(server) : send(server) } },
@@ -2316,14 +2316,30 @@ function escape(event, server) {
 
 // What `morph` leaves alone: the live value of the field and of the menu, and the place in the conversation.
 let atEnd
+let stood = {} // where the view was when the page last looked, where the end was, and how wide the view was
 let viewed // the server that the view on the page is about
 let cursor = 0 // where it was in the field before a change, which a program can make without saying so
-const reachesEnd = view => view.scrollHeight - view.scrollTop - view.clientHeight < 24
+const NEAR = 24
+const reachesEnd = view => view.scrollHeight - view.scrollTop - view.clientHeight < NEAR
 // A longer field and a narrower panel take the end out of view, and nothing scrolls then.
-const resized = new ResizeObserver(([{ target }]) => { if (atEnd) target.scrollTop = target.scrollHeight })
+const resized = new ResizeObserver(([{ target }]) => toEnd(target))
+const remember = view => { stood = { place: view.scrollTop, end: view.scrollHeight - view.clientHeight, width: view.clientWidth } }
+function toEnd(view) {
+  atEnd ||= reachesEnd(view) // a higher panel can bring it into view
+  if (atEnd) view.scrollTop = view.scrollHeight
+  remember(view)
+}
+// The browser tells of a scroll only at the next frame, and the end can have moved before that. So who was at the end and is no
+// further up is still there, and who was not is there when the view has come to where the end was. With another width the browser
+// moves the view itself, to keep the lines that are read. That is no scroll of the person.
+function follow(view) {
+  if (view.clientWidth === stood.width) atEnd = reachesEnd(view) || (atEnd ? view.scrollTop >= stood.place : Math.abs(stood.end - view.scrollTop) < NEAR)
+  remember(view)
+}
 function beforeChat(server) {
   const view = document.querySelector('.talk')
-  atEnd = !view || viewed.id !== server.id || reachesEnd(view)
+  if (view && viewed.id === server.id) follow(view)
+  else atEnd = true
   viewed = server
 }
 function afterChat(server) {
@@ -2334,7 +2350,7 @@ function afterChat(server) {
   const model = modelOf(talk)
   menu.value = [...menu.options].some(({ value }) => value === model) ? model : ''
   const view = document.querySelector('.talk')
-  if (atEnd) view.scrollTop = view.scrollHeight
+  toEnd(view)
   resized.disconnect() // the view can be another element
   resized.observe(view)
 }
